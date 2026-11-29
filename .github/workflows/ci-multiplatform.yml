@@ -56,9 +56,33 @@ jobs:
           node-version: '22'
           cache: 'npm'
 
-      - name: Verify package-lock.json integrity, root metadata, and absence of conflicting bun.lock
+      - name: Verify package-lock.json parity, .env.docker.example presence, and absence of conflicting bun.lock
         id: lockfile
-        run: node -e "const fs=require('fs'); if(fs.existsSync('bun.lock')) { console.error('Conflicting bun.lock found in root'); process.exit(1); } if(!fs.existsSync('package-lock.json')) { console.error('Missing package-lock.json'); process.exit(1); } const pkg=JSON.parse(fs.readFileSync('package.json','utf8')); const lock=JSON.parse(fs.readFileSync('package-lock.json','utf8')); if(!lock.lockfileVersion || !lock.packages || lock.name !== pkg.name || lock.version !== pkg.version) { console.error('Invalid package-lock.json metadata:', lock.name, lock.version); process.exit(1); }"
+        run: |
+          node -e '
+            const fs = require("fs");
+            if (fs.existsSync("bun.lock")) { console.error("Conflicting bun.lock found in root"); process.exit(1); }
+            for (const f of ["package.json", "package-lock.json", ".env.docker.example"]) {
+              if (!fs.existsSync(f)) { console.error("Missing required file:", f); process.exit(1); }
+            }
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            const lock = JSON.parse(fs.readFileSync("package-lock.json", "utf8"));
+            const root = lock.packages && lock.packages[""];
+            if (!lock.lockfileVersion || !root || lock.name !== pkg.name || lock.version !== pkg.version) {
+              console.error("Invalid package-lock.json metadata:", lock.name, lock.version);
+              process.exit(1);
+            }
+            for (const section of ["dependencies", "devDependencies"]) {
+              const pDeps = pkg[section] || {};
+              const lDeps = root[section] || {};
+              for (const [k, v] of Object.entries(pDeps)) {
+                if (lDeps[k] !== v || !lock.packages["node_modules/" + k]) {
+                  console.error("Lockfile out of sync for", section, k, pDeps[k], "!=", lDeps[k]);
+                  process.exit(1);
+                }
+              }
+            }
+          '
 
       - name: Verify semantic independent positioning (zero deceptive vendor affiliation)
         id: positioning
@@ -208,6 +232,15 @@ jobs:
         with:
           node-version: '22'
 
+      - name: Verify Docker preflight contracts (.env.docker.example, lockfile sync, compose config & scanner release assets)
+        run: |
+          test -s .env.docker.example
+          test -s package-lock.json
+          node scripts/verify-scanner-assets.mjs
+          WINHOOD_KEYSTORE_MASTER_SECRET=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef \
+          WINHOOD_SCANNER_WORKER_TOKEN=fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210 \
+          docker compose --env-file .env.docker.example config -q
+
       - name: Boot full Docker Compose stack via bash ./scripts/docker-up.sh
         run: |
           bash ./scripts/docker-up.sh
@@ -290,9 +323,9 @@ jobs:
           node-version: '22'
           cache: 'npm'
 
-      - name: Verify package-lock.json integrity and root metadata
+      - name: Verify package-lock.json parity, .env.docker.example presence, and root metadata
         id: lockfile
-        run: node -e "const fs=require('fs'); if(fs.existsSync('bun.lock')) { console.error('Conflicting bun.lock found'); process.exit(1); } if(!fs.existsSync('package-lock.json')) { console.error('Missing package-lock.json'); process.exit(1); } const pkg=JSON.parse(fs.readFileSync('package.json','utf8')); const lock=JSON.parse(fs.readFileSync('package-lock.json','utf8')); if(!lock.lockfileVersion || !lock.packages || lock.name !== pkg.name || lock.version !== pkg.version) { console.error('Invalid package-lock.json metadata'); process.exit(1); }"
+        run: node -e "const fs=require('fs'); if(fs.existsSync('bun.lock')) { console.error('Conflicting bun.lock found'); process.exit(1); } for (const f of ['package.json','package-lock.json','.env.docker.example']) { if(!fs.existsSync(f)) { console.error('Missing required file:', f); process.exit(1); } } const pkg=JSON.parse(fs.readFileSync('package.json','utf8')); const lock=JSON.parse(fs.readFileSync('package-lock.json','utf8')); const root=lock.packages&&lock.packages['']; if(!lock.lockfileVersion || !root || lock.name !== pkg.name || lock.version !== pkg.version) { console.error('Invalid package-lock.json metadata'); process.exit(1); } for (const s of ['dependencies','devDependencies']) { for (const [k,v] of Object.entries(pkg[s]||{})) { if((root[s]||{})[k]!==v || !lock.packages['node_modules/'+k]) { console.error('Lockfile out of sync:', s, k); process.exit(1); } } }"
 
       - name: Install dependencies deterministically & provision verified Electron binary
         id: install

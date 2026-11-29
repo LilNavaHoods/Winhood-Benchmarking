@@ -1452,5 +1452,104 @@ test('AUD-001..AUD-007 Regression: CI bash invocation & LF shell scripts, scoped
   assert.equal(healthResult.attempts, 1);
 });
 
+test('P0 Stabilization Regression: package-lock.json strict parity with package.json, SHA integrity, .env.docker.example contract, and CI workflow guards', () => {
+  const rootDir = process.cwd();
 
+  // 1. No conflicting lockfiles; package-lock.json matches package.json 100%
+  assert.equal(fs.existsSync(path.join(rootDir, 'bun.lock')), false, 'Conflicting bun.lock must not exist');
+  const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8')) as {
+    name: string;
+    version: string;
+    dependencies?: Record<string, string>;
+    devDependencies?: Record<string, string>;
+  };
+  const lock = JSON.parse(fs.readFileSync(path.join(rootDir, 'package-lock.json'), 'utf8')) as {
+    name: string;
+    version: string;
+    lockfileVersion: number;
+    packages?: Record<
+      string,
+      {
+        version?: string;
+        integrity?: string;
+        dependencies?: Record<string, string>;
+        devDependencies?: Record<string, string>;
+      }
+    >;
+  };
 
+  assert.ok(lock.lockfileVersion >= 3, 'package-lock.json must use lockfileVersion >= 3');
+  assert.equal(lock.name, pkg.name, 'package-lock.json name must match package.json');
+  assert.equal(lock.version, pkg.version, 'package-lock.json version must match package.json');
+
+  const rootPkg = lock.packages?.[''];
+  assert.ok(rootPkg, 'package-lock.json must contain root packages[""] entry');
+
+  for (const section of ['dependencies', 'devDependencies'] as const) {
+    const pkgSection: Record<string, string> = pkg[section] ?? {};
+    const lockSection: Record<string, string> = rootPkg[section] ?? {};
+    assert.deepEqual(
+      Object.keys(lockSection).sort(),
+      Object.keys(pkgSection).sort(),
+      `package-lock.json root ${section} keys must match package.json`
+    );
+    for (const [depName, depSpec] of Object.entries(pkgSection)) {
+      assert.equal(
+        lockSection[depName],
+        depSpec,
+        `Lockfile version spec mismatch for ${section}.${depName}`
+      );
+      const resolvedEntry = lock.packages?.[`node_modules/${depName}`];
+      assert.ok(resolvedEntry?.version, `Missing resolved lockfile entry for node_modules/${depName}`);
+      assert.match(
+        resolvedEntry.integrity ?? '',
+        /^sha(?:256|384|512)-/,
+        `Missing cryptographic integrity hash for node_modules/${depName}`
+      );
+    }
+  }
+
+  // Explicitly verify the previously missing happy-dom dependency graph is present with SHA integrity
+  const happyDomPackages = [
+    'happy-dom',
+    '@types/whatwg-mimetype',
+    '@types/ws',
+    'buffer-image-size',
+    'entities',
+    'whatwg-mimetype',
+    'ws',
+  ];
+  for (const dep of happyDomPackages) {
+    const entry = lock.packages?.[`node_modules/${dep}`];
+    assert.ok(entry?.version, `Expected resolved happy-dom graph package node_modules/${dep}`);
+    assert.match(entry.integrity ?? '', /^sha(?:256|384|512)-/);
+  }
+
+  // 2. .env.docker.example presence, unignored in .gitignore, and zero real secrets
+  const envDockerExamplePath = path.join(rootDir, '.env.docker.example');
+  assert.equal(fs.existsSync(envDockerExamplePath), true, '.env.docker.example must exist in repository root');
+  const envDockerExample = fs.readFileSync(envDockerExamplePath, 'utf8');
+  assert.match(envDockerExample, /^NODE_ENV=production$/m);
+  assert.match(envDockerExample, /^PORT=3000$/m);
+  assert.match(envDockerExample, /^WINHOOD_PORT=3000$/m);
+  assert.match(envDockerExample, /^WINHOOD_DEPLOYMENT_MODE=LOCAL_WEB$/m);
+  assert.match(envDockerExample, /^WINHOOD_RUNTIME_ENV=DOCKER_LOCAL_WEB$/m);
+  assert.match(envDockerExample, /^WINHOOD_KEYSTORE_MASTER_SECRET=replace-with-[a-z0-9-]+$/m);
+  assert.match(envDockerExample, /^WINHOOD_SCANNER_WORKER_TOKEN=replace-with-[a-z0-9-]+$/m);
+  assert.match(envDockerExample, /^WINHOOD_AUTO_UPDATE_SCANNER_DATABASES=true$/m);
+
+  // 3. GitHub Actions workflows enforce lockfile sync, .env.docker.example, and npm ci --ignore-scripts
+  const buildYml = fs.readFileSync(path.join(rootDir, '.github', 'workflows', 'build.yml'), 'utf8');
+  assert.match(buildYml, /\.env\.docker\.example/);
+  assert.match(buildYml, /npm ci --ignore-scripts/);
+  assert.match(buildYml, /npm ls --depth=0/);
+  assert.match(buildYml, /npm run test:security/);
+  assert.match(buildYml, /npm run test:coverage/);
+  assert.match(buildYml, /NOT_EXECUTED/);
+
+  const ciYml = fs.readFileSync(path.join(rootDir, '.github', 'workflows', 'ci-multiplatform.yml'), 'utf8');
+  assert.match(ciYml, /\.env\.docker\.example/);
+  assert.match(ciYml, /docker compose --env-file \.env\.docker\.example config -q/);
+  assert.match(ciYml, /node scripts\/verify-scanner-assets\.mjs/);
+  assert.match(ciYml, /npm ci --ignore-scripts/);
+});

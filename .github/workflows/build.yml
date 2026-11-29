@@ -29,13 +29,43 @@ jobs:
           node-version: '22'
           cache: 'npm'
 
-      - name: Install dependencies deterministically
-        run: npm ci --ignore-scripts
+      - name: Verify package-lock.json sync and .env.docker.example presence
+        run: |
+          node -e '
+            const fs = require("fs");
+            if (fs.existsSync("bun.lock")) { console.error("Conflicting bun.lock found"); process.exit(1); }
+            for (const f of ["package.json", "package-lock.json", ".env.docker.example"]) {
+              if (!fs.existsSync(f)) { console.error("Missing required file:", f); process.exit(1); }
+            }
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            const lock = JSON.parse(fs.readFileSync("package-lock.json", "utf8"));
+            const root = lock.packages && lock.packages[""];
+            if (!lock.lockfileVersion || !root || lock.name !== pkg.name || lock.version !== pkg.version) {
+              console.error("Invalid package-lock.json metadata:", lock.name, lock.version);
+              process.exit(1);
+            }
+            for (const section of ["dependencies", "devDependencies"]) {
+              const pDeps = pkg[section] || {};
+              const lDeps = root[section] || {};
+              for (const [k, v] of Object.entries(pDeps)) {
+                if (lDeps[k] !== v || !lock.packages["node_modules/" + k]) {
+                  console.error("Lockfile out of sync for", section, k, pDeps[k], "!=", lDeps[k]);
+                  process.exit(1);
+                }
+              }
+            }
+            console.log("Lockfile & .env.docker.example parity verified.");
+          '
 
-      - name: Verify strict TypeScript, ESLint, doc links and production builds
+      - name: Install dependencies deterministically
+        run: |
+          npm ci --ignore-scripts
+          npm ls --depth=0
+
+      - name: Verify browser imports, strict TypeScript, ESLint and production builds
         run: |
           npm run check:browser-imports
-          node scripts/verify-doc-links.mjs
+          npm run test:browser-imports
           npm run typecheck
           npm run lint
           npm run build
@@ -44,14 +74,20 @@ jobs:
           test -s dist-server/server.mjs
           test -s dist-server/scanner-worker.mjs
 
-      - name: Run coverage suite and verify non-empty LCOV artifact
+      - name: Run security hardening suite and 13-domain coverage gate with LCOV verification
         run: |
+          npm run test:security
           npm run test:coverage
           test -s coverage/lcov.info
           test -s coverage/coverage-summary.json
           test -s coverage/index.html
           grep -q "^SF:src/" coverage/lcov.info
           ! grep -q "^SF:/" coverage/lcov.info
+
+      - name: Verify NPM vulnerability governance and documentation links
+        run: |
+          node scripts/verify-npm-audit.mjs
+          node scripts/verify-doc-links.mjs
 
       - name: Check SonarCloud token availability (fail-transparent, never claim pass when absent)
         id: sonar_check
