@@ -17,12 +17,12 @@
 ![Padrões Abertos](https://img.shields.io/badge/SARIF%202.1.0%20%7C%20CycloneDX%20%7C%20SPDX-4f46e5?style=for-the-badge)
 ![Licença](https://img.shields.io/badge/Licen%C3%A7a-MIT-334155?style=for-the-badge)
 
-[Início Rápido com Docker](#-1-início-rápido-com-docker) ·
-[Guia de Instalação do Docker](#-2-guia-de-instalação-do-docker-windows-linux-e-macos) ·
-[Arquitetura](#-3-arquitetura-docker-first) ·
-[Scanners e Linguagens](#-4-matriz-de-linguagens-e-scanners) ·
-[Segurança e Privacidade](#-6-segurança-privacidade-e-criptografia) ·
-[Limitações](#-7-limitações-conhecidas-e-escopo)
+[Início Rápido com Docker](#1-início-rápido-com-docker) ·
+[Guia de Instalação do Docker](#2-guia-de-instalação-do-docker-windows-linux-e-macos) ·
+[Arquitetura](#3-arquitetura-docker-first) ·
+[Relatórios e CI/CD](#4-relatórios-padrões-abertos-e-integrações-cicd) ·
+[Segurança e Privacidade](#5-segurança-privacidade-e-criptografia) ·
+[Documentação Complementar](#6-documentação-complementar-e-desenvolvimento-local)
 
 </div>
 
@@ -116,6 +116,14 @@ Se você ainda não possui o Docker instalado, expanda o guia do seu sistema ope
    ```powershell
    powershell -ExecutionPolicy Bypass -File .\scripts\docker-up.ps1
    ```
+6. **Bootstrap e verificação de bases offline no Windows (PowerShell 5.1 / 7.x):**
+   - O atualizador (`scripts/docker-update-scanner-dbs.ps1`) gera arquivos temporários em UTF-8 sem BOM com quebras de linha LF (`.cjs` para `-CheckOnly` e `.sh` para atualização) e os monta em modo somente leitura (`:ro`) dentro do container efêmero do worker, evitando problemas de escape inline no `docker.exe`.
+   - O código de saída e as mensagens de erro reais do Docker são inspecionados explicitamente, e o diretório temporário é removido automaticamente ao final (em sucesso ou falha).
+   - **Recuperação / inicialização sem atualização de bases:** se houver restrição de rede, proxy ou indisponibilidade temporária ao baixar as bases SCA, você pode iniciar a aplicação imediatamente com:
+     ```powershell
+     .\scripts\docker-up.ps1 -SkipDbUpdate
+     ```
+     Nesse modo a plataforma inicia normalmente com o motor nativo e demais scanners operacionais, enquanto **Grype** e **OSV-Scanner** reportam explicitamente **`DATABASE_UNAVAILABLE`** até que o cache seja populado com `.\scripts\docker-update-scanner-dbs.ps1`.
 
 </details>
 
@@ -251,44 +259,7 @@ flowchart LR
 
 ---
 
-## 4. Matriz de Linguagens e Scanners
-
-### Linguagens Suportadas
-
-| Linguagem | Motor Nativo | Profundidade Nativa | Cobertura Adicional no Worker Docker | Limitações Principais |
-| :--- | :--- | :--- | :--- | :--- |
-| **TypeScript / JavaScript** | `FULL_AST` (`@babel/parser`) | AST completa, métricas estruturais, taint interprocedural, SAST e segredos | **ESLint** (config offline), Semgrep (regras offline), Gitleaks, Syft, Grype\*, OSV-Scanner\* | Não executa *type-checking* completo do `tsc` durante a análise. |
-| **Python** | `STRUCTURAL_AST` | Parser estrutural, SAST/taint básicos e segredos | **Ruff**, **Bandit**, **Semgrep**, Gitleaks, Syft, Grype\*, OSV-Scanner\* | Sem resolução semântica de imports dinâmicos no motor nativo. |
-| **Java** | `STRUCTURAL_AST` | Parser estrutural, SAST/taint básicos e segredos | Semgrep (offline), Gitleaks, Syft, Grype\*, OSV-Scanner\* | SpotBugs e Checkstyle não empacotados na imagem padrão. |
-| **Go** | `STRUCTURAL_AST` | Parser estrutural, SAST básicos e segredos | Semgrep (offline), Gitleaks, Syft, Grype\*, OSV-Scanner\* | Sem análise de pacotes compilados (`go vet`/`staticcheck`). |
-| **C# (.NET)** | `STRUCTURAL_AST` | Parser estrutural, SAST básicos e segredos | Gitleaks, Syft, Grype\*, OSV-Scanner\* | Roslyn / .NET SDK não incluído na imagem padrão. |
-| **Rust** | `STRUCTURAL_AST` | Parser estrutural e padrões básicos | Gitleaks, Syft, Grype\*, OSV-Scanner\* | Sem `rustc`/`clippy` na imagem padrão. |
-| **SQL** | `STRUCTURAL_AST` | Padrões estruturais de risco e injeção | — | Focado em consultas embutidas e padrões estáticos. |
-| **IaC (Dockerfile, Terraform, K8s, CI)** | `AnalyzerPluginManager` | Endurecimento, permissões e segredos | Gitleaks | Não substitui `terraform plan` nem políticas OPA em runtime. |
-
-<details>
-<summary><strong>Ver Matriz Completa de Scanners e Versões Fixadas no Worker</strong></summary>
-
-| Scanner | Finalidade | Versão Fixada | Disponibilidade no Docker Padrão | Estado Esperado no Boot |
-| :--- | :--- | :--- | :--- | :--- |
-| **Motor Nativo WinHood** | SAST, Taint, IaC, Segredos, SBOM, MQR e Quality Gates | `4.4.0` | Incluído (`winhood`) | `OPERATIONAL` |
-| **Ruff** | Qualidade e lint Python | `0.9.6` | Incluído (`winhood-scanner-worker`) | `OPERATIONAL` |
-| **Bandit** | SAST Python | `1.8.3` | Incluído (`winhood-scanner-worker`) | `OPERATIONAL` |
-| **Semgrep** | SAST multi-linguagem offline | `1.109.0` | Incluído (`winhood-scanner-worker`) | `OPERATIONAL` (regras `winhood-core.yaml`) |
-| **Gitleaks** | Detecção de segredos (`--redact`) | `8.24.0` | Incluído (`winhood-scanner-worker`) | `OPERATIONAL` |
-| **ESLint** | Qualidade e segurança JS/TS offline | `10.15.0` | Incluído (`winhood-scanner-worker`) | `OPERATIONAL` (`eslint.config.mjs` embarcado) |
-| **Syft** | Geração de SBOM CycloneDX | `1.20.0` | Incluído (`winhood-scanner-worker`) | `OPERATIONAL` |
-| **Grype** | Correlação SCA offline | `0.89.0` | Incluído (`winhood-scanner-worker`) | `OPERATIONAL` após bootstrap automático (ou `DATABASE_UNAVAILABLE` se `--skip-db-update`) |
-| **OSV-Scanner** | SCA em lockfiles offline | `2.7.1` | Incluído (`winhood-scanner-worker`) | `OPERATIONAL` após bootstrap automático (ou `DATABASE_UNAVAILABLE` se `--skip-db-update`) |
-| **CodeQL / Roslyn / SpotBugs / Checkstyle / Trivy** | Scanners externos opcionais | — | Não incluídos na imagem padrão | `NOT_INSTALLED` (importação via SARIF 2.1.0) |
-
-> **Regra de honestidade operacional:** Ferramentas em `NOT_INSTALLED`, `DATABASE_UNAVAILABLE`, `RULES_UNAVAILABLE` ou `BLOCKED` produzem `analysisVerdict: "INCONCLUSIVE"` (ou `"PARTIAL"` / `"BLOCKED"`) e **nunca** são convertidas em "0 vulnerabilidades".
-
-</details>
-
----
-
-## 5. Relatórios, Padrões Abertos e Integrações CI/CD
+## 4. Relatórios, Padrões Abertos e Integrações CI/CD
 
 - **Exportação Multiformato:** `JSON`, `SARIF 2.1.0` (compatível com GitHub Code Scanning, GitLab e Azure DevOps), `HTML5` autocontido (zero chamadas externas), `PDF (%PDF-1.4)` com cabeçalhos `Report-SHA256` / `Report-HMAC-SHA256`, e SBOM em **CycloneDX 1.5/1.7** e **SPDX 2.3/3.0.1**. Exemplos em [`examples/reports/`](./examples/reports/).
 - **CLI Determinística:** `cli/winhood-cli.ts` para análise em pipelines com Quality Gate versionado e exit codes padronizados (`0` aprovado, `1` bloqueado/rejeitado).
@@ -301,7 +272,7 @@ flowchart LR
 
 ---
 
-## 6. Segurança, Privacidade e Criptografia
+## 5. Segurança, Privacidade e Criptografia
 
 - **Zero telemetria ou conta obrigatória:** no modo padrão (`LOCAL_WEB`), nenhum arquivo ou metadado sai da máquina. Integrações externas (Git, SonarQube/SonarCloud, webhooks ou LLM opcional) exigem configuração explícita do usuário e passam por proteção anti-SSRF (`SsrfGuard`).
 - **Criptografia em repouso (`AES-256-GCM` + `ZLIB`):** código-fonte ingerido (`vault_bundle.whenc`), payloads normalizados dos scanners (`scanner_jobs_payloads.whenc`) e segredos de integrações são cifrados com derivação a partir de `WINHOOD_KEYSTORE_MASTER_SECRET`.
@@ -313,20 +284,7 @@ Consulte [`SECURITY.md`](./SECURITY.md), [`SECURITY_ARCHITECTURE.md`](./SECURITY
 
 ---
 
-## 7. Limitações Conhecidas e Escopo
-
-- **Profundidade por linguagem:** TypeScript/JavaScript possuem análise `FULL_AST`; Python, Java, Go, C#, Rust e SQL usam parser estrutural nativo (combine com Ruff, Bandit e Semgrep no worker Docker).
-- **Scanners externos não embutidos:** CodeQL, Roslyn, SpotBugs, Checkstyle e Trivy não são empacotados na imagem padrão e reportam `NOT_INSTALLED`; seus achados externos podem ser importados via **SARIF 2.1.0**.
-- **Bases offline SCA:** Grype e OSV-Scanner retornam `DATABASE_UNAVAILABLE` até que o cache offline seja populado atomicamente via `scripts/docker-update-scanner-dbs.sh` / `.ps1` (com `manifest.json` verificado por SHA-256 e TTL).
-- **Regras Semgrep e ESLint offline:** a imagem embarca `security/semgrep-offline-rules/winhood-core.yaml` e `security/semgrep-offline-rules/eslint.config.mjs`; regras corporativas adicionais podem ser montadas em `/opt/winhood-scanner-rules`.
-- **Estados inconclusivos explícitos:** falhas de scanner, timeouts ou despacho dinâmico são reportados como `INCONCLUSIVE`, `DATABASE_UNAVAILABLE`, `RULES_UNAVAILABLE`, `TIMED_OUT` ou `BLOCKED` sem inflar pontuações.
-- **Empacotamento Desktop Windows:** mantido como legado opcional no repositório; o fluxo principal recomendado é **Docker Local-Web**.
-
-Detalhes completos em [`LIMITATIONS_AND_BIAS.md`](./LIMITATIONS_AND_BIAS.md) e [`docs/LIMITATIONS.md`](./docs/LIMITATIONS.md).
-
----
-
-## 8. Documentação Complementar e Desenvolvimento Local
+## 6. Documentação Complementar e Desenvolvimento Local
 
 | Documento | Conteúdo |
 | :--- | :--- |

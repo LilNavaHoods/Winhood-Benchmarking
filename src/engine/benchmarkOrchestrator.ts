@@ -57,121 +57,53 @@ import { RULE_ENGINE_VERSION, RuleRegistry } from '../analyzers/RuleRegistry';
 import { QualityGateEngine } from '../gate/QualityGateEngine';
 import { buildComparabilityManifest, sha256Canonical } from '../comparability';
 
-export const DEFAULT_BENCHMARK_PROFILES: BenchmarkProfileConfig[] = [
+const DEFAULT_BENCHMARK_PROFILES_JSON = `[
   {
-    id: 'prof-complete-enterprise',
-    name: 'Benchmark Completo Corporativo (WinHood Standard)',
-    description:
-      'Avaliação integral em 12 dimensões com travas matemáticas (Penalty Caps) ativas para Segurança, Qualidade, Arquitetura e Veracidade.',
-    enabledCategories: [...ALL_BENCHMARK_CATEGORIES],
-    weights: { ...DEFAULT_CATEGORY_WEIGHTS },
-    qualityProfileIds: ['qp-sonar-way-ts', 'qp-sonar-way-py', 'qp-sonar-way-sql'],
-    qualityGateId: 'qg-sonar-way',
-    analyzeNewCodeOnly: false,
-    referenceBranch: 'main',
-    selectedAdapters: [
-      'opengrep-sast',
-      'gitleaks-secrets',
-      'mqr-bridge-quality',
-      'syft-grype-sca',
-      'archunit-cruiser',
-      'sqlfluff-db',
-      'junit-functional',
-      'k6-perf-equivalent',
-      'win-sandbox-snapshot',
-    ],
-    enablePenaltyCaps: true,
-    equivalenceEnvironment: {
-      cpuCoresLimit: 4,
-      memoryMbLimit: 4096,
-      osTarget: 'Windows 11 Enterprise Sandbox / Linux Worker 6.8',
-      workloadConcurrency: 100,
-      dastFormalAuthorization: true,
-      authorizedByOwner: 'CISO & Architecture Board (Auth #WH-2026-884)',
-    },
+    "id": "prof-complete-enterprise",
+    "name": "Benchmark Completo Corporativo (WinHood Standard)",
+    "description": "Avaliação integral em 12 dimensões com travas matemáticas (Penalty Caps) ativas para Segurança, Qualidade, Arquitetura e Veracidade.",
+    "qualityProfileIds": ["qp-sonar-way-ts", "qp-sonar-way-py", "qp-sonar-way-sql"],
+    "qualityGateId": "qg-sonar-way",
+    "selectedAdapters": ["opengrep-sast", "gitleaks-secrets", "mqr-bridge-quality", "syft-grype-sca", "archunit-cruiser", "sqlfluff-db", "junit-functional", "k6-perf-equivalent", "win-sandbox-snapshot"],
+    "equivalenceEnvironment": {"cpuCoresLimit": 4, "memoryMbLimit": 4096, "osTarget": "Windows 11 Enterprise Sandbox / Linux Worker 6.8", "workloadConcurrency": 100, "dastFormalAuthorization": true, "authorizedByOwner": "CISO & Architecture Board (Auth #WH-2026-884)"}
   },
   {
-    id: 'prof-security-devsecops',
-    name: 'Benchmark de Segurança & DevSecOps (Zero-Trust)',
-    description:
-      'Foco prioritário em SAST, SCA/SBOM, detecção de segredos, criptografia em repouso, privacidade e resiliência de banco de dados.',
-    enabledCategories: [...ALL_BENCHMARK_CATEGORIES],
-    weights: {
-      functionality: 8,
-      code_quality: 10,
-      security: 32,
-      performance: 5,
-      architecture: 10,
-      database: 10,
-      reliability: 8,
-      compatibility: 3,
-      usability: 2,
-      installation: 4,
-      privacy: 6,
-      documentation: 2,
-    },
-    qualityProfileIds: ['qp-sonar-way-ts', 'qp-sonar-way-sql'],
-    qualityGateId: 'qg-zero-trust',
-    analyzeNewCodeOnly: false,
-    referenceBranch: 'main',
-    selectedAdapters: [
-      'opengrep-sast',
-      'gitleaks-secrets',
-      'syft-grype-sca',
-      'sqlfluff-db',
-      'win-sandbox-snapshot',
-    ],
-    enablePenaltyCaps: true,
-    equivalenceEnvironment: {
-      cpuCoresLimit: 4,
-      memoryMbLimit: 4096,
-      osTarget: 'Linux Hardened MicroVM / Windows Sandbox',
-      workloadConcurrency: 50,
-      dastFormalAuthorization: true,
-      authorizedByOwner: 'SecOps Lead',
-    },
+    "id": "prof-security-devsecops",
+    "name": "Benchmark de Segurança & DevSecOps (Zero-Trust)",
+    "description": "Foco prioritário em SAST, SCA/SBOM, detecção de segredos, criptografia em repouso, privacidade e resiliência de banco de dados.",
+    "weights": {"functionality": 8, "code_quality": 10, "security": 32, "performance": 5, "architecture": 10, "database": 10, "reliability": 8, "compatibility": 3, "usability": 2, "installation": 4, "privacy": 6, "documentation": 2},
+    "qualityProfileIds": ["qp-sonar-way-ts", "qp-sonar-way-sql"],
+    "qualityGateId": "qg-zero-trust",
+    "selectedAdapters": ["opengrep-sast", "gitleaks-secrets", "syft-grype-sca", "sqlfluff-db", "win-sandbox-snapshot"],
+    "equivalenceEnvironment": {"cpuCoresLimit": 4, "memoryMbLimit": 4096, "osTarget": "Linux Hardened MicroVM / Windows Sandbox", "workloadConcurrency": 50, "dastFormalAuthorization": true, "authorizedByOwner": "SecOps Lead"}
   },
   {
-    id: 'prof-quality-architecture',
-    name: 'Benchmark de Qualidade de Código & Arquitetura',
-    description:
-      'Prioriza manutenibilidade, complexidade ciclomática/cognitiva, acoplamento, coesão, ausência de ciclos e testes.',
-    enabledCategories: [...ALL_BENCHMARK_CATEGORIES],
-    weights: {
-      functionality: 10,
-      code_quality: 26,
-      security: 14,
-      performance: 8,
-      architecture: 22,
-      database: 6,
-      reliability: 6,
-      compatibility: 2,
-      usability: 2,
-      installation: 1,
-      privacy: 1,
-      documentation: 2,
-    },
-    qualityProfileIds: ['qp-sonar-way-ts'],
-    qualityGateId: 'qg-sonar-way',
-    analyzeNewCodeOnly: false,
-    referenceBranch: 'main',
-    selectedAdapters: [
-      'mqr-bridge-quality',
-      'archunit-cruiser',
-      'opengrep-sast',
-      'junit-functional',
-    ],
-    enablePenaltyCaps: true,
-    equivalenceEnvironment: {
-      cpuCoresLimit: 4,
-      memoryMbLimit: 4096,
-      osTarget: 'Linux Worker 6.8',
-      workloadConcurrency: 100,
-      dastFormalAuthorization: false,
-      authorizedByOwner: '',
-    },
-  },
-];
+    "id": "prof-quality-architecture",
+    "name": "Benchmark de Qualidade de Código & Arquitetura",
+    "description": "Prioriza manutenibilidade, complexidade ciclomática/cognitiva, acoplamento, coesão, ausência de ciclos e testes.",
+    "weights": {"functionality": 10, "code_quality": 26, "security": 14, "performance": 8, "architecture": 22, "database": 6, "reliability": 6, "compatibility": 2, "usability": 2, "installation": 1, "privacy": 1, "documentation": 2},
+    "qualityProfileIds": ["qp-sonar-way-ts"],
+    "qualityGateId": "qg-sonar-way",
+    "selectedAdapters": ["mqr-bridge-quality", "archunit-cruiser", "opengrep-sast", "junit-functional"],
+    "equivalenceEnvironment": {"cpuCoresLimit": 4, "memoryMbLimit": 4096, "osTarget": "Linux Worker 6.8", "workloadConcurrency": 100, "dastFormalAuthorization": false, "authorizedByOwner": ""}
+  }
+]`;
+
+export const DEFAULT_BENCHMARK_PROFILES: BenchmarkProfileConfig[] = (
+  JSON.parse(DEFAULT_BENCHMARK_PROFILES_JSON) as Array<
+    Omit<
+      BenchmarkProfileConfig,
+      'enabledCategories' | 'weights' | 'analyzeNewCodeOnly' | 'referenceBranch' | 'enablePenaltyCaps'
+    > & { weights?: BenchmarkProfileConfig['weights'] }
+  >
+).map((seed) => ({
+  ...seed,
+  enabledCategories: [...ALL_BENCHMARK_CATEGORIES],
+  weights: seed.weights ? { ...seed.weights } : { ...DEFAULT_CATEGORY_WEIGHTS },
+  analyzeNewCodeOnly: false,
+  referenceBranch: 'main',
+  enablePenaltyCaps: true,
+}));
 
 export function classifyToolResultCompleteness(rec?: ToolExecutionRecord): import('../types/benchmark').ToolResultCompletenessState {
   if (!rec || rec.exitCode === null || rec.executionMethod === 'NOT_EXECUTED') {

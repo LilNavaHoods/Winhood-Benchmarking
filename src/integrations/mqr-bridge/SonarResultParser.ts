@@ -297,52 +297,32 @@ export class SonarResultParser {
     softwareName: string
   ): NormalizedFinding[] {
     return issues.map((iss) => {
-      let category: NormalizedFinding['category'] = 'CODE_QUALITY';
+      const hasAnyTerm = (text: string, terms: readonly string[]): boolean =>
+        terms.some((term) => text.includes(term));
+
       const ruleLow = (iss.ruleKey || '').toLowerCase();
       const msgLow = (iss.message || '').toLowerCase();
-
+      let category: NormalizedFinding['category'] = 'CODE_QUALITY';
       if (
-        ruleLow.includes('sql') ||
-        ruleLow.includes('injection') ||
-        ruleLow.includes('database') ||
-        ruleLow.includes('db') ||
-        msgLow.includes('sql') ||
-        msgLow.includes('database') ||
-        msgLow.includes('query')
+        hasAnyTerm(ruleLow, ['sql', 'injection', 'database', 'db']) ||
+        hasAnyTerm(msgLow, ['sql', 'database', 'query'])
       ) {
         category = 'DATABASE';
       } else if (
-        ruleLow.includes('secret') ||
-        ruleLow.includes('password') ||
-        ruleLow.includes('token') ||
-        ruleLow.includes('auth') ||
-        ruleLow.includes('key') ||
-        ruleLow.includes('credential') ||
-        msgLow.includes('password') ||
-        msgLow.includes('token') ||
-        msgLow.includes('credential') ||
-        msgLow.includes('secret')
+        hasAnyTerm(ruleLow, ['secret', 'password', 'token', 'auth', 'key', 'credential']) ||
+        hasAnyTerm(msgLow, ['password', 'token', 'credential', 'secret'])
       ) {
         category = 'SECRETS';
       } else if (
-        ruleLow.includes('http') ||
-        ruleLow.includes('cors') ||
-        ruleLow.includes('ssrf') ||
-        ruleLow.includes('xss') ||
-        ruleLow.includes('csrf') ||
-        ruleLow.includes('tls') ||
-        ruleLow.includes('ssl') ||
-        ruleLow.includes('network') ||
-        msgLow.includes('http') ||
-        msgLow.includes('network') ||
-        msgLow.includes('endpoint')
+        hasAnyTerm(ruleLow, ['http', 'cors', 'ssrf', 'xss', 'csrf', 'tls', 'ssl', 'network']) ||
+        hasAnyTerm(msgLow, ['http', 'network', 'endpoint']) ||
+        iss.type === 'VULNERABILITY' ||
+        iss.type === 'SECURITY_HOTSPOT'
       ) {
         category = 'SAST';
-      } else if (iss.type === 'VULNERABILITY' || iss.type === 'SECURITY_HOTSPOT') {
-        category = 'SAST';
-      } else if (ruleLow.includes('dep') || ruleLow.includes('cve') || ruleLow.includes('vulnerability')) {
+      } else if (hasAnyTerm(ruleLow, ['dep', 'cve', 'vulnerability'])) {
         category = 'SCA';
-      } else if (ruleLow.includes('arch') || ruleLow.includes('cycle') || ruleLow.includes('coupling')) {
+      } else if (hasAnyTerm(ruleLow, ['arch', 'cycle', 'coupling'])) {
         category = 'ARCHITECTURE';
       }
 

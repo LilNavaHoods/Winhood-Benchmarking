@@ -22,64 +22,8 @@ import {
   Download,
 } from 'lucide-react';
 import { apiFetchJson } from '../utils/apiClient';
-import { BenchmarkRun } from '../types/benchmark';
+import { BenchmarkRun, type HostHardwareBenchmarkResult } from '../types/benchmark';
 import { HairlineAnimatedFigure } from './HairlineAnimatedFigure';
-
-interface HostHardwareBenchmarkResult {
-  benchmarkId: string;
-  executedAt: string;
-  hostSummary: {
-    cpuModel: string;
-    cpuCores: number;
-    architecture: string;
-    operatingSystem: string;
-    kernelRelease: string;
-    ramTotalMb: number;
-    ramAvailableMb: number;
-    diskFreeGb: number;
-  };
-  cpuBenchmark: {
-    sha256OpsPerSec: number;
-    matrixFlopsMflops: number;
-    astParseOpsPerSec: number;
-    p95LatencyMs: number;
-    p99LatencyMs: number;
-    singleCoreScore: number;
-    multiCoreEstimatedScore: number;
-  };
-  memoryBenchmark: {
-    bufferSizeMb: number;
-    sequentialWriteMbPerSec: number;
-    sequentialReadMbPerSec: number;
-    allocationLatencyUs: number;
-    memoryScore: number;
-  };
-  storageBenchmark: {
-    testPayloadMb: number;
-    sequentialWriteMbPerSec: number;
-    sequentialReadMbPerSec: number;
-    random4kIops: number;
-    tempFileCleanedUp: boolean;
-    storageScore: number;
-  };
-  overallHostScore: number;
-  tier: 'S' | 'A' | 'B' | 'C';
-  statisticalTelemetry?: {
-    warmupRoundsDiscarded: number;
-    measuredRoundsCount: number;
-    outliersFilteredCount: number;
-    medianRoundMs: number;
-    p95RoundMs: number;
-    p99RoundMs: number;
-    meanRoundMs: number;
-    stdDevMs: number;
-    iqrMs: number;
-    coefficientOfVariationPercent: number;
-    confidenceLevel: 'HIGH' | 'MODERATE' | 'LOW_NOISY_NEIGHBOR';
-    roundSamplesMs: number[];
-  };
-  verificationSha256: string;
-}
 
 interface DisplayGpuTelemetry {
   screenWidth: number;

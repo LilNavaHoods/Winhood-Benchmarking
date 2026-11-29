@@ -30,6 +30,17 @@ import type {
 import { CATEGORY_LABELS, TwelvePillarRadarSvg } from './DashboardModule';
 import { ALL_BENCHMARK_CATEGORIES } from '../shared/benchmarkCategories';
 import { HairlineAnimatedFigure, type HairlineFigureType } from './HairlineAnimatedFigure';
+import { ModuleSubTabBar } from './ModuleSubTabBar';
+
+const VISUAL_CATEGORY_ROWS = [
+  'all|Visão Consolidada Geral|vault|#10b981|Consolidação de todas as 12 categorias de qualidade e segurança avaliadas.|*',
+  'database|Banco de Dados & Storage|lockers|#3b82f6|Sanitização SQL, injeções, transações, integridade referencial e persistência em disco.|database',
+  'security|Segurança Geral & DevSecOps|vault|#10b981|Postura de segurança SAST, mitigação de vulnerabilidades CWE/OWASP e resiliência criptográfica.|security,privacy',
+  'auth_passwords|IAM, Senhas & Segredos|padlock|#f59e0b|Senhas hardcoded, tokens expostos, controle de acesso e proteção de credenciais.|security,privacy',
+  'web_network|Comunicação Web, APIs & TLS|router|#06b6d4|Headers HTTP/HTTPS, TLS, SSRF, CORS, endpoints REST e segurança de rede.|compatibility,security',
+  'code_quality|Qualidade de Código & SAST|layers|#8b5cf6|Clean Code, complexidade ciclomática, duplicações de código e dívida técnica.|code_quality,architecture',
+  'performance|Performance & Hardware/OS|gauge|#f43f5e|Throughput, latência, tempo de resposta e consumo de recursos de CPU e memória.|performance,reliability',
+].join('\n');
 
 const VISUAL_CATEGORIES_CONFIG: Array<{
   id: VisualReportCategoryKey;
@@ -38,64 +49,18 @@ const VISUAL_CATEGORIES_CONFIG: Array<{
   color: string;
   description: string;
   benchmarkCategories: BenchmarkCategoryKey[];
-}> = [
-  {
-    id: 'all',
-    label: 'Visão Consolidada Geral',
-    figure: 'vault',
-    color: '#10b981',
-    description: 'Consolidação de todas as 12 categorias de qualidade e segurança avaliadas.',
-    benchmarkCategories: ALL_BENCHMARK_CATEGORIES,
-  },
-  {
-    id: 'database',
-    label: 'Banco de Dados & Storage',
-    figure: 'lockers',
-    color: '#3b82f6',
-    description: 'Sanitização SQL, injeções, transações, integridade referencial e persistência em disco.',
-    benchmarkCategories: ['database'],
-  },
-  {
-    id: 'security',
-    label: 'Segurança Geral & DevSecOps',
-    figure: 'vault',
-    color: '#10b981',
-    description: 'Postura de segurança SAST, mitigação de vulnerabilidades CWE/OWASP e resiliência criptográfica.',
-    benchmarkCategories: ['security', 'privacy'],
-  },
-  {
-    id: 'auth_passwords',
-    label: 'IAM, Senhas & Segredos',
-    figure: 'padlock',
-    color: '#f59e0b',
-    description: 'Senhas hardcoded, tokens expostos, controle de acesso e proteção de credenciais.',
-    benchmarkCategories: ['security', 'privacy'],
-  },
-  {
-    id: 'web_network',
-    label: 'Comunicação Web, APIs & TLS',
-    figure: 'router',
-    color: '#06b6d4',
-    description: 'Headers HTTP/HTTPS, TLS, SSRF, CORS, endpoints REST e segurança de rede.',
-    benchmarkCategories: ['compatibility', 'security'],
-  },
-  {
-    id: 'code_quality',
-    label: 'Qualidade de Código & SAST',
-    figure: 'layers',
-    color: '#8b5cf6',
-    description: 'Clean Code, complexidade ciclomática, duplicações de código e dívida técnica.',
-    benchmarkCategories: ['code_quality', 'architecture'],
-  },
-  {
-    id: 'performance',
-    label: 'Performance & Hardware/OS',
-    figure: 'gauge',
-    color: '#f43f5e',
-    description: 'Throughput, latência, tempo de resposta e consumo de recursos de CPU e memória.',
-    benchmarkCategories: ['performance', 'reliability'],
-  },
-];
+}> = VISUAL_CATEGORY_ROWS.split('\n').map((row) => {
+  const [id, label, figure, color, description, cats] = row.split('|');
+  return {
+    id: id as VisualReportCategoryKey,
+    label,
+    figure: figure as HairlineFigureType,
+    color,
+    description,
+    benchmarkCategories:
+      cats === '*' ? ALL_BENCHMARK_CATEGORIES : (cats.split(',') as BenchmarkCategoryKey[]),
+  };
+});
 
 interface VeracityAdaptersReportsModuleProps {
   latestRun: BenchmarkRun | null;
@@ -689,26 +654,15 @@ export const VeracityAdaptersReportsModule: React.FC<
           </div>
         </div>
 
-        <div className="flex items-center gap-1 p-1 rounded-lg bg-slate-200/70 dark:bg-[#0f141c] border border-slate-300/60 dark:border-slate-800 shrink-0">
-          {[
+        <ModuleSubTabBar
+          tabs={[
             { id: 'veracity', label: 'Veracidade & Evidências' },
             { id: 'adapters', label: 'Adaptadores & OTel' },
             { id: 'reports', label: 'Relatórios & Auditoria MQR' },
-          ].map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setSubTab(t.id as typeof subTab)}
-              className={`px-3.5 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                subTab === t.id
-                  ? 'bg-[#31d6c4] text-slate-950'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
-              }`}
-            >
-              {t.label}
-            </button>
-          ))}
-        </div>
+          ]}
+          activeTab={subTab}
+          onSelect={setSubTab}
+        />
       </div>
 
       {/* Sub-Tab 1: Veracity Engine & Append-Only Evidence Chain */}

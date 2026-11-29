@@ -261,65 +261,84 @@ export class SandboxExecutor {
     };
   }
 
-  /**
-   * Executa código/ferramenta exclusivamente dentro de workspace efêmero e mecanismo de isolamento verificado.
-   * Nunca recorre a fallback inseguro no host se o isolamento requerido não estiver disponível.
-   */
-  public static runSandboxedNodeTest(params: {
-    filesMap: Record<string, string>;
-    testFiles: string[];
-    timeoutMs?: number;
+  private static buildBlockedSandboxResult(params: {
+    isolationMode: SandboxedCommandResult['isolationMode'];
+    stderr: string;
+    stderrDigestSeed: string;
+    startedAt: string;
+    durationMs?: number;
+    limitations: string[];
   }): SandboxedCommandResult {
+    return {
+      executed: false,
+      blocked: true,
+      isolationMode: params.isolationMode,
+      isolationState: 'ISOLATION_FAILED',
+      recoveryVerified: false,
+      exitCode: null,
+      stdout: '',
+      stderr: params.stderr,
+      stdoutSha256: crypto.createHash('sha256').update('').digest('hex'),
+      stderrSha256: crypto.createHash('sha256').update(params.stderrDigestSeed).digest('hex'),
+      durationMs: params.durationMs ?? 0,
+      startedAt: params.startedAt,
+      completedAt: new Date().toISOString(),
+      limitations: params.limitations,
+    };
+  }
+
+  private static executeSandboxedNodeTest(
+    params: {
+      filesMap: Record<string, string>;
+      testFiles: string[];
+      timeoutMs?: number;
+    },
+    options: {
+      allowBwrapHostCheck: boolean;
+      verifyRecoveryInFinally: boolean;
+      escapeStderrPrefix: string;
+      escapeDigestSeed: string;
+      escapeLimitationPrefix: string;
+    }
+  ): SandboxedCommandResult {
     const probe = SandboxExecutor.probeHostIsolation();
     const startedAt = new Date().toISOString();
     const timeoutMs = Math.min(60_000, Math.max(1000, params.timeoutMs ?? 25_000));
 
-    if (!probe.nodePermissionSupported && !probe.bwrapAvailable && !probe.dockerAvailable) {
-      return {
-        executed: false,
-        blocked: true,
+    const hasIsolation =
+      probe.nodePermissionSupported ||
+      probe.dockerAvailable ||
+      (options.allowBwrapHostCheck && probe.bwrapAvailable);
+
+    if (!hasIsolation) {
+      return SandboxExecutor.buildBlockedSandboxResult({
         isolationMode: 'UNAVAILABLE_HOST',
-        isolationState: 'ISOLATION_FAILED',
-        recoveryVerified: false,
-        exitCode: null,
-        stdout: '',
         stderr: 'Execução bloqueada: nenhum mecanismo real de sandbox disponível no host.',
-        stdoutSha256: crypto.createHash('sha256').update('').digest('hex'),
-        stderrSha256: crypto.createHash('sha256').update('ISOLATION_FAILED').digest('hex'),
-        durationMs: 0,
+        stderrDigestSeed: 'ISOLATION_FAILED',
         startedAt,
-        completedAt: new Date().toISOString(),
         limitations: probe.limitations,
-      };
+      });
     }
 
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'winhood-sbx-'));
     const realTmpRoot = fs.realpathSync(tmpRoot);
-    let isolationState: IsolationLifecycleState;
-    let recoveryVerified: boolean;
     const startMs = performance.now();
+    let result: SandboxedCommandResult | null = null;
 
     try {
       for (const [relPath, content] of Object.entries(params.filesMap || {})) {
         const cleanRel = relPath.replace(/^\/+/, '');
         const resolved = path.resolve(realTmpRoot, cleanRel);
         if (!resolved.startsWith(realTmpRoot + path.sep) && resolved !== realTmpRoot) {
-          return {
-            executed: false,
-            blocked: true,
+          result = SandboxExecutor.buildBlockedSandboxResult({
             isolationMode: probe.isolationMode,
-            isolationState: 'ISOLATION_FAILED',
-            recoveryVerified: false,
-            exitCode: null,
-            stdout: '',
-            stderr: `Path traversal bloqueado no sandbox: ${relPath}`,
-            stdoutSha256: crypto.createHash('sha256').update('').digest('hex'),
-            stderrSha256: crypto.createHash('sha256').update('PATH_TRAVERSAL_BLOCKED').digest('hex'),
-            durationMs: Math.round(performance.now() - startMs),
+            stderr: `${options.escapeStderrPrefix}: ${relPath}`,
+            stderrDigestSeed: options.escapeDigestSeed,
             startedAt,
-            completedAt: new Date().toISOString(),
-            limitations: [`Arquivo rejeitado por violação de fronteira do workspace: ${relPath}`],
-          };
+            durationMs: Math.round(performance.now() - startMs),
+            limitations: [`${options.escapeLimitationPrefix}: ${relPath}`],
+          });
+          return result;
         }
         fs.mkdirSync(path.dirname(resolved), { recursive: true });
         fs.writeFileSync(resolved, content, 'utf8');
@@ -333,278 +352,11 @@ export class SandboxExecutor {
         }
       }
 
-      isolationState = 'ISOLATION_VERIFIED';
-      const childEnv = buildMinimalSandboxEnv(realTmpRoot);
-      const nodeRuntime = resolveNodeRuntimeForSubprocess();
-
-      let res;
-      if (probe.dockerAvailable) {
-        // Ensure read-only bind mount is readable by unprivileged container UID 65534:65534
-        try {
-          fs.chmodSync(realTmpRoot, 0o750);
-          for (const relPath of Object.keys(params.filesMap || {})) {
-            const p = path.resolve(realTmpRoot, relPath.replace(/^\/+/, ''));
-            if (p.startsWith(realTmpRoot + path.sep) && fs.existsSync(p)) {
-              fs.chmodSync(p, 0o640);
-            }
-          }
-        } catch {
-          // Windows/restricted fs chmod best-effort
-        }
-        // Ephemeral rootless/restricted container using absolute system binary path, NEVER mounting docker.sock
-        res = spawnSync(
-          getDockerBinaryPath(),
-          [
-            'run',
-            '--rm',
-            '--network=none',
-            '--read-only',
-            '--cap-drop=ALL',
-            '--security-opt=no-new-privileges',
-            '--pids-limit=64',
-            '--memory=512m',
-            '--cpus=1',
-            '--user=65534:65534',
-            '--tmpfs',
-            '/tmp:rw,noexec,nosuid,size=64m',
-            '-v',
-            `${realTmpRoot}:/workspace:ro`,
-            '-w',
-            '/workspace',
-            'node:22-alpine',
-            'node',
-            '--test',
-            '--test-reporter=tap',
-            ...safeTestFiles,
-          ],
-          {
-            shell: false,
-            encoding: 'utf8',
-            timeout: timeoutMs,
-            maxBuffer: 4 * 1024 * 1024,
-            env: childEnv,
-          }
-        );
-      } else {
-        // Node.js Permission Model: restricts FS read/write strictly to realTmpRoot,
-        // denies --allow-child-process and --allow-worker by default, strips all host secrets.
-        const runnerFile = path.join(realTmpRoot, '.winhood_runner.mjs');
-        const runnerScript = [
-          `const files = ${JSON.stringify(safeTestFiles.map((tf) => './' + tf.replace(/\\/g, '/')))};`,
-          `for (const f of files) { await import(f); }`,
-        ].join('\n');
-        fs.writeFileSync(runnerFile, runnerScript, 'utf8');
-        res = spawnSync(
-          nodeRuntime.executablePath,
-          [
-            '--permission',
-            `--allow-fs-read=${realTmpRoot}`,
-            `--allow-fs-write=${realTmpRoot}`,
-            '--max-old-space-size=256',
-            '--test-reporter=tap',
-            runnerFile,
-          ],
-          {
-            cwd: realTmpRoot,
-            shell: false,
-            encoding: 'utf8',
-            timeout: timeoutMs,
-            maxBuffer: 4 * 1024 * 1024,
-            env: childEnv,
-          }
-        );
-      }
-
-      isolationState = 'EXECUTION_TERMINATED';
-      const durationMs = Math.max(1, Math.round(performance.now() - startMs));
-      const stdout = res.stdout || '';
-      const stderr = res.stderr || '';
-      const timedOut = Boolean(res.error && (res.error as NodeJS.ErrnoException).code === 'ETIMEDOUT');
-
-      const result: SandboxedCommandResult = {
-        executed: !timedOut && res.status !== null && !res.error,
-        blocked: false,
-        isolationMode: probe.dockerAvailable ? 'RESTRICTED_CONTAINER' : 'NODE_PERMISSION_SUBPROCESS',
-        isolationState,
-        recoveryVerified: false,
-        exitCode: res.status,
-        stdout,
-        stderr: timedOut ? `Timeout excedido (${timeoutMs}ms): processo encerrado.\n${stderr}` : stderr,
-        stdoutSha256: crypto.createHash('sha256').update(stdout, 'utf8').digest('hex'),
-        stderrSha256: crypto.createHash('sha256').update(stderr, 'utf8').digest('hex'),
-        durationMs,
-        startedAt,
-        completedAt: new Date().toISOString(),
-        limitations: probe.limitations,
-      };
-
-      try {
-        fs.rmSync(realTmpRoot, { recursive: true, force: true });
-        recoveryVerified = !fs.existsSync(realTmpRoot);
-      } catch {
-        recoveryVerified = false;
-      }
-      result.recoveryVerified = recoveryVerified;
-      result.isolationState = recoveryVerified ? 'RECOVERY_VERIFIED' : 'ISOLATION_FAILED';
-      return result;
-    } finally {
-      if (fs.existsSync(realTmpRoot)) {
-        try {
-          fs.rmSync(realTmpRoot, { recursive: true, force: true });
-        } catch {
-          // Best-effort cleanup if exception occurred before normal return
-        }
-      }
-    }
-  }
-
-  /**
-   * Wrapper com confirmação pós-limpeza no valor retornado (`recoveryVerified === true` somente se diretório temporário não existir mais).
-   */
-  public static runSandboxedNodeTestWithRecovery(params: {
-    filesMap: Record<string, string>;
-    testFiles: string[];
-    timeoutMs?: number;
-  }): SandboxedCommandResult {
-    const probe = SandboxExecutor.probeHostIsolation();
-    const startedAt = new Date().toISOString();
-    const timeoutMs = Math.min(60_000, Math.max(1000, params.timeoutMs ?? 25_000));
-
-    if (!probe.nodePermissionSupported && !probe.dockerAvailable) {
-      return {
-        executed: false,
-        blocked: true,
-        isolationMode: 'UNAVAILABLE_HOST',
-        isolationState: 'ISOLATION_FAILED',
-        recoveryVerified: false,
-        exitCode: null,
-        stdout: '',
-        stderr: 'Execução bloqueada: nenhum mecanismo real de sandbox disponível no host.',
-        stdoutSha256: crypto.createHash('sha256').update('').digest('hex'),
-        stderrSha256: crypto.createHash('sha256').update('ISOLATION_FAILED').digest('hex'),
-        durationMs: 0,
-        startedAt,
-        completedAt: new Date().toISOString(),
-        limitations: probe.limitations,
-      };
-    }
-
-    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'winhood-sbx-'));
-    const realTmpRoot = fs.realpathSync(tmpRoot);
-    const startMs = performance.now();
-    let result: SandboxedCommandResult | null = null;
-
-    try {
-      for (const [relPath, content] of Object.entries(params.filesMap || {})) {
-        const cleanRel = relPath.replace(/^\/+/, '');
-        const resolved = path.resolve(realTmpRoot, cleanRel);
-        if (!resolved.startsWith(realTmpRoot + path.sep) && resolved !== realTmpRoot) {
-          result = {
-            executed: false,
-            blocked: true,
-            isolationMode: probe.isolationMode,
-            isolationState: 'ISOLATION_FAILED',
-            recoveryVerified: false,
-            exitCode: null,
-            stdout: '',
-            stderr: `Tentativa de escapar do workspace isolado bloqueada: ${relPath}`,
-            stdoutSha256: crypto.createHash('sha256').update('').digest('hex'),
-            stderrSha256: crypto.createHash('sha256').update('PATH_ESCAPE_BLOCKED').digest('hex'),
-            durationMs: Math.round(performance.now() - startMs),
-            startedAt,
-            completedAt: new Date().toISOString(),
-            limitations: [`Arquivo bloqueado por traversal: ${relPath}`],
-          };
-          return result;
-        }
-        fs.mkdirSync(path.dirname(resolved), { recursive: true });
-        fs.writeFileSync(resolved, content, 'utf8');
-      }
-
-      const safeTestFiles = params.testFiles.map((tf) => tf.replace(/^\/+/, ''));
-      for (const tf of safeTestFiles) {
-        const resolvedTf = path.resolve(realTmpRoot, tf);
-        if (!resolvedTf.startsWith(realTmpRoot + path.sep)) {
-          throw new Error(`Test path outside sandbox: ${tf}`);
-        }
-      }
-
       const childEnv = buildMinimalSandboxEnv(realTmpRoot);
       const nodeRuntime = resolveNodeRuntimeForSubprocess();
       const res = probe.dockerAvailable
-        ? (() => {
-            try {
-              fs.chmodSync(realTmpRoot, 0o750);
-              for (const relPath of Object.keys(params.filesMap || {})) {
-                const p = path.resolve(realTmpRoot, relPath.replace(/^\/+/, ''));
-                if (p.startsWith(realTmpRoot + path.sep) && fs.existsSync(p)) {
-                  fs.chmodSync(p, 0o640);
-                }
-              }
-            } catch {
-              // Best-effort chmod
-            }
-            return spawnSync(
-              getDockerBinaryPath(),
-              [
-                'run',
-                '--rm',
-                '--network=none',
-                '--read-only',
-                '--cap-drop=ALL',
-                '--security-opt=no-new-privileges',
-                '--pids-limit=64',
-                '--memory=512m',
-                '--cpus=1',
-                '--user=65534:65534',
-                '--tmpfs',
-                '/tmp:rw,noexec,nosuid,size=64m',
-                '-v',
-                `${realTmpRoot}:/workspace:ro`,
-                '-w',
-                '/workspace',
-                'node:22-alpine',
-                'node',
-                '--test',
-                '--test-reporter=tap',
-                ...safeTestFiles,
-              ],
-              {
-                shell: false,
-                encoding: 'utf8',
-                timeout: timeoutMs,
-                maxBuffer: 4 * 1024 * 1024,
-                env: childEnv,
-              }
-            );
-          })()
-        : (() => {
-            const runnerFile = path.join(realTmpRoot, '.winhood_runner.mjs');
-            const runnerScript = [
-              `const files = ${JSON.stringify(safeTestFiles.map((tf) => './' + tf.replace(/\\/g, '/')))};`,
-              `for (const f of files) { await import(f); }`,
-            ].join('\n');
-            fs.writeFileSync(runnerFile, runnerScript, 'utf8');
-            return spawnSync(
-              nodeRuntime.executablePath,
-              [
-                '--permission',
-                `--allow-fs-read=${realTmpRoot}`,
-                `--allow-fs-write=${realTmpRoot}`,
-                '--max-old-space-size=256',
-                '--test-reporter=tap',
-                runnerFile,
-              ],
-              {
-                cwd: realTmpRoot,
-                shell: false,
-                encoding: 'utf8',
-                timeout: timeoutMs,
-                maxBuffer: 4 * 1024 * 1024,
-                env: childEnv,
-              }
-            );
-          })();
+        ? SandboxExecutor.spawnDockerNodeTests(realTmpRoot, params.filesMap || {}, safeTestFiles, timeoutMs, childEnv)
+        : SandboxExecutor.spawnNodePermissionTests(realTmpRoot, safeTestFiles, nodeRuntime.executablePath, timeoutMs, childEnv);
 
       const durationMs = Math.max(1, Math.round(performance.now() - startMs));
       const stdout = res.stdout || '';
@@ -630,18 +382,146 @@ export class SandboxExecutor {
     } finally {
       let cleaned: boolean;
       try {
-        fs.rmSync(realTmpRoot, { recursive: true, force: true });
+        if (fs.existsSync(realTmpRoot)) {
+          fs.rmSync(realTmpRoot, { recursive: true, force: true });
+        }
         cleaned = !fs.existsSync(realTmpRoot);
       } catch {
         cleaned = false;
       }
-      if (result) {
+      if (result && (options.verifyRecoveryInFinally || !result.blocked)) {
         result.recoveryVerified = cleaned;
         result.isolationState = cleaned ? 'RECOVERY_VERIFIED' : 'ISOLATION_FAILED';
       }
     }
 
-    return result!;
+    return result;
+  }
+
+  private static spawnDockerNodeTests(
+    realTmpRoot: string,
+    filesMap: Record<string, string>,
+    safeTestFiles: string[],
+    timeoutMs: number,
+    childEnv: NodeJS.ProcessEnv
+  ) {
+    // Ensure read-only bind mount is readable by unprivileged container UID 65534:65534
+    try {
+      fs.chmodSync(realTmpRoot, 0o750);
+      for (const relPath of Object.keys(filesMap)) {
+        const p = path.resolve(realTmpRoot, relPath.replace(/^\/+/, ''));
+        if (p.startsWith(realTmpRoot + path.sep) && fs.existsSync(p)) {
+          fs.chmodSync(p, 0o640);
+        }
+      }
+    } catch {
+      // Windows/restricted fs chmod best-effort
+    }
+    // Ephemeral rootless/restricted container using absolute system binary path, NEVER mounting docker.sock
+    return spawnSync(
+      getDockerBinaryPath(),
+      [
+        'run',
+        '--rm',
+        '--network=none',
+        '--read-only',
+        '--cap-drop=ALL',
+        '--security-opt=no-new-privileges',
+        '--pids-limit=64',
+        '--memory=512m',
+        '--cpus=1',
+        '--user=65534:65534',
+        '--tmpfs',
+        '/tmp:rw,noexec,nosuid,size=64m',
+        '-v',
+        `${realTmpRoot}:/workspace:ro`,
+        '-w',
+        '/workspace',
+        'node:22-alpine',
+        'node',
+        '--test',
+        '--test-reporter=tap',
+        ...safeTestFiles,
+      ],
+      {
+        shell: false,
+        encoding: 'utf8',
+        timeout: timeoutMs,
+        maxBuffer: 4 * 1024 * 1024,
+        env: childEnv,
+      }
+    );
+  }
+
+  private static spawnNodePermissionTests(
+    realTmpRoot: string,
+    safeTestFiles: string[],
+    executablePath: string,
+    timeoutMs: number,
+    childEnv: NodeJS.ProcessEnv
+  ) {
+    // Node.js Permission Model: restricts FS read/write strictly to realTmpRoot,
+    // denies --allow-child-process and --allow-worker by default, strips all host secrets.
+    const runnerFile = path.join(realTmpRoot, '.winhood_runner.mjs');
+    const runnerScript = [
+      `const files = ${JSON.stringify(safeTestFiles.map((tf) => './' + tf.replace(/\\/g, '/')))};`,
+      `for (const f of files) { await import(f); }`,
+    ].join('\n');
+    fs.writeFileSync(runnerFile, runnerScript, 'utf8');
+    return spawnSync(
+      executablePath,
+      [
+        '--permission',
+        `--allow-fs-read=${realTmpRoot}`,
+        `--allow-fs-write=${realTmpRoot}`,
+        '--max-old-space-size=256',
+        '--test-reporter=tap',
+        runnerFile,
+      ],
+      {
+        cwd: realTmpRoot,
+        shell: false,
+        encoding: 'utf8',
+        timeout: timeoutMs,
+        maxBuffer: 4 * 1024 * 1024,
+        env: childEnv,
+      }
+    );
+  }
+
+  /**
+   * Executa código/ferramenta exclusivamente dentro de workspace efêmero e mecanismo de isolamento verificado.
+   * Nunca recorre a fallback inseguro no host se o isolamento requerido não estiver disponível.
+   */
+  public static runSandboxedNodeTest(params: {
+    filesMap: Record<string, string>;
+    testFiles: string[];
+    timeoutMs?: number;
+  }): SandboxedCommandResult {
+    return SandboxExecutor.executeSandboxedNodeTest(params, {
+      allowBwrapHostCheck: true,
+      verifyRecoveryInFinally: false,
+      escapeStderrPrefix: 'Path traversal bloqueado no sandbox',
+      escapeDigestSeed: 'PATH_TRAVERSAL_BLOCKED',
+      escapeLimitationPrefix: 'Arquivo rejeitado por violação de fronteira do workspace',
+    });
+  }
+
+  /**
+   * Wrapper com confirmação pós-limpeza no valor retornado (`recoveryVerified === true` somente se diretório temporário não existir mais).
+   */
+  public static runSandboxedNodeTestWithRecovery(params: {
+    filesMap: Record<string, string>;
+    testFiles: string[];
+    timeoutMs?: number;
+  }): SandboxedCommandResult {
+    return SandboxExecutor.executeSandboxedNodeTest(params, {
+      allowBwrapHostCheck: false,
+      verifyRecoveryInFinally: true,
+      escapeStderrPrefix: 'Tentativa de escapar do workspace isolado bloqueada',
+      escapeDigestSeed: 'PATH_ESCAPE_BLOCKED',
+      escapeLimitationPrefix: 'Arquivo bloqueado por traversal',
+    });
   }
 
   /**
@@ -661,25 +541,16 @@ export class SandboxExecutor {
     // Only execute external arbitrary binaries if OS namespace isolation (bwrap/docker) is available,
     // or return BLOCKED cleanly without insecure fallback.
     if (!probe.dockerAvailable && !probe.bwrapAvailable) {
-      return {
-        executed: false,
-        blocked: true,
+      return SandboxExecutor.buildBlockedSandboxResult({
         isolationMode: probe.isolationMode,
-        isolationState: 'ISOLATION_FAILED',
-        recoveryVerified: false,
-        exitCode: null,
-        stdout: '',
         stderr:
           'Execução de analisador CLI externo bloqueada por política P0: isolamento OS (Docker/bwrap) indisponível neste host.',
-        stdoutSha256: crypto.createHash('sha256').update('').digest('hex'),
-        stderrSha256: crypto.createHash('sha256').update('CLI_SANDBOX_REQUIRED').digest('hex'),
-        durationMs: 0,
+        stderrDigestSeed: 'CLI_SANDBOX_REQUIRED',
         startedAt,
-        completedAt: new Date().toISOString(),
         limitations: [
           'Sem sandbox de container/namespace OS (Docker/bwrap), binários externos não são executados diretamente no host.',
         ],
-      };
+      });
     }
 
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'winhood-cli-sbx-'));

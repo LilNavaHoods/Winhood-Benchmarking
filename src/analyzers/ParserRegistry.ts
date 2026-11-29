@@ -255,88 +255,38 @@ export class ParserRegistry {
           'Análise sensível a caminho completo (path-sensitive symbolic execution) não é executada nativamente.',
         ],
       },
-      {
-        language: 'Python',
-        parserKind: 'STRUCTURAL_PARSER',
-        analyticalDepth: 'STRUCTURAL_AST',
-        analysisModeKinds: ['STRUCTURAL_AST', 'LEXICAL', 'INTERPROCEDURAL', 'RULE_BASED'],
-        taintScope: 'INTERPROCEDURAL',
-        parserEngine: 'winhood-python-token-ast-v1',
-        supportsCrossFileTaint: true,
-        supportsFullSyntaxTree: false,
-        limitations: [
-          'Parser estrutural baseado em tokens/indentação (não utiliza AST completo do interpretador CPython).',
-          'Metaprogramação, decorators complexos e atribuições dinâmicas requerem analisador externo isolado (Ruff/Bandit/Semgrep) no scanner worker.',
-        ],
-      },
-      {
-        language: 'Java',
-        parserKind: 'STRUCTURAL_PARSER',
-        analyticalDepth: 'STRUCTURAL_AST',
-        analysisModeKinds: ['STRUCTURAL_AST', 'LEXICAL', 'INTERPROCEDURAL', 'RULE_BASED'],
-        taintScope: 'INTERPROCEDURAL',
-        parserEngine: 'winhood-java-token-ast-v1',
-        supportsCrossFileTaint: true,
-        supportsFullSyntaxTree: false,
-        limitations: [
-          'Parser estrutural baseado em tokens/blocos (sem resolução de bytecode javac ou hierarquia completa de herança/DI Spring).',
-          'Para cobertura semântica completa de bytecode, utilize SpotBugs/Semgrep/CodeQL no worker isolado.',
-        ],
-      },
-      {
-        language: 'C#',
-        parserKind: 'STRUCTURAL_PARSER',
-        analyticalDepth: 'STRUCTURAL_AST',
-        analysisModeKinds: ['STRUCTURAL_AST', 'LEXICAL', 'INTERPROCEDURAL', 'RULE_BASED'],
-        taintScope: 'INTERPROCEDURAL',
-        parserEngine: 'winhood-csharp-token-ast-v1',
-        supportsCrossFileTaint: true,
-        supportsFullSyntaxTree: false,
-        limitations: [
-          'Parser estrutural baseado em tokens/blocos (sem compilação Roslyn/MSBuild nativa no motor embarcado).',
-          'Resolução semântica de LINQ/EF Core e injeção de dependência ASP.NET requer Roslyn Analyzers ou Semgrep no worker isolado.',
-        ],
-      },
-      {
-        language: 'Go',
-        parserKind: 'STRUCTURAL_PARSER',
-        analyticalDepth: 'STRUCTURAL_AST',
-        analysisModeKinds: ['STRUCTURAL_AST', 'LEXICAL', 'INTERPROCEDURAL', 'RULE_BASED'],
-        taintScope: 'INTERPROCEDURAL',
-        parserEngine: 'winhood-go-token-ast-v1',
-        supportsCrossFileTaint: true,
-        supportsFullSyntaxTree: false,
-        limitations: [
-          'Parser estrutural baseado em tokens/blocos (sem go/types ou análise de canais/goroutines em SSA).',
-        ],
-      },
-      {
-        language: 'Rust',
-        parserKind: 'STRUCTURAL_PARSER',
-        analyticalDepth: 'STRUCTURAL_AST',
-        analysisModeKinds: ['STRUCTURAL_AST', 'LEXICAL', 'INTRAPROCEDURAL', 'RULE_BASED'],
-        taintScope: 'INTRAPROCEDURAL',
-        parserEngine: 'winhood-rust-token-ast-v1',
-        supportsCrossFileTaint: false,
-        supportsFullSyntaxTree: false,
-        limitations: [
-          'Parser estrutural baseado em tokens/blocos (sem rustc/MIR/borrow-checker ou expansão de macros procedurais).',
-          'Foco em blocos unsafe, FFI e padrões estruturais explícitos.',
-        ],
-      },
-      {
-        language: 'SQL',
-        parserKind: 'STRUCTURAL_PARSER',
-        analyticalDepth: 'STRUCTURAL_AST',
-        analysisModeKinds: ['LEXICAL', 'RULE_BASED'],
-        taintScope: 'NONE',
-        parserEngine: 'winhood-sql-token-ast-v1',
-        supportsCrossFileTaint: false,
-        supportsFullSyntaxTree: false,
-        limitations: [
-          'Análise léxica e baseada em regras para DDL/DML e esquema (sem plano de execução ou dialeto completo de stored procedures).',
-        ],
-      },
+      ...[
+        'Python|winhood-python-token-ast-v1|INTERPROCEDURAL|1|STRUCTURAL_AST,LEXICAL,INTERPROCEDURAL,RULE_BASED|Parser estrutural baseado em tokens/indentação (não utiliza AST completo do interpretador CPython).;;Metaprogramação, decorators complexos e atribuições dinâmicas requerem analisador externo isolado (Ruff/Bandit/Semgrep) no scanner worker.',
+        'Java|winhood-java-token-ast-v1|INTERPROCEDURAL|1|STRUCTURAL_AST,LEXICAL,INTERPROCEDURAL,RULE_BASED|Parser estrutural baseado em tokens/blocos (sem resolução de bytecode javac ou hierarquia completa de herança/DI Spring).;;Para cobertura semântica completa de bytecode, utilize SpotBugs/Semgrep/CodeQL no worker isolado.',
+        'C#|winhood-csharp-token-ast-v1|INTERPROCEDURAL|1|STRUCTURAL_AST,LEXICAL,INTERPROCEDURAL,RULE_BASED|Parser estrutural baseado em tokens/blocos (sem compilação Roslyn/MSBuild nativa no motor embarcado).;;Resolução semântica de LINQ/EF Core e injeção de dependência ASP.NET requer Roslyn Analyzers ou Semgrep no worker isolado.',
+        'Go|winhood-go-token-ast-v1|INTERPROCEDURAL|1|STRUCTURAL_AST,LEXICAL,INTERPROCEDURAL,RULE_BASED|Parser estrutural baseado em tokens/blocos (sem go/types ou análise de canais/goroutines em SSA).',
+        'Rust|winhood-rust-token-ast-v1|INTRAPROCEDURAL|0|STRUCTURAL_AST,LEXICAL,INTRAPROCEDURAL,RULE_BASED|Parser estrutural baseado em tokens/blocos (sem rustc/MIR/borrow-checker ou expansão de macros procedurais).;;Foco em blocos unsafe, FFI e padrões estruturais explícitos.',
+        'SQL|winhood-sql-token-ast-v1|NONE|0|LEXICAL,RULE_BASED|Análise léxica e baseada em regras para DDL/DML e esquema (sem plano de execução ou dialeto completo de stored procedures).',
+      ]
+        .join('\n')
+        .split('\n')
+        .map((row) => {
+          const [language, parserEngine, taintScope, crossFileFlag, modesCsv, limsRaw] = row.split('|');
+          return {
+            language: language as SupportedAstLanguage,
+            parserKind: 'STRUCTURAL_PARSER' as const,
+            analyticalDepth: 'STRUCTURAL_AST' as const,
+            analysisModeKinds: modesCsv.split(',') as Array<
+              | 'FULL_AST'
+              | 'STRUCTURAL_AST'
+              | 'LEXICAL'
+              | 'RULE_BASED'
+              | 'INTERPROCEDURAL'
+              | 'INTRAPROCEDURAL'
+              | 'NOT_EXECUTED'
+            >,
+            taintScope: taintScope as 'INTERPROCEDURAL' | 'INTRAPROCEDURAL' | 'NONE',
+            parserEngine,
+            supportsCrossFileTaint: crossFileFlag === '1',
+            supportsFullSyntaxTree: false,
+            limitations: limsRaw.split(';;'),
+          };
+        }),
     ];
   }
 

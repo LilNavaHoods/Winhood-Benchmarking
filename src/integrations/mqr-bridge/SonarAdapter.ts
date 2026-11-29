@@ -283,77 +283,29 @@ export class MqrBridgeIntegrationService {
           generatedSettingsJson: vscodeSettingsJson,
         },
         externalToolsSupported: [
-          {
-            toolId: 'semgrep',
-            toolName: 'Semgrep / Opengrep SAST',
-            sarifSupported: true,
-            sonarPropertyKey: 'sonar.sarifReportPaths',
-            importedIssuesCount: 0,
-          },
-          {
-            toolId: 'codeql',
-            toolName: 'GitHub CodeQL',
-            sarifSupported: true,
-            sonarPropertyKey: 'sonar.sarifReportPaths',
-            importedIssuesCount: 0,
-          },
-          {
-            toolId: 'gitleaks',
-            toolName: 'Gitleaks Secret Scanner',
-            sarifSupported: true,
-            sonarPropertyKey: 'sonar.sarifReportPaths',
-            importedIssuesCount: 0,
-          },
-          {
-            toolId: 'trivy',
-            toolName: 'Aqua Trivy SCA / IaC',
-            sarifSupported: true,
-            sonarPropertyKey: 'sonar.sarifReportPaths',
-            importedIssuesCount: 0,
-          },
-          {
-            toolId: 'bandit',
-            toolName: 'PyCQA Bandit (Python)',
-            sarifSupported: true,
-            sonarPropertyKey: 'sonar.python.bandit.reportPaths',
-            importedIssuesCount: 0,
-          },
-          {
-            toolId: 'ruff',
-            toolName: 'Astral Ruff (Python)',
-            sarifSupported: true,
-            sonarPropertyKey: 'sonar.python.ruff.reportPaths',
-            importedIssuesCount: 0,
-          },
-          {
-            toolId: 'eslint',
-            toolName: 'ESLint (JS/TS)',
-            sarifSupported: true,
-            sonarPropertyKey: 'sonar.eslint.reportPaths',
-            importedIssuesCount: 0,
-          },
-          {
-            toolId: 'spotbugs',
-            toolName: 'SpotBugs (JVM)',
-            sarifSupported: false,
-            sonarPropertyKey: 'sonar.java.spotbugs.reportPaths',
-            importedIssuesCount: 0,
-          },
-          {
-            toolId: 'pmd',
-            toolName: 'PMD (Java)',
-            sarifSupported: true,
-            sonarPropertyKey: 'sonar.java.pmd.reportPaths',
-            importedIssuesCount: 0,
-          },
-          {
-            toolId: 'checkstyle',
-            toolName: 'Checkstyle (Java)',
-            sarifSupported: true,
-            sonarPropertyKey: 'sonar.java.checkstyle.reportPaths',
-            importedIssuesCount: 0,
-          },
-        ],
+          'semgrep|Semgrep / Opengrep SAST|1|sonar.sarifReportPaths',
+          'codeql|GitHub CodeQL|1|sonar.sarifReportPaths',
+          'gitleaks|Gitleaks Secret Scanner|1|sonar.sarifReportPaths',
+          'trivy|Aqua Trivy SCA / IaC|1|sonar.sarifReportPaths',
+          'bandit|PyCQA Bandit (Python)|1|sonar.python.bandit.reportPaths',
+          'ruff|Astral Ruff (Python)|1|sonar.python.ruff.reportPaths',
+          'eslint|ESLint (JS/TS)|1|sonar.eslint.reportPaths',
+          'spotbugs|SpotBugs (JVM)|0|sonar.java.spotbugs.reportPaths',
+          'pmd|PMD (Java)|1|sonar.java.pmd.reportPaths',
+          'checkstyle|Checkstyle (Java)|1|sonar.java.checkstyle.reportPaths',
+        ]
+          .join('\n')
+          .split('\n')
+          .map((row) => {
+            const [toolId, toolName, sarifFlag, sonarPropertyKey] = row.split('|');
+            return {
+              toolId,
+              toolName,
+              sarifSupported: sarifFlag === '1',
+              sonarPropertyKey,
+              importedIssuesCount: 0,
+            };
+          }),
       },
       sonar_execution_logs: [],
       gitar_integration: {

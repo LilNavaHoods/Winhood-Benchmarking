@@ -705,28 +705,13 @@ export function executeRealStaticAnalysisOnSource(
               t.executionFlows.some((step) => step.filePath === filePath && step.lineNumber === lineNumber))
         );
 
-        const executionFlows: CodeExecutionFlowStep[] = matchedRealTaint?.executionFlows?.map((step) => ({
-          ...step,
-          codeSnippet: step.codeSnippet || step.snippet || '',
-        })) || [
-          {
-            stepOrder: 1,
-            nodeType: 'SOURCE',
-            filePath,
-            lineNumber: Math.max(1, lineNumber - 1),
-            symbolName: parsedAstMap.get(filePath)?.functions[0]?.name || path.basename(filePath),
-            codeSnippet: maskSecretsInText(lines[Math.max(0, idx - 1)]?.trim() || trimmed),
-            explanation: 'Parâmetro/identificador ingressa na função analisada via AST sem sanitização estrutural comprovada.',
-          },
-          {
-            stepOrder: 2,
-            nodeType: 'SANITIZER_MISSING',
-            filePath,
-            lineNumber: Math.max(1, lineNumber - 1),
-            symbolName: 'PreparedStatement Missing',
-            codeSnippet: maskSecretsInText(lines[Math.max(0, idx - 1)]?.trim() || trimmed),
-            explanation: 'Nenhum bind parameter (?, $1) foi aplicado antes da montagem dinâmica da query SQL.',
-          },
+        const buildThreeStepFlow = (
+          src: { lineNumber: number; symbolName: string; codeSnippet: string; explanation: string },
+          san: { lineNumber: number; symbolName: string; codeSnippet: string; explanation: string },
+          sink: { symbolName: string; explanation: string }
+        ): CodeExecutionFlowStep[] => [
+          { stepOrder: 1, nodeType: 'SOURCE', filePath, ...src },
+          { stepOrder: 2, nodeType: 'SANITIZER_MISSING', filePath, ...san },
           {
             stepOrder: 3,
             nodeType: 'SINK',
@@ -734,25 +719,60 @@ export function executeRealStaticAnalysisOnSource(
             lineNumber,
             columnStart: ctx.columnStart,
             columnEnd: ctx.columnEnd,
-            symbolName: 'SQL String Concatenation',
+            symbolName: sink.symbolName,
             codeSnippet: maskSecretsInText(trimmed),
             contextBefore: ctx.contextBefore,
             contextAfter: ctx.contextAfter,
-            explanation: 'Expressão contaminada concatenada diretamente na string SQL (CWE-89).',
+            explanation: sink.explanation,
           },
         ];
 
-        pushLineFinding({
-          toolId: 'opengrep-sast',
-          toolName: 'Opengrep SAST Engine',
-          toolVersion: '1.9.2',
-          category: 'SAST',
+        const pushOpengrepSast = (
+          spec: Omit<
+            Parameters<typeof pushLineFinding>[0],
+            'toolId' | 'toolName' | 'toolVersion' | 'category' | 'cleanCodeAttribute'
+          >
+        ) =>
+          pushLineFinding({
+            toolId: 'opengrep-sast',
+            toolName: 'Opengrep SAST Engine',
+            toolVersion: '1.9.2',
+            category: 'SAST',
+            cleanCodeAttribute: 'RESPONSIBLE',
+            ...spec,
+          });
+
+        const executionFlows: CodeExecutionFlowStep[] =
+          matchedRealTaint?.executionFlows?.map((step) => ({
+            ...step,
+            codeSnippet: step.codeSnippet || step.snippet || '',
+          })) ||
+          buildThreeStepFlow(
+            {
+              lineNumber: Math.max(1, lineNumber - 1),
+              symbolName: parsedAstMap.get(filePath)?.functions[0]?.name || path.basename(filePath),
+              codeSnippet: maskSecretsInText(lines[Math.max(0, idx - 1)]?.trim() || trimmed),
+              explanation:
+                'Parâmetro/identificador ingressa na função analisada via AST sem sanitização estrutural comprovada.',
+            },
+            {
+              lineNumber: Math.max(1, lineNumber - 1),
+              symbolName: 'PreparedStatement Missing',
+              codeSnippet: maskSecretsInText(lines[Math.max(0, idx - 1)]?.trim() || trimmed),
+              explanation: 'Nenhum bind parameter (?, $1) foi aplicado antes da montagem dinâmica da query SQL.',
+            },
+            {
+              symbolName: 'SQL String Concatenation',
+              explanation: 'Expressão contaminada concatenada diretamente na string SQL (CWE-89).',
+            }
+          );
+
+        pushOpengrepSast({
           originalRuleId: 'opengrep.security.sql-injection-concat',
           title: 'Injeção de SQL por concatenação direta de parâmetros',
           description:
             'Consulta SQL construída dinamicamente via interpolação/concatenação de string sem prepared statements.',
           severity: 'CRITICAL',
-          cleanCodeAttribute: 'RESPONSIBLE',
           mqrImpacts,
           whyItIsAnIssue: `No arquivo ${filePath} (linha ${lineNumber}, colunas ${ctx.columnStart}-${ctx.columnEnd}), a instrução SQL concatena diretamente os parâmetros \`searchTerm\` e \`callerHash\` na string da consulta sem utilizar Prepared Statements. Um atacante pode fornecer \`' OR '1'='1' --\` para alterar a árvore lógica do comando SQL e extrair todos os registros da tabela \`vault_entries\`.`,
           evaluationImpactSummary:
@@ -766,6 +786,61 @@ export function executeRealStaticAnalysisOnSource(
         });
       }
 
+      const emitOpengrepFlowFinding = (params: {
+        originalRuleId: string;
+        title: string;
+        description: string;
+        severity: 'CRITICAL' | 'HIGH';
+        mqrImpacts: MqrCategoryImpact[];
+        whyItIsAnIssue: string;
+        evaluationImpactSummary: string;
+        compliantCodeExample: string;
+        remediationEffortMinutes: number;
+        cwe: string;
+        cvss: number;
+        remediation: string;
+        srcStep: { lineNumber: number; symbolName: string; codeSnippet: string; explanation: string };
+        sanStep: { lineNumber: number; symbolName: string; codeSnippet: string; explanation: string };
+        sinkStep: { symbolName: string; explanation: string };
+      }) => {
+        pushLineFinding({
+          toolId: 'opengrep-sast',
+          toolName: 'Opengrep SAST Engine',
+          toolVersion: '1.9.2',
+          category: 'SAST',
+          cleanCodeAttribute: 'RESPONSIBLE',
+          originalRuleId: params.originalRuleId,
+          title: params.title,
+          description: params.description,
+          severity: params.severity,
+          mqrImpacts: params.mqrImpacts,
+          whyItIsAnIssue: params.whyItIsAnIssue,
+          evaluationImpactSummary: params.evaluationImpactSummary,
+          executionFlows: [
+            { stepOrder: 1, nodeType: 'SOURCE', filePath, ...params.srcStep },
+            { stepOrder: 2, nodeType: 'SANITIZER_MISSING', filePath, ...params.sanStep },
+            {
+              stepOrder: 3,
+              nodeType: 'SINK',
+              filePath,
+              lineNumber,
+              columnStart: ctx.columnStart,
+              columnEnd: ctx.columnEnd,
+              symbolName: params.sinkStep.symbolName,
+              codeSnippet: maskSecretsInText(trimmed),
+              contextBefore: ctx.contextBefore,
+              contextAfter: ctx.contextAfter,
+              explanation: params.sinkStep.explanation,
+            },
+          ],
+          compliantCodeExample: params.compliantCodeExample,
+          remediationEffortMinutes: params.remediationEffortMinutes,
+          cwe: params.cwe,
+          cvss: params.cvss,
+          remediation: params.remediation,
+        });
+      };
+
       const hasDynamicCodeExecHit = isBabelAst
         ? Boolean(lineAstRules?.has('ts:S2076') || lineAstRules?.has('ts:S1523'))
         : !isCommentLine &&
@@ -775,78 +850,55 @@ export function executeRealStaticAnalysisOnSource(
               (/execSync\s*\(\s*`[^`]*\$\{/.test(trimmed) || /execSync\s*\([^)]*\+/.test(trimmed))));
       if (hasDynamicCodeExecHit) {
         criticalVulns += 1;
-        const mqrImpacts: MqrCategoryImpact[] = [
-          {
-            softwareQuality: 'SECURITY',
-            benchmarkCategory: 'security',
-            severity: 'BLOCKER',
-            scoreDeduction: -1.45,
-            rationale: `Invocação direta de shell/interpretador com template string interpolada em ${filePath}:${lineNumber} permite Remote Command Execution (CWE-94 / CWE-78).`,
-          },
-          {
-            softwareQuality: 'RELIABILITY',
-            benchmarkCategory: 'reliability',
-            severity: 'CRITICAL',
-            scoreDeduction: -0.4,
-            rationale: `Chamada síncrona bloqueante (execSync) sem timeout bloqueia o Event Loop principal em ${filePath}:${lineNumber}.`,
-          },
-        ];
-
-        const executionFlows: CodeExecutionFlowStep[] = [
-          {
-            stepOrder: 1,
-            nodeType: 'SOURCE',
-            filePath,
-            lineNumber: Math.max(1, lineNumber - 2),
-            symbolName: 'exportDiagnosticArchive(targetFile)',
-            codeSnippet: lines[Math.max(0, idx - 2)]?.trim() || 'export function exportDiagnosticArchive(targetFile: string)',
-            explanation: 'Parâmetro targetFile recebido pela função sem validação contra metacaracteres de shell (; | && $()).',
-          },
-          {
-            stepOrder: 2,
-            nodeType: 'SANITIZER_MISSING',
-            filePath,
-            lineNumber: Math.max(1, lineNumber - 1),
-            symbolName: 'Template String Interpolation',
-            codeSnippet: lines[Math.max(0, idx - 1)]?.trim() || '// Ausência de allowlist de caminho e de execFile sem shell',
-            explanation: 'O argumento não passa por path.basename() nem por lista branca alfanumérica.',
-          },
-          {
-            stepOrder: 3,
-            nodeType: 'SINK',
-            filePath,
-            lineNumber,
-            columnStart: ctx.columnStart,
-            columnEnd: ctx.columnEnd,
-            symbolName: 'child_process.execSync',
-            codeSnippet: maskSecretsInText(trimmed),
-            contextBefore: ctx.contextBefore,
-            contextAfter: ctx.contextAfter,
-            explanation: 'Execução de subshell (/bin/sh ou cmd.exe) com string interpolada permite injeção de comandos arbitrários no SO.',
-          },
-        ];
-
-        pushLineFinding({
-          toolId: 'opengrep-sast',
-          toolName: 'Opengrep SAST Engine',
-          toolVersion: '1.9.2',
-          category: 'SAST',
+        emitOpengrepFlowFinding({
           originalRuleId: 'opengrep.security.dynamic-code-exec',
           title: 'Execução dinâmica de código ou comando de sistema sem sanitização',
           description:
             'Uso de primitiva de execução dinâmica (eval / Function / execSync interpolado) expõe o processo a RCE.',
           severity: 'CRITICAL',
-          cleanCodeAttribute: 'RESPONSIBLE',
-          mqrImpacts,
+          mqrImpacts: [
+            {
+              softwareQuality: 'SECURITY',
+              benchmarkCategory: 'security',
+              severity: 'BLOCKER',
+              scoreDeduction: -1.45,
+              rationale: `Invocação direta de shell/interpretador com template string interpolada em ${filePath}:${lineNumber} permite Remote Command Execution (CWE-94 / CWE-78).`,
+            },
+            {
+              softwareQuality: 'RELIABILITY',
+              benchmarkCategory: 'reliability',
+              severity: 'CRITICAL',
+              scoreDeduction: -0.4,
+              rationale: `Chamada síncrona bloqueante (execSync) sem timeout bloqueia o Event Loop principal em ${filePath}:${lineNumber}.`,
+            },
+          ],
           whyItIsAnIssue: `No arquivo ${filePath} (linha ${lineNumber}, colunas ${ctx.columnStart}-${ctx.columnEnd}), a função invoca \`execSync\` interpolando \`\${targetFile}\` diretamente em um comando de shell. Qualquer valor contendo \`; rm -rf /\` ou \`$(whoami)\` será interpretado e executado com os privilégios do processo Node.js (CWE-94 / CWE-78), além de deixar resíduos temporários em \`/tmp/backup_*\`.`,
           evaluationImpactSummary:
             'Segurança: -1.45 pts (BLOCKER) | Confiabilidade: -0.40 pts (CRITICAL) + Aciona Trava CAP-SEC-001',
-          executionFlows,
           compliantCodeExample: `// Correção Recomendada (execFile assíncrono com array de argumentos e sem shell):\nimport { execFile } from 'node:child_process';\nconst safeName = targetFile.replace(/[^a-zA-Z0-9_-]/g, '');\nexecFile('tar', ['-czf', \`/var/backups/vault_\${safeName}.tar.gz\`, '/var/vault'], { shell: false }, callback);`,
           remediationEffortMinutes: 60,
           cwe: 'CWE-94',
           cvss: 9.4,
           remediation: 'Substituir por parser seguro ou lista branca estrita de argumentos sem shell.',
+          srcStep: {
+            lineNumber: Math.max(1, lineNumber - 2),
+            symbolName: 'exportDiagnosticArchive(targetFile)',
+            codeSnippet:
+              lines[Math.max(0, idx - 2)]?.trim() || 'export function exportDiagnosticArchive(targetFile: string)',
+            explanation: 'Parâmetro targetFile recebido pela função sem validação contra metacaracteres de shell (; | && $()).',
+          },
+          sanStep: {
+            lineNumber: Math.max(1, lineNumber - 1),
+            symbolName: 'Template String Interpolation',
+            codeSnippet:
+              lines[Math.max(0, idx - 1)]?.trim() || '// Ausência de allowlist de caminho e de execFile sem shell',
+            explanation: 'O argumento não passa por path.basename() nem por lista branca alfanumérica.',
+          },
+          sinkStep: {
+            symbolName: 'child_process.execSync',
+            explanation:
+              'Execução de subshell (/bin/sh ou cmd.exe) com string interpolada permite injeção de comandos arbitrários no SO.',
+          },
         });
       }
 
@@ -856,70 +908,45 @@ export function executeRealStaticAnalysisOnSource(
           /createHash\(['"`](md5|sha1)['"`]\)|hashlib\.(md5|sha1)\(|createCipheriv\(['"`](des|rc4)/i.test(trimmed);
       if (hasWeakCryptoHit) {
         highVulns += 1;
-        const mqrImpacts: MqrCategoryImpact[] = [
-          {
-            softwareQuality: 'SECURITY',
-            benchmarkCategory: 'security',
-            severity: 'HIGH',
-            scoreDeduction: -0.65,
-            rationale: `Algoritmo MD5/SHA-1 em ${filePath}:${lineNumber} é vulnerável a ataques de colisão e força bruta acelerada por GPU (CWE-327).`,
-          },
-        ];
-
-        const executionFlows: CodeExecutionFlowStep[] = [
-          {
-            stepOrder: 1,
-            nodeType: 'SOURCE',
-            filePath,
-            lineNumber: Math.max(1, lineNumber - 2),
-            symbolName: 'hashMasterPassword(password)',
-            codeSnippet: lines[Math.max(0, idx - 2)]?.trim() || 'export function hashMasterPassword(password: string): string',
-            explanation: 'Senha mestra em texto plano ingressa para derivação criptográfica.',
-          },
-          {
-            stepOrder: 2,
-            nodeType: 'SANITIZER_MISSING',
-            filePath,
-            lineNumber,
-            symbolName: 'Missing Key Stretching & Random Salt',
-            codeSnippet: maskSecretsInText(trimmed),
-            explanation: 'Ausência de salt aleatório por registro e ausência de custo de memória/iterações (Argon2id / PBKDF2).',
-          },
-          {
-            stepOrder: 3,
-            nodeType: 'SINK',
-            filePath,
-            lineNumber,
-            columnStart: ctx.columnStart,
-            columnEnd: ctx.columnEnd,
-            symbolName: "crypto.createHash('md5')",
-            codeSnippet: maskSecretsInText(trimmed),
-            contextBefore: ctx.contextBefore,
-            contextAfter: ctx.contextAfter,
-            explanation: 'Geração de digest MD5 rápido sem stretching expõe o hash a reversão por Rainbow Tables e GPUs.',
-          },
-        ];
-
-        pushLineFinding({
-          toolId: 'opengrep-sast',
-          toolName: 'Opengrep SAST Engine',
-          toolVersion: '1.9.2',
-          category: 'SAST',
+        emitOpengrepFlowFinding({
           originalRuleId: 'opengrep.crypto.weak-hash-algorithm',
           title: 'Algoritmo criptográfico obsoleto ou vulnerável a colisão (MD5/SHA-1)',
           description:
             'Uso de primitiva criptográfica fraca para derivação de chave ou verificação de integridade de senhas.',
           severity: 'HIGH',
-          cleanCodeAttribute: 'RESPONSIBLE',
-          mqrImpacts,
+          mqrImpacts: [
+            {
+              softwareQuality: 'SECURITY',
+              benchmarkCategory: 'security',
+              severity: 'HIGH',
+              scoreDeduction: -0.65,
+              rationale: `Algoritmo MD5/SHA-1 em ${filePath}:${lineNumber} é vulnerável a ataques de colisão e força bruta acelerada por GPU (CWE-327).`,
+            },
+          ],
           whyItIsAnIssue: `No arquivo ${filePath} (linha ${lineNumber}, colunas ${ctx.columnStart}-${ctx.columnEnd}), a função utiliza \`crypto.createHash('md5')\` concatenado a uma chave fixa para derivar o hash da senha mestra. O algoritmo MD5 é criptograficamente quebrado (CWE-327) e permite bilhões de tentativas por segundo em hardware comum.`,
           evaluationImpactSummary: 'Segurança: -0.65 pts (HIGH)',
-          executionFlows,
           compliantCodeExample: `// Correção Recomendada (PBKDF2-HMAC-SHA512 >= 600.000 iterações ou Argon2id):\nconst salt = crypto.randomBytes(32);\nconst derivedKey = crypto.pbkdf2Sync(password, salt, 600000, 32, 'sha512');`,
           remediationEffortMinutes: 45,
           cwe: 'CWE-327',
           cvss: 7.5,
           remediation: 'Adotar Argon2id, PBKDF2-HMAC-SHA512 ou AES-256-GCM autenticado.',
+          srcStep: {
+            lineNumber: Math.max(1, lineNumber - 2),
+            symbolName: 'hashMasterPassword(password)',
+            codeSnippet:
+              lines[Math.max(0, idx - 2)]?.trim() || 'export function hashMasterPassword(password: string): string',
+            explanation: 'Senha mestra em texto plano ingressa para derivação criptográfica.',
+          },
+          sanStep: {
+            lineNumber,
+            symbolName: 'Missing Key Stretching & Random Salt',
+            codeSnippet: maskSecretsInText(trimmed),
+            explanation: 'Ausência de salt aleatório por registro e ausência de custo de memória/iterações (Argon2id / PBKDF2).',
+          },
+          sinkStep: {
+            symbolName: "crypto.createHash('md5')",
+            explanation: 'Geração de digest MD5 rápido sem stretching expõe o hash a reversão por Rainbow Tables e GPUs.',
+          },
         });
       }
 

@@ -41,6 +41,11 @@ import {
   validateEquivalenceConditions,
 } from './src/engine/scoringEngine';
 import {
+  SONAR_DOCKER_RUN_COMMAND,
+  buildSonarScannerCommands,
+  type SonarEcosystem,
+} from './src/shared/sonarCommands';
+import {
   buildTechnicalInventory,
   sanitizeUploadedFilesMap,
   validateSourceUploadSecurity,
@@ -2297,45 +2302,21 @@ export async function createWinHoodApp(options?: {
       projectKey?: string;
       hostUrl?: string;
       token?: string;
-      ecosystem?: 'nodejs' | 'maven' | 'gradle' | 'dotnet' | 'cli';
+      ecosystem?: SonarEcosystem;
     };
 
-    const cleanKey = (projectKey || 'MEU_PROJETO').trim();
-    const cleanHost = stripTrailingSlashes(hostUrl || 'http://localhost:9000');
-    const cleanToken = (token || 'SEU_TOKEN').trim();
-
-    const commands: Record<string, { install?: string; run: string; explanation: string }> = {
-      nodejs: {
-        install: 'npm install -D mqr-bridge-scanner',
-        run: `npx sonar-scanner -Dsonar.projectKey=${cleanKey} -Dsonar.host.url=${cleanHost} -Dsonar.login=${cleanToken}`,
-        explanation: 'Instala o pacote mqr-bridge-scanner e executa a varredura das pastas src/ via npx.',
-      },
-      maven: {
-        run: `mvn clean verify sonar:sonar -Dsonar.projectKey=${cleanKey} -Dsonar.host.url=${cleanHost} -Dsonar.login=${cleanToken}`,
-        explanation: 'Compila o código Java, executa os testes unitários e aciona o sonar-maven-plugin.',
-      },
-      gradle: {
-        run: `./gradlew sonar -Dsonar.projectKey=${cleanKey} -Dsonar.host.url=${cleanHost} -Dsonar.login=${cleanToken}`,
-        explanation: 'Executa a task oficial sonar no Gradle passando a URL do servidor e o token de acesso.',
-      },
-      dotnet: {
-        install: 'dotnet tool install --global dotnet-sonarscanner',
-        run: `dotnet-sonarscanner begin /k:"${cleanKey}" /d:sonar.host.url="${cleanHost}" /d:sonar.login="${cleanToken}" && dotnet build && dotnet-sonarscanner end /d:sonar.login="${cleanToken}"`,
-        explanation: 'Inicia o coletor .NET, executa a compilação e finaliza o upload dos relatórios para o Sonar.',
-      },
-      cli: {
-        run: `sonar-scanner -Dsonar.projectKey=${cleanKey} -Dsonar.host.url=${cleanHost} -Dsonar.login=${cleanToken}`,
-        explanation: 'Executa o binário global do SonarScanner CLI instalado na máquina ou no container.',
-      },
-    };
+    const { cleanKey, cleanHost, cleanToken, commands } = buildSonarScannerCommands({
+      projectKey,
+      hostUrl,
+      token,
+    });
 
     res.json({
       ecosystem,
       projectKey: cleanKey,
       hostUrl: cleanHost,
       token: cleanToken,
-      dockerRunCommand:
-        'docker run -d --name mqr-bridge -e SONAR_ES_BOOTSTRAP_CHECKS_DISABLE=true -p 9000:9000 mqr-bridge:latest',
+      dockerRunCommand: SONAR_DOCKER_RUN_COMMAND,
       command: commands[ecosystem] || commands.nodejs,
       allCommands: commands,
     });
@@ -2370,6 +2351,109 @@ export async function createWinHoodApp(options?: {
     res.json({ projects: db.projects });
   });
 
+  const buildNewProjectRecord = (params: {
+    id?: string;
+    name: string;
+    category?: string;
+    domainTags?: string[];
+    defaultQualityProfileIds?: string[];
+    defaultQualityGateId?: string;
+    enabledCategories?: BenchmarkCategoryKey[];
+    objective: string;
+    description?: string;
+    defaultDescription?: string;
+    owner?: string;
+    actorName: string;
+    historyAction: 'PROJECT_CREATED' | 'PROJECT_UPLOADED';
+    historyDetails: (enabledCount: number) => string;
+  }): Project => {
+    const nowIso = new Date().toISOString();
+    const resolvedTags =
+      Array.isArray(params.domainTags) && params.domainTags.length > 0
+        ? params.domainTags.map((t) => String(t).trim()).filter(Boolean)
+        : params.category
+          ? [params.category.trim(), 'multi-category', 'mqr-strict']
+          : ['multi-category', 'devsecops', 'mqr-strict'];
+    const resolvedCategory = (
+      params.category ||
+      resolvedTags[0] ||
+      'Avaliação Multi-Categoria Transversal'
+    ).trim();
+    const resolvedEnabledCategories =
+      Array.isArray(params.enabledCategories) && params.enabledCategories.length > 0
+        ? params.enabledCategories
+        : [...ALL_BENCHMARK_CATEGORIES];
+
+    return {
+      id: params.id || crypto.randomUUID(),
+      name: params.name.trim(),
+      category: resolvedCategory,
+      domainTags: resolvedTags,
+      defaultQualityProfileIds:
+        Array.isArray(params.defaultQualityProfileIds) && params.defaultQualityProfileIds.length > 0
+          ? params.defaultQualityProfileIds
+          : ['sonar-way-ts-mqr-2026'],
+      defaultQualityGateId: params.defaultQualityGateId || 'qg-sonar-way-mqr',
+      enabledCategories: resolvedEnabledCategories,
+      objective: params.objective.trim(),
+      description: (params.description || params.defaultDescription || '').trim(),
+      owner: (params.owner || params.actorName).trim(),
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      history: [
+        {
+          timestamp: nowIso,
+          action: params.historyAction,
+          actor: params.actorName,
+          details: params.historyDetails(resolvedEnabledCategories.length),
+        },
+      ],
+    };
+  };
+
+  const toInventorySnapshot = (
+    inv: Omit<ReturnType<typeof buildTechnicalInventory>, 'isolatedStoragePath'> & {
+      isolatedStoragePath?: string;
+    },
+    isolatedPath: string | undefined
+  ) => ({
+    totalFiles: inv.totalFiles,
+    eligibleFiles: inv.eligibleFiles,
+    discoveredFilesCount: inv.discoveredFilesCount,
+    receivedFilesCount: inv.receivedFilesCount,
+    analyzedFilesCount: inv.analyzedFilesCount,
+    ignoredFilesCount: inv.ignoredFilesCount,
+    excludedFilesCount: inv.excludedFilesCount,
+    unsupportedFilesCount: inv.unsupportedFilesCount,
+    errorFilesCount: inv.errorFilesCount,
+    partiallyProcessedFilesCount: inv.partiallyProcessedFilesCount,
+    totalLinesOfCode: inv.totalLinesOfCode,
+    totalSizeBytes: inv.totalSizeBytes,
+    languageBreakdown: inv.languageBreakdown,
+    frameworks: inv.frameworks,
+    dependenciesIdentified: inv.dependenciesIdentified,
+    files: inv.files,
+    isolatedStoragePath: isolatedPath || inv.isolatedStoragePath || '',
+    verifiedIntegrity: inv.verifiedIntegrity,
+  });
+
+  const commitCompletedRunToDb = (runId: string, completedRun: BenchmarkRun, auditMessage: string): void => {
+    const targetIdx = db.runs.findIndex((r) => r.id === runId);
+    if (targetIdx === -1) return;
+    const prevRecords = db.runs[targetIdx]?.executionRecords || [];
+    if (prevRecords.length > 0) {
+      const seenIds = new Set((completedRun.executionRecords || []).map((rec) => rec.id));
+      completedRun.executionRecords = [
+        ...prevRecords.filter((rec) => !seenIds.has(rec.id)),
+        ...(completedRun.executionRecords || []),
+      ];
+    }
+    db.runs[targetIdx] = completedRun;
+    db.telemetry.workerExecutionsCount += completedRun.toolExecutions.length;
+    appendAuditLog(db, 'BENCHMARK_RUN_EXECUTED', 'BENCHMARK_RUN', completedRun.id, auditMessage);
+    saveDatabase(db, true);
+  };
+
   app.post('/api/projects', (req, res) => {
     if (!requireWritePermission(res, req, 'projects:write')) return;
     const {
@@ -2388,46 +2472,24 @@ export async function createWinHoodApp(options?: {
         error: 'Campos obrigatórios ausentes: Nome e Objetivo do projeto são exigidos.',
       });
     }
-    const nowIso = new Date().toISOString();
-    const resolvedTags =
-      Array.isArray(domainTags) && domainTags.length > 0
-        ? domainTags.map((t) => String(t).trim()).filter(Boolean)
-        : category
-          ? [category.trim(), 'multi-category', 'mqr-strict']
-          : ['multi-category', 'devsecops', 'mqr-strict'];
-    const resolvedCategory = (category || resolvedTags[0] || 'Avaliação Multi-Categoria Transversal').trim();
-    const resolvedEnabledCategories =
-      Array.isArray(enabledCategories) && enabledCategories.length > 0
-        ? enabledCategories
-        : [...ALL_BENCHMARK_CATEGORIES];
-
-    const project: Project = {
-      id: crypto.randomUUID(),
-      name: name.trim(),
-      category: resolvedCategory,
-      domainTags: resolvedTags,
-      defaultQualityProfileIds:
-        Array.isArray(defaultQualityProfileIds) && defaultQualityProfileIds.length > 0
-          ? defaultQualityProfileIds
-          : ['sonar-way-ts-mqr-2026'],
-      defaultQualityGateId: defaultQualityGateId || 'qg-sonar-way-mqr',
-      enabledCategories: resolvedEnabledCategories,
-      objective: objective.trim(),
-      description: (description || '').trim(),
-      owner: (owner || getRequestActor(req, res).name).trim(),
-      createdAt: nowIso,
-      updatedAt: nowIso,
-      history: [
-        {
-          timestamp: nowIso,
-          action: 'PROJECT_CREATED',
-          actor: getRequestActor(req, res).name,
-          details: `Projeto "${name.trim()}" registrado com UUID v4 (${resolvedEnabledCategories.length}/12 categorias habilitadas).`,
-        },
-      ],
-    };
+    const actor = getRequestActor(req, res);
+    const project = buildNewProjectRecord({
+      name,
+      category,
+      domainTags,
+      defaultQualityProfileIds,
+      defaultQualityGateId,
+      enabledCategories,
+      objective,
+      description,
+      owner,
+      actorName: actor.name,
+      historyAction: 'PROJECT_CREATED',
+      historyDetails: (count) =>
+        `Projeto "${name.trim()}" registrado com UUID v4 (${count}/12 categorias habilitadas).`,
+    });
     db.projects.unshift(project);
-    appendAuditLog(db, 'PROJECT_CREATED', 'PROJECT', project.id, `Projeto "${project.name}" criado.`, getRequestActor(req, res));
+    appendAuditLog(db, 'PROJECT_CREATED', 'PROJECT', project.id, `Projeto "${project.name}" criado.`, actor);
     saveDatabase(db);
     return res.status(201).json({ project });
   });
@@ -2730,45 +2792,25 @@ export async function createWinHoodApp(options?: {
       });
     }
 
-    const nowIso = new Date().toISOString();
     const projectId = crypto.randomUUID();
-    const resolvedTags =
-      Array.isArray(domainTags) && domainTags.length > 0
-        ? domainTags.map((t) => String(t).trim()).filter(Boolean)
-        : category
-          ? [category.trim(), 'multi-category', 'mqr-strict']
-          : ['multi-category', 'devsecops', 'mqr-strict'];
-    const resolvedCategory = (category || resolvedTags[0] || 'Avaliação Multi-Categoria Transversal').trim();
-    const resolvedEnabledCategories =
-      Array.isArray(enabledCategories) && enabledCategories.length > 0
-        ? enabledCategories
-        : [...ALL_BENCHMARK_CATEGORIES];
-
-    const project: Project = {
+    const actor = getRequestActor(req, res);
+    const project = buildNewProjectRecord({
       id: projectId,
-      name: name.trim(),
-      category: resolvedCategory,
-      domainTags: resolvedTags,
-      defaultQualityProfileIds:
-        Array.isArray(defaultQualityProfileIds) && defaultQualityProfileIds.length > 0
-          ? defaultQualityProfileIds
-          : ['sonar-way-ts-mqr-2026'],
-      defaultQualityGateId: defaultQualityGateId || 'qg-sonar-way-mqr',
-      enabledCategories: resolvedEnabledCategories,
-      objective: objective.trim(),
-      description: (description || 'Projeto importado via upload de artefatos com escopo transversal nas 12 categorias.').trim(),
-      owner: (owner || getRequestActor(req, res).name).trim(),
-      createdAt: nowIso,
-      updatedAt: nowIso,
-      history: [
-        {
-          timestamp: nowIso,
-          action: 'PROJECT_UPLOADED',
-          actor: getRequestActor(req, res).name,
-          details: `Projeto "${name.trim()}" criado através de upload de código-fonte (${resolvedEnabledCategories.length}/12 categorias habilitadas).`,
-        },
-      ],
-    };
+      name,
+      category,
+      domainTags,
+      defaultQualityProfileIds,
+      defaultQualityGateId,
+      enabledCategories,
+      objective,
+      description,
+      defaultDescription: 'Projeto importado via upload de artefatos com escopo transversal nas 12 categorias.',
+      owner,
+      actorName: actor.name,
+      historyAction: 'PROJECT_UPLOADED',
+      historyDetails: (count) =>
+        `Projeto "${name.trim()}" criado através de upload de código-fonte (${count}/12 categorias habilitadas).`,
+    });
 
     db.projects.unshift(project);
     appendAuditLog(
@@ -2803,11 +2845,11 @@ export async function createWinHoodApp(options?: {
       name: swName,
       vendor: swVendor,
       description: `Software ingerido a partir de upload (${inv.totalFiles} arquivos, ${inv.totalLinesOfCode} linhas de código).`,
-      category: resolvedCategory,
-      domainTags: resolvedTags,
+      category: project.category,
+      domainTags: project.domainTags,
       defaultQualityProfileIds: project.defaultQualityProfileIds,
       defaultQualityGateId: project.defaultQualityGateId,
-      enabledCategories: resolvedEnabledCategories,
+      enabledCategories: project.enabledCategories,
       version: swVersion,
       languages: Object.keys(inv.languageBreakdown),
       architecture: 'Arquitetura Importada via Upload',
@@ -2822,7 +2864,7 @@ export async function createWinHoodApp(options?: {
       sourceType: 'LOCAL_AUTHORIZED',
       commitHash: `LOCAL_PACKAGE_${inv.packageSha256.slice(0, 16)}`,
       packageSha256: inv.packageSha256,
-      createdAt: nowIso,
+      createdAt: project.createdAt,
       dataOrigin: 'USER_SOURCE',
       sourceManifest: {
         softwareId: '', // Preenchido abaixo
@@ -2832,7 +2874,7 @@ export async function createWinHoodApp(options?: {
         commitSha: 'NOT_APPLICABLE',
         treeSha: 'NOT_APPLICABLE',
         artifactSha256: inv.packageSha256,
-        importedAt: nowIso,
+        importedAt: project.createdAt,
         importStatus: 'COMPLETE',
         filesDiscovered: Object.keys(filesMap).length,
         filesReceived: Object.keys(filesMap).length,
@@ -3712,26 +3754,7 @@ export async function createWinHoodApp(options?: {
           : 'Cadastro apenas de metadados. Código-fonte não fornecido (METADATA_ONLY / SOURCE_MISSING).',
         failureReasons: hasSource ? [] : ['Nenhum arquivo de código-fonte fornecido no cadastro.'],
       },
-      inventory: {
-        totalFiles: inv.totalFiles,
-        eligibleFiles: inv.eligibleFiles,
-        discoveredFilesCount: inv.discoveredFilesCount,
-        receivedFilesCount: inv.receivedFilesCount,
-        analyzedFilesCount: inv.analyzedFilesCount,
-        ignoredFilesCount: inv.ignoredFilesCount,
-        excludedFilesCount: inv.excludedFilesCount,
-        unsupportedFilesCount: inv.unsupportedFilesCount,
-        errorFilesCount: inv.errorFilesCount,
-        partiallyProcessedFilesCount: inv.partiallyProcessedFilesCount,
-        totalLinesOfCode: inv.totalLinesOfCode,
-        totalSizeBytes: inv.totalSizeBytes,
-        languageBreakdown: inv.languageBreakdown,
-        frameworks: inv.frameworks,
-        dependenciesIdentified: inv.dependenciesIdentified,
-        files: inv.files,
-        isolatedStoragePath: isolatedPath,
-        verifiedIntegrity: inv.verifiedIntegrity,
-      },
+      inventory: toInventorySnapshot(inv, isolatedPath),
       sourceFilesContent: hasSource ? filesMap : undefined,
     };
 
@@ -3808,26 +3831,7 @@ export async function createWinHoodApp(options?: {
     sw.languages = Object.keys(inv.languageBreakdown);
     sw.sourceIngestionState = inv.eligibleFiles > 0 ? 'SOURCE_VALIDATED' : 'SOURCE_PARTIAL';
     sw.sourceAvailability = inv.eligibleFiles === inv.totalFiles ? 'FULL_SOURCE' : 'PARTIAL_SOURCE';
-    sw.inventory = {
-      totalFiles: inv.totalFiles,
-      eligibleFiles: inv.eligibleFiles,
-      discoveredFilesCount: inv.discoveredFilesCount,
-      receivedFilesCount: inv.receivedFilesCount,
-      analyzedFilesCount: inv.analyzedFilesCount,
-      ignoredFilesCount: inv.ignoredFilesCount,
-      excludedFilesCount: inv.excludedFilesCount,
-      unsupportedFilesCount: inv.unsupportedFilesCount,
-      errorFilesCount: inv.errorFilesCount,
-      partiallyProcessedFilesCount: inv.partiallyProcessedFilesCount,
-      totalLinesOfCode: inv.totalLinesOfCode,
-      totalSizeBytes: inv.totalSizeBytes,
-      languageBreakdown: inv.languageBreakdown,
-      frameworks: inv.frameworks,
-      dependenciesIdentified: inv.dependenciesIdentified,
-      files: inv.files,
-      isolatedStoragePath: isolatedPath,
-      verifiedIntegrity: inv.verifiedIntegrity,
-    };
+    sw.inventory = toInventorySnapshot(inv, isolatedPath);
     if (sw.sourceManifest) {
       sw.sourceManifest.importStatus = 'COMPLETE';
       sw.sourceManifest.ingestionState = sw.sourceIngestionState;
@@ -4090,27 +4094,11 @@ export async function createWinHoodApp(options?: {
           },
         });
 
-        const targetIdx = db.runs.findIndex((r) => r.id === runId);
-        if (targetIdx !== -1) {
-          const prevRecords = db.runs[targetIdx]?.executionRecords || [];
-          if (prevRecords.length > 0) {
-            const seenIds = new Set((completedRun.executionRecords || []).map((rec) => rec.id));
-            completedRun.executionRecords = [
-              ...prevRecords.filter((rec) => !seenIds.has(rec.id)),
-              ...(completedRun.executionRecords || []),
-            ];
-          }
-          db.runs[targetIdx] = completedRun;
-          db.telemetry.workerExecutionsCount += completedRun.toolExecutions.length;
-          appendAuditLog(
-            db,
-            'BENCHMARK_RUN_EXECUTED',
-            'BENCHMARK_RUN',
-            completedRun.id,
-            `Análise 1-Clique executada para ${selectedSoftwares.map((s) => s.name).join(', ')}.`
-          );
-          saveDatabase(db, true);
-        }
+        commitCompletedRunToDb(
+          runId,
+          completedRun,
+          `Análise 1-Clique executada para ${selectedSoftwares.map((s) => s.name).join(', ')}.`
+        );
       } catch (err: any) {
         const target = db.runs.find((r) => r.id === runId);
         if (target) {
@@ -4359,29 +4347,13 @@ export async function createWinHoodApp(options?: {
           return;
         }
 
-        const targetIdx = db.runs.findIndex((r) => r.id === runId);
-        if (targetIdx !== -1) {
-          const prevRecords = db.runs[targetIdx]?.executionRecords || [];
-          if (prevRecords.length > 0) {
-            const seenIds = new Set((completedRun.executionRecords || []).map((rec) => rec.id));
-            completedRun.executionRecords = [
-              ...prevRecords.filter((rec) => !seenIds.has(rec.id)),
-              ...(completedRun.executionRecords || []),
-            ];
-          }
-          db.runs[targetIdx] = completedRun;
-          db.telemetry.workerExecutionsCount += completedRun.toolExecutions.length;
-          appendAuditLog(
-            db,
-            'BENCHMARK_RUN_EXECUTED',
-            'BENCHMARK_RUN',
-            completedRun.id,
-            resolvedAssessmentMode === 'INDIVIDUAL'
-              ? `Avaliação individual de "${selectedSoftwares[0]?.name}" concluída com nota final ${completedRun.scoreCards[0]?.groupedScores.overallScore.toFixed(2)}.`
-              : `Benchmark "${completedRun.profileName}" executado comparando ${selectedSoftwares.map((s) => s.name).join(' vs ')}.`
-          );
-          saveDatabase(db, true);
-        }
+        commitCompletedRunToDb(
+          runId,
+          completedRun,
+          resolvedAssessmentMode === 'INDIVIDUAL'
+            ? `Avaliação individual de "${selectedSoftwares[0]?.name}" concluída com nota final ${completedRun.scoreCards[0]?.groupedScores.overallScore.toFixed(2)}.`
+            : `Benchmark "${completedRun.profileName}" executado comparando ${selectedSoftwares.map((s) => s.name).join(' vs ')}.`
+        );
       } catch (err: any) {
         if (cancelledRunIds.has(runId)) return;
         const target = db.runs.find((r) => r.id === runId);

@@ -3,7 +3,9 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { ResourceOptimizationReport } from '../../types/benchmark';
+import type { HostHardwareBenchmarkResult, ResourceOptimizationReport } from '../../types/benchmark';
+
+export type { HostHardwareBenchmarkResult };
 
 const SAFE_EXEC_ENV: NodeJS.ProcessEnv = {
   ...process.env,
@@ -27,62 +29,6 @@ export interface HostResourceCheckResult {
   meetsMqrBridgeLocalRequirements: boolean;
   blockingReasons: string[];
   recommendations: string[];
-}
-
-export interface HostHardwareBenchmarkResult {
-  benchmarkId: string;
-  executedAt: string;
-  hostSummary: {
-    cpuModel: string;
-    cpuCores: number;
-    architecture: string;
-    operatingSystem: string;
-    kernelRelease: string;
-    ramTotalMb: number;
-    ramAvailableMb: number;
-    diskFreeGb: number;
-  };
-  cpuBenchmark: {
-    sha256OpsPerSec: number;
-    matrixFlopsMflops: number;
-    astParseOpsPerSec: number;
-    p95LatencyMs: number;
-    p99LatencyMs: number;
-    singleCoreScore: number;
-    multiCoreEstimatedScore: number;
-  };
-  memoryBenchmark: {
-    bufferSizeMb: number;
-    sequentialWriteMbPerSec: number;
-    sequentialReadMbPerSec: number;
-    allocationLatencyUs: number;
-    memoryScore: number;
-  };
-  storageBenchmark: {
-    testPayloadMb: number;
-    sequentialWriteMbPerSec: number;
-    sequentialReadMbPerSec: number;
-    random4kIops: number;
-    tempFileCleanedUp: boolean;
-    storageScore: number;
-  };
-  overallHostScore: number;
-  tier: 'S' | 'A' | 'B' | 'C';
-  statisticalTelemetry: {
-    warmupRoundsDiscarded: number;
-    measuredRoundsCount: number;
-    outliersFilteredCount: number;
-    medianRoundMs: number;
-    p95RoundMs: number;
-    p99RoundMs: number;
-    meanRoundMs: number;
-    stdDevMs: number;
-    iqrMs: number;
-    coefficientOfVariationPercent: number;
-    confidenceLevel: 'HIGH' | 'MODERATE' | 'LOW_NOISY_NEIGHBOR';
-    roundSamplesMs: number[];
-  };
-  verificationSha256: string;
 }
 
 export class ToolResourceMonitor {

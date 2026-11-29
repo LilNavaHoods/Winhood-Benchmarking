@@ -823,83 +823,60 @@ export const SecurityAssessmentSuiteModule: React.FC<
                 aria-label="Filtro rápido por status de remediação"
                 className="flex flex-wrap items-center gap-1.5"
               >
-                <button
-                  type="button"
-                  aria-pressed={activeFilters.remediationStatus === 'ALL'}
-                  onClick={() => updateFilterField('remediationStatus', 'ALL')}
-                  className={`px-2.5 py-1.5 rounded-md text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap shrink-0 font-mono tabular-nums ${
-                    activeFilters.remediationStatus === 'ALL'
-                      ? 'bg-[#31d6c4] text-slate-950 border-[#31d6c4] font-bold'
-                      : 'bg-white dark:bg-[#0f141c] border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-[#31d6c4]'
-                  }`}
-                >
-                  Todos ({filterMetrics.totalFindings})
-                </button>
-
-                <button
-                  type="button"
-                  aria-pressed={activeFilters.remediationStatus === 'OPEN_PENDING'}
-                  onClick={() => updateFilterField('remediationStatus', 'OPEN_PENDING')}
-                  className={`px-2.5 py-1.5 rounded-md text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap shrink-0 font-mono tabular-nums ${
-                    activeFilters.remediationStatus === 'OPEN_PENDING'
-                      ? 'bg-rose-600 text-white border-rose-600 font-bold'
-                      : 'bg-white dark:bg-[#0f141c] border-slate-300 dark:border-slate-700 text-rose-600 dark:text-rose-400 hover:border-rose-400'
-                  }`}
-                >
-                  Pendente ({filterMetrics.byRemediationBucket.OPEN_PENDING})
-                </button>
-
-                <button
-                  type="button"
-                  aria-pressed={activeFilters.remediationStatus === 'IN_REMEDIATION'}
-                  onClick={() => updateFilterField('remediationStatus', 'IN_REMEDIATION')}
-                  className={`px-2.5 py-1.5 rounded-md text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap shrink-0 font-mono tabular-nums ${
-                    activeFilters.remediationStatus === 'IN_REMEDIATION'
-                      ? 'bg-amber-500 text-slate-950 border-amber-500 font-bold'
-                      : 'bg-white dark:bg-[#0f141c] border-slate-300 dark:border-slate-700 text-amber-600 dark:text-amber-400 hover:border-amber-400'
-                  }`}
-                >
-                  Em Remediação ({filterMetrics.byRemediationBucket.IN_REMEDIATION})
-                </button>
-
-                <button
-                  type="button"
-                  aria-pressed={activeFilters.remediationStatus === 'REMEDIATED'}
-                  onClick={() => updateFilterField('remediationStatus', 'REMEDIATED')}
-                  className={`px-2.5 py-1.5 rounded-md text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap shrink-0 font-mono tabular-nums ${
-                    activeFilters.remediationStatus === 'REMEDIATED'
-                      ? 'bg-emerald-500 text-slate-950 border-emerald-500 font-bold'
-                      : 'bg-white dark:bg-[#0f141c] border-slate-300 dark:border-slate-700 text-emerald-600 dark:text-emerald-400 hover:border-emerald-400'
-                  }`}
-                >
-                  Remediado ({filterMetrics.byRemediationBucket.REMEDIATED})
-                </button>
-
-                <button
-                  type="button"
-                  aria-pressed={activeFilters.remediationStatus === 'RISK_ACCEPTED'}
-                  onClick={() => updateFilterField('remediationStatus', 'RISK_ACCEPTED')}
-                  className={`px-2.5 py-1.5 rounded-md text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap shrink-0 font-mono tabular-nums ${
-                    activeFilters.remediationStatus === 'RISK_ACCEPTED'
-                      ? 'bg-indigo-500 text-white border-indigo-500 font-bold'
-                      : 'bg-white dark:bg-[#0f141c] border-slate-300 dark:border-slate-700 text-indigo-600 dark:text-indigo-400 hover:border-indigo-400'
-                  }`}
-                >
-                  Risco Aceito ({filterMetrics.byRemediationBucket.RISK_ACCEPTED})
-                </button>
-
-                <button
-                  type="button"
-                  aria-pressed={activeFilters.remediationStatus === 'DISMISSED_FP'}
-                  onClick={() => updateFilterField('remediationStatus', 'DISMISSED_FP')}
-                  className={`px-2.5 py-1.5 rounded-md text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap shrink-0 font-mono tabular-nums ${
-                    activeFilters.remediationStatus === 'DISMISSED_FP'
-                      ? 'bg-slate-600 text-white border-slate-600 font-bold'
-                      : 'bg-white dark:bg-[#0f141c] border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:border-slate-400'
-                  }`}
-                >
-                  Falso Positivo / Descartado ({filterMetrics.byRemediationBucket.DISMISSED_FP})
-                </button>
+                {(
+                  [
+                    {
+                      key: 'ALL',
+                      label: `Todos (${filterMetrics.totalFindings})`,
+                      activeCls: 'bg-[#31d6c4] text-slate-950 border-[#31d6c4] font-bold',
+                      idleCls: 'text-slate-600 dark:text-slate-300 hover:border-[#31d6c4]',
+                    },
+                    {
+                      key: 'OPEN_PENDING',
+                      label: `Pendente (${filterMetrics.byRemediationBucket.OPEN_PENDING})`,
+                      activeCls: 'bg-rose-600 text-white border-rose-600 font-bold',
+                      idleCls: 'text-rose-600 dark:text-rose-400 hover:border-rose-400',
+                    },
+                    {
+                      key: 'IN_REMEDIATION',
+                      label: `Em Remediação (${filterMetrics.byRemediationBucket.IN_REMEDIATION})`,
+                      activeCls: 'bg-amber-500 text-slate-950 border-amber-500 font-bold',
+                      idleCls: 'text-amber-600 dark:text-amber-400 hover:border-amber-400',
+                    },
+                    {
+                      key: 'REMEDIATED',
+                      label: `Remediado (${filterMetrics.byRemediationBucket.REMEDIATED})`,
+                      activeCls: 'bg-emerald-500 text-slate-950 border-emerald-500 font-bold',
+                      idleCls: 'text-emerald-600 dark:text-emerald-400 hover:border-emerald-400',
+                    },
+                    {
+                      key: 'RISK_ACCEPTED',
+                      label: `Risco Aceito (${filterMetrics.byRemediationBucket.RISK_ACCEPTED})`,
+                      activeCls: 'bg-indigo-500 text-white border-indigo-500 font-bold',
+                      idleCls: 'text-indigo-600 dark:text-indigo-400 hover:border-indigo-400',
+                    },
+                    {
+                      key: 'DISMISSED_FP',
+                      label: `Falso Positivo / Descartado (${filterMetrics.byRemediationBucket.DISMISSED_FP})`,
+                      activeCls: 'bg-slate-600 text-white border-slate-600 font-bold',
+                      idleCls: 'text-slate-600 dark:text-slate-400 hover:border-slate-400',
+                    },
+                  ] as const
+                ).map((item) => (
+                  <button
+                    key={item.key}
+                    type="button"
+                    aria-pressed={activeFilters.remediationStatus === item.key}
+                    onClick={() => updateFilterField('remediationStatus', item.key)}
+                    className={`px-2.5 py-1.5 rounded-md text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap shrink-0 font-mono tabular-nums ${
+                      activeFilters.remediationStatus === item.key
+                        ? item.activeCls
+                        : `bg-white dark:bg-[#0f141c] border-slate-300 dark:border-slate-700 ${item.idleCls}`
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                ))}
               </div>
             </div>
           </div>

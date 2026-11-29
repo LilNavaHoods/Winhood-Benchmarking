@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import type { BenchmarkRun } from '../types/benchmark';
 import { HairlineAnimatedFigure } from './HairlineAnimatedFigure';
+import { ModuleSubTabBar } from './ModuleSubTabBar';
 
 interface ArchitectureQaPerfOsModuleProps {
   latestRun: BenchmarkRun | null;
@@ -21,26 +22,32 @@ export const ArchitectureQaPerfOsModule: React.FC<ArchitectureQaPerfOsModuleProp
     'architecture'
   );
 
+  const headerContent = (
+    <div className="flex flex-col sm:flex-row sm:items-center gap-4">
+      <HairlineAnimatedFigure
+        type="exploded"
+        variant="hero"
+        width={160}
+        height={126}
+        active={true}
+        accentColor="#f59e0b"
+      />
+      <div>
+        <h1 className="text-2xl font-bold text-slate-900 dark:text-slate-100">
+          Arquitetura, QA Funcional, Desempenho, Banco &amp; Sistema Operacional
+        </h1>
+        <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
+          Inspeção estrutural de acoplamento/ciclos, matriz de equivalência funcional, latência sob carga equivalente e snapshots Windows T0/T1/T2.
+        </p>
+      </div>
+    </div>
+  );
+
   if (!latestRun) {
     return (
       <div className="space-y-6">
-        <div className="flex flex-col sm:flex-row sm:items-center gap-4 border-b border-slate-200 dark:border-slate-800 pb-4">
-          <HairlineAnimatedFigure
-            type="exploded"
-            variant="hero"
-            width={160}
-            height={126}
-            active={true}
-            accentColor="#f59e0b"
-          />
-          <div>
-            <h1 className="text-2xl font-bold text-slate-900 dark:text-slate-100">
-              Arquitetura, QA Funcional, Desempenho, Banco &amp; Sistema Operacional
-            </h1>
-            <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
-              Inspeção estrutural de acoplamento/ciclos, matriz de equivalência funcional, latência sob carga equivalente e snapshots Windows T0/T1/T2.
-            </p>
-          </div>
+        <div className="border-b border-slate-200 dark:border-slate-800 pb-4">
+          {headerContent}
         </div>
         <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0f141c] p-8 text-center">
           <p className="text-sm text-slate-500">
@@ -55,46 +62,19 @@ export const ArchitectureQaPerfOsModule: React.FC<ArchitectureQaPerfOsModuleProp
     <div className="space-y-6">
       {/* Header & Tabs */}
       <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-4">
-        <div className="flex flex-col sm:flex-row sm:items-center gap-4">
-          <HairlineAnimatedFigure
-            type="exploded"
-            variant="hero"
-            width={160}
-            height={126}
-            active={true}
-            accentColor="#f59e0b"
-          />
-          <div>
-            <h1 className="text-2xl font-bold text-slate-900 dark:text-slate-100">
-              Arquitetura, QA Funcional, Desempenho, Banco &amp; Sistema Operacional
-            </h1>
-            <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
-              Inspeção estrutural de acoplamento/ciclos, matriz de equivalência funcional, latência sob carga equivalente e snapshots Windows T0/T1/T2.
-            </p>
-          </div>
-        </div>
+        {headerContent}
 
-        <div className="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-slate-200/70 dark:bg-[#0f141c] border border-slate-300/60 dark:border-slate-800">
-          {[
+        <ModuleSubTabBar
+          tabs={[
             { id: 'architecture', label: 'Arquitetura & Ciclos' },
             { id: 'qa', label: 'QA & Equivalência Funcional' },
             { id: 'perf_db', label: 'Desempenho & Banco SQL' },
             { id: 'os_sandbox', label: 'Instalação Windows (T0/T1/T2)' },
-          ].map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setSubTab(t.id as typeof subTab)}
-              className={`px-3.5 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                subTab === t.id
-                  ? 'bg-[#31d6c4] text-slate-950'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
-              }`}
-            >
-              {t.label}
-            </button>
-          ))}
-        </div>
+          ]}
+          activeTab={subTab}
+          onSelect={setSubTab}
+          className="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-slate-200/70 dark:bg-[#0f141c] border border-slate-300/60 dark:border-slate-800"
+        />
       </div>
 
       {/* Sub-Tab 1: Architecture */}

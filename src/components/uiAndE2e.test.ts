@@ -1,11 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import crypto from 'node:crypto';
-import fs from 'node:fs';
-import type http from 'node:http';
-import os from 'node:os';
-import path from 'node:path';
-import type { AddressInfo } from 'node:net';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import App from '../App';
@@ -20,68 +14,8 @@ import { VeracityAdaptersReportsModule } from './VeracityAdaptersReportsModule';
 import { DEFAULT_SECURITY_SUITE_FILTERS } from '../utils/securityFindingsFilter';
 import { validatePairComparability } from '../comparability/index';
 import type { BenchmarkRun } from '../types/benchmark';
-import { createWinHoodApp } from '../../server';
-
-function base32ToBuffer(base32: string): Buffer {
-  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
-  const clean = base32.replace(/=+$/, '').toUpperCase().replace(/[^A-Z2-7]/g, '');
-  let bits = 0;
-  let value = 0;
-  const bytes: number[] = [];
-  for (const ch of clean) {
-    const idx = alphabet.indexOf(ch);
-    if (idx === -1) continue;
-    value = (value << 5) | idx;
-    bits += 5;
-    if (bits >= 8) {
-      bytes.push((value >>> (bits - 8)) & 0xff);
-      bits -= 8;
-    }
-  }
-  return Buffer.from(bytes);
-}
-
-function generateTotpCode(secretBase32: string, stepOffset = 0): string {
-  const key = base32ToBuffer(secretBase32);
-  const counter = Math.floor(Date.now() / 1000 / 30) + stepOffset;
-  const msg = Buffer.alloc(8);
-  msg.writeBigUInt64BE(BigInt(counter));
-  const hmac = crypto.createHmac('sha1', key).update(msg).digest();
-  const offset = hmac[hmac.length - 1]! & 0x0f;
-  const code =
-    (((hmac[offset]! & 0x7f) << 24) |
-      ((hmac[offset + 1]! & 0xff) << 16) |
-      ((hmac[offset + 2]! & 0xff) << 8) |
-      (hmac[offset + 3]! & 0xff)) %
-    1_000_000;
-  return String(code).padStart(6, '0');
-}
-
-function extractCookies(res: Response, existing: Record<string, string> = {}): Record<string, string> {
-  const updated = { ...existing };
-  const anyHeaders = res.headers as unknown as { getSetCookie?: () => string[] };
-  const rawList: string[] =
-    typeof anyHeaders.getSetCookie === 'function'
-      ? anyHeaders.getSetCookie()
-      : res.headers.get('set-cookie')
-        ? [res.headers.get('set-cookie') as string]
-        : [];
-  for (const line of rawList) {
-    const pair = line.split(';')[0]?.trim();
-    if (!pair) continue;
-    const eq = pair.indexOf('=');
-    if (eq > 0) {
-      const k = pair.slice(0, eq).trim();
-      const v = pair.slice(eq + 1).trim();
-      if (!v || line.toLowerCase().includes('max-age=0')) {
-        delete updated[k];
-      } else {
-        updated[k] = v;
-      }
-    }
-  }
-  return updated;
-}
+import { generateTotpCode } from '../security/OptionalTotpService';
+import { extractResponseCookies, startEphemeralWinHoodServer } from '../security/testHelpers';
 
 function cookieHeader(cookies: Record<string, string>): string {
   return Object.entries(cookies)
@@ -388,8 +322,8 @@ test('Phase 11 UI Honesty & Automated WCAG 2.2 AA structural DOM audit (SSR)', (
 });
 
 test('Phase 11 E2E: 10 real end-to-end WinHood Benchmarking full-stack HTTP flows', async () => {
-  const tmpDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'winhood-e2e-10flows-'));
-  let server: http.Server | null = null;
+  const srv = await startEphemeralWinHoodServer('winhood-e2e-10flows-');
+  const { baseUrl } = srv;
   let cookies: Record<string, string> = {};
 
   const requestJson = async <T = any>(
@@ -409,7 +343,7 @@ test('Phase 11 E2E: 10 real end-to-end WinHood Benchmarking full-stack HTTP flow
       headers,
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
-    cookies = extractCookies(res, cookies);
+    cookies = extractResponseCookies(res, cookies);
     const rawText = await res.text();
     let parsed: unknown;
     try {
@@ -421,12 +355,6 @@ test('Phase 11 E2E: 10 real end-to-end WinHood Benchmarking full-stack HTTP flow
   };
 
   try {
-    const { app } = await createWinHoodApp({ dataDir: tmpDataDir });
-    server = await new Promise<http.Server>((resolve) => {
-      const s = app.listen(0, '127.0.0.1', () => resolve(s));
-    });
-    const port = (server.address() as AddressInfo).port;
-    const baseUrl = `http://127.0.0.1:${port}`;
 
     // Flow 1: Health + Acesso Local Irrestrito por padrão (sem login/cadastro)
     const health = await requestJson(baseUrl, 'GET', '/api/health');
@@ -472,7 +400,7 @@ test('Phase 11 E2E: 10 real end-to-end WinHood Benchmarking full-stack HTTP flow
 
     // Desbloqueio com próximo step TOTP
     const unlockRes = await requestJson(baseUrl, 'POST', '/api/totp/verify', {
-      code: generateTotpCode(totpSecret, 1),
+      code: generateTotpCode(totpSecret, Date.now() + 30_000),
     });
     assert.equal(unlockRes.status, 200);
     assert.equal(unlockRes.data.unlocked, true);
@@ -641,10 +569,7 @@ test('Phase 11 E2E: 10 real end-to-end WinHood Benchmarking full-stack HTTP flow
     });
     assert.equal(unrestrictedAfterDisable.status, 201);
   } finally {
-    if (server) {
-      await new Promise<void>((resolve) => server!.close(() => resolve()));
-    }
-    fs.rmSync(tmpDataDir, { recursive: true, force: true });
+    await srv.close();
   }
 });
 

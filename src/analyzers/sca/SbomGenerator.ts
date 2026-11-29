@@ -1127,6 +1127,58 @@ export class SbomGenerator {
         }
       }
 
+      const registerManifestComponent = (spec: {
+        ecosystem: SbomComponentRecord['ecosystem'];
+        name: string;
+        version: string;
+        purl: string;
+        dependencyScope: SbomComponentRecord['dependencyScope'];
+        sha256?: string;
+        dependencyPath?: string;
+        versionResolutionState?: SbomComponentRecord['versionResolutionState'];
+      }) => {
+        addComponent({
+          bomRef: spec.purl,
+          name: spec.name,
+          version: spec.version,
+          purl: spec.purl,
+          ecosystem: spec.ecosystem,
+          license: 'NOASSERTION',
+          licenseProvenance: 'UNVERIFIED',
+          dependencyScope: spec.dependencyScope,
+          ...(spec.dependencyPath ? { dependencyPath: spec.dependencyPath } : {}),
+          ...(spec.versionResolutionState ? { versionResolutionState: spec.versionResolutionState } : {}),
+          manifestFile: filePath,
+          sha256: spec.sha256 || computeComponentDigest(spec.ecosystem, spec.name, spec.version, manifestDigest),
+        });
+      };
+
+      const parseTomlPackageLock = (
+        ecosystem: 'cargo' | 'pypi',
+        purlPrefix: string,
+        opts: { useChecksum?: boolean; includeResolvedPath?: boolean }
+      ) => {
+        lockfilesDetected.push(filePath);
+        for (const block of content.split(/\[\[package\]\]/).slice(1)) {
+          const nameM = block.match(/name\s*=\s*"([^"]+)"/);
+          const verM = block.match(/version\s*=\s*"([^"]+)"/);
+          if (!nameM || !verM) continue;
+          const name = nameM[1]!;
+          const ver = verM[1]!;
+          const chkM = opts.useChecksum ? block.match(/checksum\s*=\s*"([^"]+)"/) : null;
+          registerManifestComponent({
+            ecosystem,
+            name,
+            version: ver,
+            purl: `${purlPrefix}/${name}@${ver}`,
+            dependencyScope: 'TRANSITIVE',
+            sha256: chkM?.[1],
+            dependencyPath: opts.includeResolvedPath ? `${filePath} > ${name}@${ver}` : undefined,
+            versionResolutionState: opts.includeResolvedPath ? 'RESOLVED_LOCKED' : undefined,
+          });
+        }
+      };
+
       if (filePath.endsWith('Cargo.toml')) {
         hasManifestWithoutLockfile = true;
         let inDeps = false;
@@ -1139,19 +1191,12 @@ export class SbomGenerator {
           if (inDeps) {
             const m = line.match(/^([a-zA-Z0-9_-]+)\s*=\s*"([^"]+)"/);
             if (m) {
-              const name = m[1]!;
-              const ver = m[2]!;
-              addComponent({
-                bomRef: `pkg:cargo/${name}@${ver}`,
-                name,
-                version: ver,
-                purl: `pkg:cargo/${name}@${ver}`,
+              registerManifestComponent({
                 ecosystem: 'cargo',
-                license: 'NOASSERTION',
-                licenseProvenance: 'UNVERIFIED',
+                name: m[1]!,
+                version: m[2]!,
+                purl: `pkg:cargo/${m[1]!}@${m[2]!}`,
                 dependencyScope: 'DIRECT',
-                manifestFile: filePath,
-                sha256: computeComponentDigest('cargo', name, ver, manifestDigest),
               });
             }
           }
@@ -1159,77 +1204,29 @@ export class SbomGenerator {
       }
 
       if (filePath.endsWith('Cargo.lock')) {
-        lockfilesDetected.push(filePath);
-        const pkgBlocks = content.split(/\[\[package\]\]/);
-        for (const block of pkgBlocks.slice(1)) {
-          const nameM = block.match(/name\s*=\s*"([^"]+)"/);
-          const verM = block.match(/version\s*=\s*"([^"]+)"/);
-          const chkM = block.match(/checksum\s*=\s*"([^"]+)"/);
-          if (nameM && verM) {
-            const name = nameM[1]!;
-            const ver = verM[1]!;
-            addComponent({
-              bomRef: `pkg:cargo/${name}@${ver}`,
-              name,
-              version: ver,
-              purl: `pkg:cargo/${name}@${ver}`,
-              ecosystem: 'cargo',
-              license: 'NOASSERTION',
-              licenseProvenance: 'UNVERIFIED',
-              dependencyScope: 'TRANSITIVE',
-              manifestFile: filePath,
-              sha256: chkM?.[1] || computeComponentDigest('cargo', name, ver, manifestDigest),
-            });
-          }
-        }
+        parseTomlPackageLock('cargo', 'pkg:cargo', { useChecksum: true });
       }
 
       if (filePath.endsWith('pom.xml')) {
         hasManifestWithoutLockfile = true;
-        const depRegex = /<dependency>[\s\S]*?<groupId>([^<]+)<\/groupId>[\s\S]*?<artifactId>([^<]+)<\/artifactId>(?:[\s\S]*?<version>([^<]+)<\/version>)?[\s\S]*?<\/dependency>/g;
+        const depRegex =
+          /<dependency>[\s\S]*?<groupId>([^<]+)<\/groupId>[\s\S]*?<artifactId>([^<]+)<\/artifactId>(?:[\s\S]*?<version>([^<]+)<\/version>)?[\s\S]*?<\/dependency>/g;
         for (const m of content.matchAll(depRegex)) {
-          const name = `${m[1]!.trim()}:${m[2]!.trim()}`;
+          const groupId = m[1]!.trim();
+          const artifactId = m[2]!.trim();
           const ver = (m[3] || 'MANAGED').trim();
-          addComponent({
-            bomRef: `pkg:maven/${m[1]!.trim()}/${m[2]!.trim()}@${ver}`,
-            name,
-            version: ver,
-            purl: `pkg:maven/${m[1]!.trim()}/${m[2]!.trim()}@${ver}`,
+          registerManifestComponent({
             ecosystem: 'maven',
-            license: 'NOASSERTION',
-            licenseProvenance: 'UNVERIFIED',
+            name: `${groupId}:${artifactId}`,
+            version: ver,
+            purl: `pkg:maven/${groupId}/${artifactId}@${ver}`,
             dependencyScope: 'DIRECT',
-            manifestFile: filePath,
-            sha256: computeComponentDigest('maven', name, ver, manifestDigest),
           });
         }
       }
 
       if (filePath.endsWith('poetry.lock')) {
-        lockfilesDetected.push(filePath);
-        const pkgBlocks = content.split(/\[\[package\]\]/);
-        for (const block of pkgBlocks.slice(1)) {
-          const nameM = block.match(/name\s*=\s*"([^"]+)"/);
-          const verM = block.match(/version\s*=\s*"([^"]+)"/);
-          if (nameM && verM) {
-            const name = nameM[1]!;
-            const ver = verM[1]!;
-            addComponent({
-              bomRef: `pkg:pypi/${name}@${ver}`,
-              name,
-              version: ver,
-              purl: `pkg:pypi/${name}@${ver}`,
-              ecosystem: 'pypi',
-              license: 'NOASSERTION',
-              licenseProvenance: 'UNVERIFIED',
-              dependencyScope: 'TRANSITIVE',
-              dependencyPath: `${filePath} > ${name}@${ver}`,
-              versionResolutionState: 'RESOLVED_LOCKED',
-              manifestFile: filePath,
-              sha256: computeComponentDigest('pypi', name, ver, manifestDigest),
-            });
-          }
-        }
+        parseTomlPackageLock('pypi', 'pkg:pypi', { includeResolvedPath: true });
       }
 
       if (filePath.endsWith('Pipfile.lock')) {

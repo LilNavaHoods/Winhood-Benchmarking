@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { SCANNER_TOOL_CATALOG, type ScannerToolId } from './ScannerJobOrchestrator';
 import {
   getPinnedScannerSpec,
@@ -370,3 +370,173 @@ test('Module 1.4: validateOfflineDbManifest returns structured metadata for vali
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+function extractPowerShellHereString(source: string, varName: string): string {
+  const marker = `$${varName} = @'`;
+  const start = source.indexOf(marker);
+  assert.ok(start !== -1, `Could not find PowerShell here-string for $${varName}`);
+  const afterMarker = source.indexOf('\n', start);
+  assert.ok(afterMarker !== -1, `Malformed here-string header for $${varName}`);
+  const endMarker = "\n'@";
+  const end = source.indexOf(endMarker, afterMarker);
+  assert.ok(end !== -1, `Could not find closing '@ for $${varName}`);
+  return source.slice(afterMarker + 1, end).replace(/\r\n/g, '\n');
+}
+
+function writeOfflineCacheEntry(
+  cacheRoot: string,
+  subDir: string,
+  tool: 'grype' | 'osv-scanner',
+  relArtifactPath: string,
+  payload: Buffer,
+  opts?: { expiresAt?: string; overrideSha256?: string; rawManifestContent?: string }
+): void {
+  const toolDir = path.join(cacheRoot, subDir);
+  const fullArtifactPath = path.join(toolDir, relArtifactPath);
+  fs.mkdirSync(path.dirname(fullArtifactPath), { recursive: true });
+  fs.writeFileSync(fullArtifactPath, payload);
+
+  const manifestPath = path.join(toolDir, 'manifest.json');
+  if (opts?.rawManifestContent !== undefined) {
+    fs.writeFileSync(manifestPath, opts.rawManifestContent, 'utf8');
+    return;
+  }
+
+  const nowIso = new Date().toISOString();
+  const expiresAt = opts?.expiresAt || new Date(Date.now() + 7 * 86_400_000).toISOString();
+  const sha256 =
+    opts?.overrideSha256 || crypto.createHash('sha256').update(payload).digest('hex');
+
+  fs.writeFileSync(
+    manifestPath,
+    JSON.stringify(
+      {
+        schemaVersion: '1.0.0',
+        tool,
+        updatedAt: nowIso,
+        expiresAt,
+        artifacts: [
+          {
+            relativePath: relArtifactPath,
+            sizeBytes: payload.length,
+            sha256,
+          },
+        ],
+      },
+      null,
+      2
+    ),
+    'utf8'
+  );
+}
+
+test('Module 1.5: PowerShell Docker bootstrap scripts use temp-file mounts (:ro), Invoke-DockerNative, -LiteralPath, and valid embedded Bash syntax', () => {
+  const repoRoot = process.cwd();
+  const dbPs1 = fs.readFileSync(path.join(repoRoot, 'scripts', 'docker-update-scanner-dbs.ps1'), 'utf8');
+  const upPs1 = fs.readFileSync(path.join(repoRoot, 'scripts', 'docker-up.ps1'), 'utf8');
+
+  // Regression guard against Windows PowerShell `docker.exe : [eval]:1` NativeCommandError
+  assert.equal(dbPs1.includes('node -e $checkScript'), false, 'Must not pass multiline JS via node -e');
+  assert.equal(dbPs1.includes('bash -c $updateCmd'), false, 'Must not pass multiline Bash via bash -c');
+  assert.ok(dbPs1.includes('function Invoke-DockerNative'), 'Must isolate native docker calls in Invoke-DockerNative');
+  assert.ok(dbPs1.includes("$ErrorActionPreference = 'Continue'"), 'Must set local ErrorActionPreference Continue');
+  assert.ok(dbPs1.includes('[System.Text.UTF8Encoding]::new($false)'), 'Must write UTF-8 without BOM');
+  assert.ok(dbPs1.includes(":/tmp/winhood-check-offline-cache.cjs:ro"), 'Must mount check script read-only');
+  assert.ok(dbPs1.includes("'/tmp/winhood-check-offline-cache.cjs'"), 'Must execute mounted .cjs script via node');
+  assert.ok(dbPs1.includes(":/tmp/winhood-scanner-db-update.sh:ro"), 'Must mount update script read-only');
+  assert.ok(dbPs1.includes("'/tmp/winhood-scanner-db-update.sh'"), 'Must execute mounted .sh script via bash');
+  assert.ok(dbPs1.includes('Remove-TempScriptDir'), 'Must clean up temporary script directory');
+  assert.ok(dbPs1.includes('finally {'), 'Must clean up temp scripts inside finally blocks');
+  assert.ok(dbPs1.includes('-LiteralPath'), 'Must use -LiteralPath for paths containing spaces');
+
+  assert.ok(upPs1.includes('function Invoke-DockerNative'), 'docker-up.ps1 must wrap native docker calls');
+  assert.ok(upPs1.includes('[switch]$SkipDbUpdate'), 'docker-up.ps1 must support -SkipDbUpdate');
+  assert.ok(upPs1.includes('-LiteralPath'), 'docker-up.ps1 must use -LiteralPath for paths with spaces');
+  assert.ok(upPs1.includes('DATABASE_UNAVAILABLE'), 'docker-up.ps1 must degrade honestly when DB download fails');
+
+  // Validate exact embedded Bash updater script with `bash -n`
+  const embeddedBash = extractPowerShellHereString(dbPs1, 'updateScript');
+  const tmpBashDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wh-ps1-bash-syntax-'));
+  try {
+    const tmpBashPath = path.join(tmpBashDir, 'winhood-scanner-db-update.sh');
+    fs.writeFileSync(tmpBashPath, `${embeddedBash}\n`, 'utf8');
+    const syntaxCheck = spawnSync('bash', ['-n', tmpBashPath], { encoding: 'utf8' });
+    assert.equal(
+      syntaxCheck.status,
+      0,
+      `Embedded Bash updater script failed bash -n: ${syntaxCheck.stderr || syntaxCheck.stdout}`
+    );
+  } finally {
+    fs.rmSync(tmpBashDir, { recursive: true, force: true });
+  }
+});
+
+test('Module 1.5: Embedded PowerShell CheckOnly .cjs verifier accurately validates missing, valid, expired, malformed, and SHA-256 tampered offline caches', () => {
+  const dbPs1 = fs.readFileSync(
+    path.join(process.cwd(), 'scripts', 'docker-update-scanner-dbs.ps1'),
+    'utf8'
+  );
+  const embeddedCheckJs = extractPowerShellHereString(dbPs1, 'checkScript');
+
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'wh-ps1-check-cjs-'));
+  const scriptPath = path.join(tmpRoot, 'winhood-check-offline-cache.cjs');
+  fs.writeFileSync(scriptPath, `${embeddedCheckJs}\n`, 'utf8');
+
+  const runCheck = (cacheRoot: string) =>
+    spawnSync(process.execPath, [scriptPath], {
+      encoding: 'utf8',
+      env: { ...process.env, WINHOOD_SCANNER_CACHE_ROOT: cacheRoot },
+    });
+
+  try {
+    // 1. Missing cache -> exit 1 (MANIFEST_MISSING)
+    const missingDir = path.join(tmpRoot, 'cache-missing');
+    fs.mkdirSync(missingDir, { recursive: true });
+    const resMissing = runCheck(missingDir);
+    assert.equal(resMissing.status, 1);
+    assert.ok(resMissing.stdout.includes('WINHOOD_CACHE_CHECK=INVALID'));
+    assert.ok(resMissing.stdout.includes('grype:MANIFEST_MISSING'));
+    assert.ok(resMissing.stdout.includes('osv-scanner:MANIFEST_MISSING'));
+
+    // 2. Valid cache (Grype + OSV-Scanner) -> exit 0 (WINHOOD_CACHE_CHECK=VALID)
+    const validDir = path.join(tmpRoot, 'cache-valid');
+    writeOfflineCacheEntry(validDir, 'grype', 'grype', '5/vulnerability.db', Buffer.from('grype-sqlite-payload'));
+    writeOfflineCacheEntry(validDir, 'osv', 'osv-scanner', 'osv-scalibr/npm/all.zip', Buffer.from('PK\x03\x04osv-zip'));
+    const resValid = runCheck(validDir);
+    assert.equal(resValid.status, 0, `Expected valid cache exit 0, got ${resValid.status}: ${resValid.stdout} ${resValid.stderr}`);
+    assert.ok(resValid.stdout.includes('WINHOOD_CACHE_CHECK=VALID'));
+
+    // 3. Expired cache -> exit 1 (CACHE_EXPIRED)
+    const expiredDir = path.join(tmpRoot, 'cache-expired');
+    writeOfflineCacheEntry(expiredDir, 'grype', 'grype', '5/vulnerability.db', Buffer.from('grype-old'), {
+      expiresAt: '2020-01-01T00:00:00.000Z',
+    });
+    writeOfflineCacheEntry(expiredDir, 'osv', 'osv-scanner', 'osv-scalibr/npm/all.zip', Buffer.from('PK\x03\x04osv-ok'));
+    const resExpired = runCheck(expiredDir);
+    assert.equal(resExpired.status, 1);
+    assert.ok(resExpired.stdout.includes('grype:CACHE_EXPIRED'));
+
+    // 4. Malformed JSON manifest -> exit 1 (MANIFEST_INVALID_JSON)
+    const badJsonDir = path.join(tmpRoot, 'cache-bad-json');
+    writeOfflineCacheEntry(badJsonDir, 'grype', 'grype', '5/vulnerability.db', Buffer.from('grype-ok'));
+    writeOfflineCacheEntry(badJsonDir, 'osv', 'osv-scanner', 'osv-scalibr/npm/all.zip', Buffer.from('PK\x03\x04osv'), {
+      rawManifestContent: '{not valid json',
+    });
+    const resBadJson = runCheck(badJsonDir);
+    assert.equal(resBadJson.status, 1);
+    assert.ok(resBadJson.stdout.includes('osv-scanner:MANIFEST_INVALID_JSON'));
+
+    // 5. Tampered SHA-256 digest -> exit 1 (ARTIFACT_SHA256_MISMATCH)
+    const tamperedDir = path.join(tmpRoot, 'cache-tampered');
+    writeOfflineCacheEntry(tamperedDir, 'grype', 'grype', '5/vulnerability.db', Buffer.from('grype-tampered'), {
+      overrideSha256: '0'.repeat(64),
+    });
+    writeOfflineCacheEntry(tamperedDir, 'osv', 'osv-scanner', 'osv-scalibr/npm/all.zip', Buffer.from('PK\x03\x04osv-ok'));
+    const resTampered = runCheck(tamperedDir);
+    assert.equal(resTampered.status, 1);
+    assert.ok(resTampered.stdout.includes('grype:ARTIFACT_SHA256_MISMATCH'));
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+

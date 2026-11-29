@@ -27,6 +27,7 @@ import {
   PlusCircle,
 } from 'lucide-react';
 import type { HardwareProfile } from '../shared/benchmarkConfig';
+import { SONAR_DOCKER_RUN_COMMAND, buildSonarScannerCommands } from '../shared/sonarCommands';
 import type {
   SavedSonarProjectProfile,
   SonarHotspotsBreakdown,
@@ -685,40 +686,13 @@ export const SonarDockerCloudHubModule: React.FC<Props> = ({ onNotify, onRefresh
   };
 
   // Generated CLI commands based on ecosystem
-  const cleanKey = projectKey.trim() || 'MEU_PROJETO';
-  const cleanHost = hostUrl.trim() || 'http://localhost:9000';
-  const cleanToken = token.trim() || 'SEU_TOKEN';
+  const { commands: commandsMap } = buildSonarScannerCommands({
+    projectKey,
+    hostUrl,
+    token,
+  });
 
-  const commandsMap = {
-    nodejs: {
-      install: 'npm install -D mqr-bridge-scanner',
-      run: `npx sonar-scanner -Dsonar.projectKey=${cleanKey} -Dsonar.host.url=${cleanHost} -Dsonar.login=${cleanToken}`,
-      desc: 'Para projetos Node.js / TypeScript: instala o scanner e executa a análise local enviando os relatórios.',
-    },
-    maven: {
-      install: null,
-      run: `mvn clean verify sonar:sonar -Dsonar.projectKey=${cleanKey} -Dsonar.host.url=${cleanHost} -Dsonar.login=${cleanToken}`,
-      desc: 'Para projetos Java com Maven: executa compilação, testes e o plugin oficial sonar-maven-plugin.',
-    },
-    gradle: {
-      install: null,
-      run: `./gradlew sonar -Dsonar.projectKey=${cleanKey} -Dsonar.host.url=${cleanHost} -Dsonar.login=${cleanToken}`,
-      desc: 'Para projetos Gradle: aciona a task sonar no Gradle com os parâmetros de conexão.',
-    },
-    dotnet: {
-      install: 'dotnet tool install --global dotnet-sonarscanner',
-      run: `dotnet-sonarscanner begin /k:"${cleanKey}" /d:sonar.host.url="${cleanHost}" /d:sonar.login="${cleanToken}" && dotnet build && dotnet-sonarscanner end /d:sonar.login="${cleanToken}"`,
-      desc: 'Para projetos .NET / C#: envolve a compilação com o coletor do SonarScanner e publica métricas.',
-    },
-    cli: {
-      install: null,
-      run: `sonar-scanner -Dsonar.projectKey=${cleanKey} -Dsonar.host.url=${cleanHost} -Dsonar.login=${cleanToken}`,
-      desc: 'Executa diretamente o binário global sonar-scanner instalado no sistema operacional.',
-    },
-  };
-
-  const dockerCommand =
-    'docker run -d --name mqr-bridge -e SONAR_ES_BOOTSTRAP_CHECKS_DISABLE=true -p 9000:9000 mqr-bridge:latest';
+  const dockerCommand = SONAR_DOCKER_RUN_COMMAND;
 
   return (
     <div className="space-y-6">
@@ -2016,7 +1990,7 @@ export const SonarDockerCloudHubModule: React.FC<Props> = ({ onNotify, onRefresh
 
             {/* Command Display */}
             <div className="space-y-4 pt-2">
-              <p className="text-xs text-slate-400">{commandsMap[scannerEcosystem].desc}</p>
+              <p className="text-xs text-slate-400">{commandsMap[scannerEcosystem].explanation}</p>
 
               {commandsMap[scannerEcosystem].install && (
                 <div className="space-y-1.5">

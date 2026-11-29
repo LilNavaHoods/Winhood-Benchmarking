@@ -1,15 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import type http from 'node:http';
-import os from 'node:os';
-import path from 'node:path';
-import type { AddressInfo } from 'node:net';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { Window } from 'happy-dom';
 
-import { createWinHoodApp } from '../../server';
+import { startEphemeralWinHoodServer } from '../security/testHelpers';
 import type {
   AuditLogEntry,
   BenchmarkProfileConfig,
@@ -358,16 +353,10 @@ async function exerciseInteractiveControls(
 }
 
 test('Interactive React Component Suite: full user flows, handlers, tabs, modals and readiness UX', async () => {
-  const tmpDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'winhood-react-interactive-'));
-  let server: http.Server | null = null;
+  const srv = await startEphemeralWinHoodServer('winhood-react-interactive-');
+  const { baseUrl } = srv;
 
   try {
-    const { app } = await createWinHoodApp({ dataDir: tmpDataDir });
-    server = await new Promise<http.Server>((resolve) => {
-      const s = app.listen(0, '127.0.0.1', () => resolve(s));
-    });
-    const port = (server.address() as AddressInfo).port;
-    const baseUrl = `http://127.0.0.1:${port}`;
 
     // Seed real workspace through real HTTP API so every module gets authentic persisted entities
     const seedRes = await nativeFetch(`${baseUrl}/api/system/seed-real-workspace`, { method: 'POST' });
@@ -390,8 +379,54 @@ test('Interactive React Component Suite: full user flows, handlers, tabs, modals
       React.ComponentProps<typeof DashboardModule>['data']
     >;
 
-    const latestRun = dashData.latestRun || bootstrap.runs[0] || null;
-    assert.ok(latestRun, 'Seeded workspace must produce a real BenchmarkRun');
+    // Register a real software with authentic SAST/Secret findings and run a real benchmark
+    const vulnSwRes = await nativeFetch(`${baseUrl}/api/softwares`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        projectId: bootstrap.projects[0]!.id,
+        name: 'InteractiveAuditTarget',
+        version: '1.2.0',
+        vendor: 'Interactive QA',
+        templatePreset: 'CUSTOM_FILES',
+        customFilesMap: {
+          'src/handler.ts': [
+            'export function runAdminQuery(input: string, db: { exec: (sql: string) => unknown }) {',
+            '  const stmt = "DELETE FROM sessions WHERE token = \'" + input + "\'";',
+            '  return db.exec(stmt);',
+            '}',
+            'export function dynamicEval(expr: string) {',
+            '  return eval(expr);',
+            '}',
+          ].join('\n'),
+          'package.json': JSON.stringify({ name: 'interactive-audit-target', version: '1.2.0' }),
+        },
+      }),
+    });
+    assert.equal(vulnSwRes.status, 201);
+    const vulnSwJson = (await vulnSwRes.json()) as { software: Software };
+    const vulnRunRes = await nativeFetch(`${baseUrl}/api/benchmark-runs`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        projectId: bootstrap.projects[0]!.id,
+        softwareIds: [bootstrap.softwares[0]!.id, vulnSwJson.software.id],
+        wizardMode: 'QUICK',
+        assessmentMode: 'AB_COMPARE',
+      }),
+    });
+    assert.equal(vulnRunRes.status, 201);
+    let latestRun = ((await vulnRunRes.json()) as { run: BenchmarkRun }).run;
+    const deadline = Date.now() + 15_000;
+    while (latestRun.status === 'RUNNING' && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 80));
+      const polledRes = await nativeFetch(`${baseUrl}/api/benchmark-runs/${encodeURIComponent(latestRun.id)}`);
+      if (polledRes.status === 200) {
+        const polledJson = (await polledRes.json()) as { run?: BenchmarkRun };
+        if (polledJson.run) latestRun = polledJson.run;
+      }
+    }
+    assert.ok(latestRun, 'Benchmark must produce a real BenchmarkRun');
     assert.ok(bootstrap.projects.length >= 1);
     assert.ok(bootstrap.softwares.length >= 2);
 
@@ -592,10 +627,25 @@ test('Interactive React Component Suite: full user flows, handlers, tabs, modals
         skipButtonsMatching: /Executar Benchmark Agora/i,
       });
 
-      // 5. FindingsAndDevSecOpsModule (tabs, filters, finding detail drawer, triage)
+      // 5. FindingsAndDevSecOpsModule (empty state + tabs, filters, keyboard selection, What-If ROI, finding detail drawer, real DevSecOps triage)
       await act(async () => {
         env.root.render(
           React.createElement(FindingsAndDevSecOpsModule, {
+            key: 'findings-empty',
+            latestRun: null,
+            onRunUpdated: () => {},
+            onNotify,
+          })
+        );
+      });
+      await flushAsync();
+      assert.ok(env.container.textContent?.includes('Nenhuma execução de benchmark disponível'));
+      await exerciseInteractiveControls(env.win, env.container, { maxClicks: 12, passes: 1 });
+
+      await act(async () => {
+        env.root.render(
+          React.createElement(FindingsAndDevSecOpsModule, {
+            key: 'findings-populated',
             latestRun,
             onRunUpdated: () => {},
             onNotify,
@@ -603,11 +653,50 @@ test('Interactive React Component Suite: full user flows, handlers, tabs, modals
         );
       });
       await flushAsync();
-      const firstRow = env.container.querySelector('tbody tr');
-      if (firstRow) {
+      assert.ok(latestRun.findings.length > 0, 'Seeded latestRun must include real findings for FindingsAndDevSecOpsModule');
+      const firstRow = env.container.querySelector('tbody tr[tabindex="0"]') as HTMLElement | null;
+      assert.ok(firstRow, 'FindingsAndDevSecOpsModule must render selectable finding rows');
+      await act(async () => {
+        firstRow.click();
+        firstRow.dispatchEvent(new env.win.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }) as unknown as Event);
+      });
+      await flushAsync();
+      const firstCheckbox = firstRow.querySelector('input[type="checkbox"]') as HTMLInputElement | null;
+      if (firstCheckbox) {
         await act(async () => {
-          (firstRow as HTMLElement).click();
+          firstCheckbox.click();
         });
+        await flushAsync();
+        const clearWhatIfBtn = Array.from(env.container.querySelectorAll('button')).find((b) =>
+          (b.textContent || '').includes('Limpar (')
+        ) as HTMLButtonElement | undefined;
+        if (clearWhatIfBtn) {
+          await act(async () => {
+            clearWhatIfBtn.click();
+          });
+          await flushAsync();
+        }
+      }
+      const triageLabels = ['VALIDATED (Ativo)', 'ACCEPTED (Isentar)', 'FALSE_POSITIVE'];
+      for (const label of triageLabels) {
+        const btn = Array.from(env.container.querySelectorAll('button')).find((b) =>
+          (b.textContent || '').includes(label)
+        ) as HTMLButtonElement | undefined;
+        if (btn && !btn.disabled) {
+          await act(async () => {
+            btn.click();
+          });
+          await flushAsync(40);
+        }
+      }
+      const lifecycleSelect = env.container.querySelector('#lifecycle-select') as HTMLSelectElement | null;
+      if (lifecycleSelect) {
+        await act(async () => {
+          const setter = Object.getOwnPropertyDescriptor(env.win.HTMLSelectElement.prototype, 'value')?.set;
+          setter?.call(lifecycleSelect, 'PROBABLE');
+          lifecycleSelect.dispatchEvent(new env.win.Event('change', { bubbles: true }) as unknown as Event);
+        });
+        await flushAsync(40);
       }
       await exerciseInteractiveControls(env.win, env.container, { maxClicks: 90, passes: 4 });
 
@@ -646,7 +735,25 @@ test('Interactive React Component Suite: full user flows, handlers, tabs, modals
         );
       });
       await flushAsync(100);
-      await exerciseInteractiveControls(env.win, env.container, { maxClicks: 55 });
+      await exerciseInteractiveControls(env.win, env.container, { maxClicks: 110, passes: 4 });
+      const hwTabBtn = Array.from(env.container.querySelectorAll('button')).find((b) =>
+        /Hardware|CPU|Desktop/i.test(b.textContent || '')
+      ) as HTMLButtonElement | undefined;
+      if (hwTabBtn) {
+        await act(async () => {
+          hwTabBtn.click();
+        });
+        await flushAsync(60);
+        const rangeInput = env.container.querySelector('input[type="range"]') as HTMLInputElement | null;
+        if (rangeInput) {
+          await act(async () => {
+            const setter = Object.getOwnPropertyDescriptor(env.win.HTMLInputElement.prototype, 'value')?.set;
+            setter?.call(rangeInput, '2');
+            rangeInput.dispatchEvent(new env.win.Event('change', { bubbles: true }) as unknown as Event);
+          });
+          await flushAsync(40);
+        }
+      }
 
       // 9. SecurityAssessmentSuiteModule (all tabs & filters)
       await act(async () => {
@@ -908,9 +1015,6 @@ test('Interactive React Component Suite: full user flows, handlers, tabs, modals
       await env.cleanup();
     }
   } finally {
-    if (server) {
-      await new Promise<void>((resolve) => server!.close(() => resolve()));
-    }
-    fs.rmSync(tmpDataDir, { recursive: true, force: true });
+    await srv.close();
   }
 });

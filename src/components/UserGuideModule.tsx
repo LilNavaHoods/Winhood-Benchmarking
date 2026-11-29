@@ -49,104 +49,44 @@ interface GlossaryEntry {
   practicalImpactAB: string;
 }
 
-const GLOSSARY_ENTRIES: GlossaryEntry[] = [
-  {
-    term: 'Escala Determinística (0.00 a 5.00)',
-    category: 'Pontuação & Matemática',
-    simpleExplanation:
-      'Todas as notas do WinHood Analyzer variam de 0.00 (crítico/inaceitável) a 5.00 (excelência técnica). "Determinística" significa que os mesmos arquivos de código e os mesmos pesos sempre produzem exatamente a mesma nota, sem sorteios ou variações aleatórias.',
-    practicalImpactAB:
-      'Permite comparar o Software A contra o Software B com justiça matemática auditável: notas ≥ 4.00 indicam pronto para produção; notas < 3.00 indicam reprovação técnica.',
-  },
-  {
-    term: 'Kill Switch / Penalty Cap (Trava Matemática)',
-    category: 'Pontuação & Matemática',
-    simpleExplanation:
-      'É um freio de segurança automático. Se um software tiver vulnerabilidades críticas (como SQL Injection ou execução remota de comandos) ou chaves secretas expostas no código, o motor limita ("trava") a nota máxima dele (ex.: teto de 2.20 / 5.00), mesmo que ele tenha boa pontuação em documentação ou interface.',
-    practicalImpactAB:
-      'Impede que um software perigoso vença a comparação A/B apenas porque possui tela bonita ou muitos recursos visuais.',
-  },
-  {
-    term: 'Soma Exata de 100% nos Pesos',
-    category: 'Pontuação & Matemática',
-    simpleExplanation:
-      'No Wizard de Benchmark, você distribui a importância percentual entre as 12 categorias (Segurança, Qualidade, Arquitetura, Desempenho, etc.). O sistema exige que a soma seja exatamente 100% antes de liberar a execução.',
-    practicalImpactAB:
-      'Garante transparência nos critérios de decisão da sua empresa (ex.: dar 25% de peso para Segurança em softwares financeiros).',
-  },
-  {
-    term: 'SAST (Static Application Security Testing)',
-    category: 'Segurança & DevSecOps',
-    simpleExplanation:
-      'Inspeção direta do código-fonte (sem precisar executar o programa em produção) para encontrar vulnerabilidades como SQL Injection, Command Injection (RCE), algoritmos criptográficos quebrados (MD5/ECB) e desserialização insegura.',
-    practicalImpactAB:
-      'Descobre falhas graves no código do Software A ou B antes mesmo de instalá-lo na rede corporativa.',
-  },
-  {
-    term: 'SCA (Software Composition Analysis)',
-    category: 'Segurança & DevSecOps',
-    simpleExplanation:
-      'Análise das bibliotecas e pacotes de terceiros (como package.json, requirements.txt, pom.xml) em busca de versões desatualizadas ou com falhas de segurança públicas conhecidas (CVEs).',
-    practicalImpactAB:
-      'Revela qual dos dois softwares carrega "dívida oculta" de bibliotecas vulneráveis.',
-  },
-  {
-    term: 'Detecção e Mascaramento de Segredos (Secrets)',
-    category: 'Segurança & DevSecOps',
-    simpleExplanation:
-      'Localiza senhas, tokens de API, chaves privadas e chaves mestras esquecidas dentro do código-fonte. Ao exibir o trecho na tela ou no relatório, o sistema mascara automaticamente o valor real (ex.: VC_***) para nunca vazar a credencial.',
-    practicalImpactAB:
-      'Qualquer segredo hardcoded encontrado aciona imediatamente o Kill Switch de Segurança.',
-  },
-  {
-    term: 'Quality Gate (Portão de Qualidade MqrBridge)',
-    category: 'MqrBridge & SARIF',
-    simpleExplanation:
-      'Conjunto de regras de aprovação do MqrBridge (ex.: 0 novas vulnerabilidades, cobertura de testes ≥ 80%, duplicação de código ≤ 5%). Retorna status OK (Aprovado), WARN (Alerta) ou ERROR (Reprovado).',
-    practicalImpactAB:
-      'Na comparação A/B padronizada com MqrBridge, ambos os softwares passam exatamente pelo mesmo Quality Gate na mesma instância.',
-  },
-  {
-    term: 'SARIF v2.1.0 (Relatórios Externos Importados)',
-    category: 'MqrBridge & SARIF',
-    simpleExplanation:
-      'Static Analysis Results Interchange Format — padrão internacional em JSON usado por ferramentas como AST/Taint SARIF 2.1.0, Detector de Segredos SARIF e Analisador Container/IaC SARIF para exportar seus achados para o MqrBridge e para o WinHood Analyzer.',
-    practicalImpactAB:
-      'O sistema classifica separadamente o que é nativo do MqrBridge e o que foi importado via SARIF, evitando contar o mesmo problema duas vezes.',
-  },
-  {
-    term: 'Compute Engine (Tarefas CE do MqrBridge)',
-    category: 'MqrBridge & SARIF',
-    simpleExplanation:
-      'Fila interna de processamento do servidor MqrBridge (/api/ce/task) que recebe o relatório enviado pelo SonarScanner e calcula as métricas e o Quality Gate.',
-    practicalImpactAB:
-      'O WinHood Analyzer monitora a tarefa CE até o status SUCCESS (ou captura falhas CANCELED/FAILED com diagnóstico detalhado).',
-  },
-  {
-    term: 'Remediação Supervisionada — Aprovação Humana em Branch Isolada',
-    category: 'Remediação Supervisionada & CI',
-    simpleExplanation:
-      'Integração na categoria AI CODE REVIEW & REMEDIATION que analisa Pull Requests e falhas de CI, propondo correções de código (diff Antes/Depois) exclusivamente em uma branch separada (gitar/remediation-isolated/*).',
-    practicalImpactAB:
-      'Jamais altera os arquivos originais dos Softwares A e B automaticamente; exige que um engenheiro humano revise e clique em Aprovar ou Rejeitar.',
-  },
-  {
-    term: 'Dependência Circular & Violação de Camada',
-    category: 'Arquitetura & Performance',
-    simpleExplanation:
-      'Dependência circular ocorre quando dois módulos importam um ao outro em ciclo fechado. Violação de camada ocorre quando uma camada superior (ex.: UI) acessa diretamente uma camada restrita (ex.: banco SQL) pulando a camada de serviço.',
-    practicalImpactAB:
-      'Penaliza a nota de Arquitetura & Modularidade do software infrator, indicando alto custo futuro de manutenção.',
-  },
-  {
-    term: 'Cache Imutável SHA-256 (8 Fatores)',
-    category: 'Arquitetura & Performance',
-    simpleExplanation:
-      'Mecanismo de otimização de recursos que armazena o resultado de uma análise associando-o ao hash SHA-256 do commit, versão do scanner, perfil de qualidade e regras. Se nada mudou, reutiliza o resultado em milissegundos.',
-    practicalImpactAB:
-      'Economiza CPU, memória e tempo sem jamais entregar resultados desatualizados quando o código muda.',
-  },
-];
+const GLOSSARY_TABLE = `
+Escala Determinística (0.00 a 5.00)|Pontuação & Matemática|Todas as notas do WinHood Analyzer variam de 0.00 (crítico/inaceitável) a 5.00 (excelência técnica). "Determinística" significa que os mesmos arquivos de código e os mesmos pesos sempre produzem exatamente a mesma nota, sem sorteios ou variações aleatórias.|Permite comparar o Software A contra o Software B com justiça matemática auditável: notas ≥ 4.00 indicam pronto para produção; notas < 3.00 indicam reprovação técnica.
+Kill Switch / Penalty Cap (Trava Matemática)|Pontuação & Matemática|É um freio de segurança automático. Se um software tiver vulnerabilidades críticas (como SQL Injection ou execução remota de comandos) ou chaves secretas expostas no código, o motor limita ("trava") a nota máxima dele (ex.: teto de 2.20 / 5.00), mesmo que ele tenha boa pontuação em documentação ou interface.|Impede que um software perigoso vença a comparação A/B apenas porque possui tela bonita ou muitos recursos visuais.
+Soma Exata de 100% nos Pesos|Pontuação & Matemática|No Wizard de Benchmark, você distribui a importância percentual entre as 12 categorias (Segurança, Qualidade, Arquitetura, Desempenho, etc.). O sistema exige que a soma seja exatamente 100% antes de liberar a execução.|Garante transparência nos critérios de decisão da sua empresa (ex.: dar 25% de peso para Segurança em softwares financeiros).
+SAST (Static Application Security Testing)|Segurança & DevSecOps|Inspeção direta do código-fonte (sem precisar executar o programa em produção) para encontrar vulnerabilidades como SQL Injection, Command Injection (RCE), algoritmos criptográficos quebrados (MD5/ECB) e desserialização insegura.|Descobre falhas graves no código do Software A ou B antes mesmo de instalá-lo na rede corporativa.
+SCA (Software Composition Analysis)|Segurança & DevSecOps|Análise das bibliotecas e pacotes de terceiros (como package.json, requirements.txt, pom.xml) em busca de versões desatualizadas ou com falhas de segurança públicas conhecidas (CVEs).|Revela qual dos dois softwares carrega "dívida oculta" de bibliotecas vulneráveis.
+Detecção e Mascaramento de Segredos (Secrets)|Segurança & DevSecOps|Localiza senhas, tokens de API, chaves privadas e chaves mestras esquecidas dentro do código-fonte. Ao exibir o trecho na tela ou no relatório, o sistema mascara automaticamente o valor real (ex.: VC_***) para nunca vazar a credencial.|Qualquer segredo hardcoded encontrado aciona imediatamente o Kill Switch de Segurança.
+Quality Gate (Portão de Qualidade MqrBridge)|MqrBridge & SARIF|Conjunto de regras de aprovação do MqrBridge (ex.: 0 novas vulnerabilidades, cobertura de testes ≥ 80%, duplicação de código ≤ 5%). Retorna status OK (Aprovado), WARN (Alerta) ou ERROR (Reprovado).|Na comparação A/B padronizada com MqrBridge, ambos os softwares passam exatamente pelo mesmo Quality Gate na mesma instância.
+SARIF v2.1.0 (Relatórios Externos Importados)|MqrBridge & SARIF|Static Analysis Results Interchange Format — padrão internacional em JSON usado por ferramentas como AST/Taint SARIF 2.1.0, Detector de Segredos SARIF e Analisador Container/IaC SARIF para exportar seus achados para o MqrBridge e para o WinHood Analyzer.|O sistema classifica separadamente o que é nativo do MqrBridge e o que foi importado via SARIF, evitando contar o mesmo problema duas vezes.
+Compute Engine (Tarefas CE do MqrBridge)|MqrBridge & SARIF|Fila interna de processamento do servidor MqrBridge (/api/ce/task) que recebe o relatório enviado pelo SonarScanner e calcula as métricas e o Quality Gate.|O WinHood Analyzer monitora a tarefa CE até o status SUCCESS (ou captura falhas CANCELED/FAILED com diagnóstico detalhado).
+Remediação Supervisionada — Aprovação Humana em Branch Isolada|Remediação Supervisionada & CI|Integração na categoria AI CODE REVIEW & REMEDIATION que analisa Pull Requests e falhas de CI, propondo correções de código (diff Antes/Depois) exclusivamente em uma branch separada (gitar/remediation-isolated/*).|Jamais altera os arquivos originais dos Softwares A e B automaticamente; exige que um engenheiro humano revise e clique em Aprovar ou Rejeitar.
+Dependência Circular & Violação de Camada|Arquitetura & Performance|Dependência circular ocorre quando dois módulos importam um ao outro em ciclo fechado. Violação de camada ocorre quando uma camada superior (ex.: UI) acessa diretamente uma camada restrita (ex.: banco SQL) pulando a camada de serviço.|Penaliza a nota de Arquitetura & Modularidade do software infrator, indicando alto custo futuro de manutenção.
+Cache Imutável SHA-256 (8 Fatores)|Arquitetura & Performance|Mecanismo de otimização de recursos que armazena o resultado de uma análise associando-o ao hash SHA-256 do commit, versão do scanner, perfil de qualidade e regras. Se nada mudou, reutiliza o resultado em milissegundos.|Economiza CPU, memória e tempo sem jamais entregar resultados desatualizados quando o código muda.
+`.trim();
+
+const GLOSSARY_ENTRIES: GlossaryEntry[] = GLOSSARY_TABLE.split('\n').map((row) => {
+  const [term, category, simpleExplanation, practicalImpactAB] = row.split('|');
+  return {
+    term,
+    category: category as GlossaryEntry['category'],
+    simpleExplanation,
+    practicalImpactAB,
+  };
+});
+
+const JOURNEY_STEPS_TABLE = `
+PASSO 1|Projetos & Softwares (Cadastro e Inventário SHA-256)|Agrupe os softwares concorrentes dentro de um mesmo Projeto. Para cada software cadastrado, você pode clicar em "Inspecionar Inventário Técnico" para ver exatamente quantos arquivos, linhas de código (LOC) e linguagens foram detectados.|projects|Ir para Passo 1: Projetos & Softwares
+PASSO 2|Wizard de Benchmark (Pesos Matemáticos & Execução)|Escolha o perfil de pesos (soma obrigatória de 100%), selecione os Softwares A e B e dispare a execução. O motor analisará cada arquivo real e calculará as notas de 0.00 a 5.00.|wizard|Ir para Passo 2: Wizard de Benchmark
+PASSO 3|Ferramentas e Integrações (MqrBridge, SARIF & Remediação Supervisionada)|Execute a Comparação Padronizada A/B com MqrBridge sob o mesmo Quality Gate, importe relatórios externos SARIF v2.1.0, valide patches do Remediação Supervisionada em branch isolada e rode a Suíte de 27 Testes de Integração.|tools_integrations|Ir para Passo 3: MqrBridge & Remediação Supervisionada
+PASSO 4|Inspeção Profunda: Segurança, DevSecOps & Arquitetura|Navegue pelas abas "Suíte de Segurança & Resiliência", "Qualidade & DevSecOps" e "Arquitetura, QA & Perf" para ver caminhos de ataque (Attack Paths), linhas exatas de código vulnerável e dependências circulares.|security_suite|Ir para Passo 4: Suíte de Segurança
+PASSO 5|Veracidade & Adaptadores (Prova contra Dados Falsos)|Verifique a classificação SUCCESS_VALIDATED, o estado real dos 21 adaptadores de ferramentas no sistema operacional e a trilha de hashes SHA-256 de todas as evidências coletadas.|veracity|Ir para Passo 5: Veracidade & Adaptadores
+PASSO 6|Relatórios & Auditoria (Exportação de Laudos Oficiais)|Exporte o laudo comparativo completo em formato JSON (para automação), Markdown (para repositórios/wikis) ou HTML/PDF (para diretoria e auditoria formal).|reports|Ir para Passo 6: Relatórios & Exportação
+`.trim();
+
+const JOURNEY_STEPS = JOURNEY_STEPS_TABLE.split('\n').map((row) => {
+  const [num, title, desc, nav, btnLabel] = row.split('|');
+  return { num, title, desc, nav: nav as AppNavSection, btnLabel };
+});
 
 const FAQ_ENTRIES = [
   {
@@ -622,50 +562,7 @@ export const UserGuideModule: React.FC<UserGuideModuleProps> = ({
                 Explicação Detalhada dos 6 Passos da Barra de Jornada (Topo da Tela)
               </h3>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {[
-                  {
-                    num: 'PASSO 1',
-                    title: 'Projetos & Softwares (Cadastro e Inventário SHA-256)',
-                    desc: 'Agrupe os softwares concorrentes dentro de um mesmo Projeto. Para cada software cadastrado, você pode clicar em "Inspecionar Inventário Técnico" para ver exatamente quantos arquivos, linhas de código (LOC) e linguagens foram detectados.',
-                    nav: 'projects' as AppNavSection,
-                    btnLabel: 'Ir para Passo 1: Projetos & Softwares',
-                  },
-                  {
-                    num: 'PASSO 2',
-                    title: 'Wizard de Benchmark (Pesos Matemáticos & Execução)',
-                    desc: 'Escolha o perfil de pesos (soma obrigatória de 100%), selecione os Softwares A e B e dispare a execução. O motor analisará cada arquivo real e calculará as notas de 0.00 a 5.00.',
-                    nav: 'wizard' as AppNavSection,
-                    btnLabel: 'Ir para Passo 2: Wizard de Benchmark',
-                  },
-                  {
-                    num: 'PASSO 3',
-                    title: 'Ferramentas e Integrações (MqrBridge, SARIF & Remediação Supervisionada)',
-                    desc: 'Execute a Comparação Padronizada A/B com MqrBridge sob o mesmo Quality Gate, importe relatórios externos SARIF v2.1.0, valide patches do Remediação Supervisionada em branch isolada e rode a Suíte de 27 Testes de Integração.',
-                    nav: 'tools_integrations' as AppNavSection,
-                    btnLabel: 'Ir para Passo 3: MqrBridge & Remediação Supervisionada',
-                  },
-                  {
-                    num: 'PASSO 4',
-                    title: 'Inspeção Profunda: Segurança, DevSecOps & Arquitetura',
-                    desc: 'Navegue pelas abas "Suíte de Segurança & Resiliência", "Qualidade & DevSecOps" e "Arquitetura, QA & Perf" para ver caminhos de ataque (Attack Paths), linhas exatas de código vulnerável e dependências circulares.',
-                    nav: 'security_suite' as AppNavSection,
-                    btnLabel: 'Ir para Passo 4: Suíte de Segurança',
-                  },
-                  {
-                    num: 'PASSO 5',
-                    title: 'Veracidade & Adaptadores (Prova contra Dados Falsos)',
-                    desc: 'Verifique a classificação SUCCESS_VALIDATED, o estado real dos 21 adaptadores de ferramentas no sistema operacional e a trilha de hashes SHA-256 de todas as evidências coletadas.',
-                    nav: 'veracity' as AppNavSection,
-                    btnLabel: 'Ir para Passo 5: Veracidade & Adaptadores',
-                  },
-                  {
-                    num: 'PASSO 6',
-                    title: 'Relatórios & Auditoria (Exportação de Laudos Oficiais)',
-                    desc: 'Exporte o laudo comparativo completo em formato JSON (para automação), Markdown (para repositórios/wikis) ou HTML/PDF (para diretoria e auditoria formal).',
-                    nav: 'reports' as AppNavSection,
-                    btnLabel: 'Ir para Passo 6: Relatórios & Exportação',
-                  },
-                ].map((item) => (
+                {JOURNEY_STEPS.map((item) => (
                   <div
                     key={item.num}
                     className="rounded-lg border border-slate-200 dark:border-slate-800 p-4 bg-white dark:bg-[#0b0f17] flex flex-col justify-between"

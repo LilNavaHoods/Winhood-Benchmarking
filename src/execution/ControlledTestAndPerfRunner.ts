@@ -260,41 +260,61 @@ export class ControlledTestAndPerfRunner {
       instrumentationMethod: 'NOT_MONITORED_REMOTE_HTTP',
     };
 
+    const buildEmptyPerfMeasurement = (spec: {
+      status: 'NOT_MEASURED' | 'BLOCKED_SSRF';
+      reason: string;
+      targetUrl?: string;
+      ssrfBlocked?: boolean;
+      provenanceState: 'NOT_MEASURED' | 'FAILED';
+      method: string;
+      toolName: string;
+      scope: string;
+    }): ControlledPerfMeasurementResult => ({
+      status: spec.status,
+      reason: spec.reason,
+      ...(spec.targetUrl !== undefined ? { targetUrl: spec.targetUrl } : {}),
+      ...(spec.ssrfBlocked !== undefined ? { ssrfBlocked: spec.ssrfBlocked } : {}),
+      requestsSent: 0,
+      successfulResponses: 0,
+      httpErrorCount: 0,
+      timeoutCount: 0,
+      failedResponses: 0,
+      p50LatencyMs: null,
+      p95LatencyMs: null,
+      p99LatencyMs: null,
+      throughputRps: null,
+      agentMetrics: {
+        runnerCpuPercent: 0,
+        runnerMemoryRssMb: Math.round((process.memoryUsage().rss / (1024 * 1024)) * 10) / 10,
+        probeTimeMs: 0,
+      },
+      targetMetrics: emptyTargetMetrics,
+      cpuPercent: null,
+      memoryRssMb: null,
+      startupTimeMs: null,
+      measuredAt: nowIso,
+      provenance: {
+        metricKey: 'p95LatencyMs',
+        value: null,
+        state: spec.provenanceState,
+        origin: 'CONTROLLED_PERF_RUNNER',
+        method: spec.method,
+        toolName: spec.toolName,
+        toolVersion: '4.2.0',
+        measuredAt: nowIso,
+        scope: spec.scope,
+      },
+    });
+
     if (!params.targetUrl || !/^https?:\/\//i.test(params.targetUrl)) {
-      return {
+      return buildEmptyPerfMeasurement({
         status: 'NOT_MEASURED',
         reason: 'URL HTTP/HTTPS alvo válida não informada para medição controlada de runtime.',
-        requestsSent: 0,
-        successfulResponses: 0,
-        httpErrorCount: 0,
-        timeoutCount: 0,
-        failedResponses: 0,
-        p50LatencyMs: null,
-        p95LatencyMs: null,
-        p99LatencyMs: null,
-        throughputRps: null,
-        agentMetrics: {
-          runnerCpuPercent: 0,
-          runnerMemoryRssMb: Math.round((process.memoryUsage().rss / (1024 * 1024)) * 10) / 10,
-          probeTimeMs: 0,
-        },
-        targetMetrics: emptyTargetMetrics,
-        cpuPercent: null,
-        memoryRssMb: null,
-        startupTimeMs: null,
-        measuredAt: nowIso,
-        provenance: {
-          metricKey: 'p95LatencyMs',
-          value: null,
-          state: 'NOT_MEASURED',
-          origin: 'CONTROLLED_PERF_RUNNER',
-          method: 'Medição HTTP não executada sem endpoint alvo.',
-          toolName: 'WinHood ControlledTestAndPerfRunner',
-          toolVersion: '4.2.0',
-          measuredAt: nowIso,
-          scope: 'runtime',
-        },
-      };
+        provenanceState: 'NOT_MEASURED',
+        method: 'Medição HTTP não executada sem endpoint alvo.',
+        toolName: 'WinHood ControlledTestAndPerfRunner',
+        scope: 'runtime',
+      });
     }
 
     // Enforce SSRF policy BEFORE dispatching any network request
@@ -306,42 +326,16 @@ export class ControlledTestAndPerfRunner {
     });
 
     if (!ssrfValidation.allowed) {
-      return {
+      return buildEmptyPerfMeasurement({
         status: 'BLOCKED_SSRF',
         reason: ssrfValidation.reason,
         targetUrl: params.targetUrl,
         ssrfBlocked: true,
-        requestsSent: 0,
-        successfulResponses: 0,
-        httpErrorCount: 0,
-        timeoutCount: 0,
-        failedResponses: 0,
-        p50LatencyMs: null,
-        p95LatencyMs: null,
-        p99LatencyMs: null,
-        throughputRps: null,
-        agentMetrics: {
-          runnerCpuPercent: 0,
-          runnerMemoryRssMb: Math.round((process.memoryUsage().rss / (1024 * 1024)) * 10) / 10,
-          probeTimeMs: 0,
-        },
-        targetMetrics: emptyTargetMetrics,
-        cpuPercent: null,
-        memoryRssMb: null,
-        startupTimeMs: null,
-        measuredAt: nowIso,
-        provenance: {
-          metricKey: 'p95LatencyMs',
-          value: null,
-          state: 'FAILED',
-          origin: 'CONTROLLED_PERF_RUNNER',
-          method: `Bloqueado por SsrfGuard: ${ssrfValidation.reason}`,
-          toolName: 'WinHood SsrfGuard',
-          toolVersion: '4.2.0',
-          measuredAt: nowIso,
-          scope: params.targetUrl,
-        },
-      };
+        provenanceState: 'FAILED',
+        method: `Bloqueado por SsrfGuard: ${ssrfValidation.reason}`,
+        toolName: 'WinHood SsrfGuard',
+        scope: params.targetUrl,
+      });
     }
 
     const latencies: number[] = [];

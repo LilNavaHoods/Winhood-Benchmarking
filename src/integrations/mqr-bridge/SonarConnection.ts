@@ -48,7 +48,10 @@ export class MqrBridgeConnection {
     return `${active.keyId}:${iv.toString('hex')}:${authTag.toString('hex')}:${encrypted.toString('hex')}`;
   }
 
-  public static decryptToken(cipherText: string): string | null {
+  private static decryptTokenWithKeyResolver(
+    cipherText: string,
+    resolveKeyById: (keyId: string | null) => Buffer | null
+  ): string | null {
     try {
       const parts = cipherText.split(':');
       let keyBuffer: Buffer | null = null;
@@ -58,12 +61,12 @@ export class MqrBridgeConnection {
 
       if (parts.length === 4) {
         const [keyId, iv, tag, data] = parts;
-        keyBuffer = KeyManagementService.getVaultKeyBufferByKeyId(keyId!);
+        keyBuffer = resolveKeyById(keyId!);
         ivHex = iv!;
         tagHex = tag!;
         dataHex = data!;
       } else if (parts.length === 3) {
-        keyBuffer = KeyManagementService.getActiveVaultAesKey().keyBuffer;
+        keyBuffer = resolveKeyById(null);
         [ivHex, tagHex, dataHex] = parts as [string, string, string];
       } else {
         return null;
@@ -86,6 +89,14 @@ export class MqrBridgeConnection {
     }
   }
 
+  public static decryptToken(cipherText: string): string | null {
+    return MqrBridgeConnection.decryptTokenWithKeyResolver(cipherText, (keyId) =>
+      keyId
+        ? KeyManagementService.getVaultKeyBufferByKeyId(keyId)
+        : KeyManagementService.getActiveVaultAesKey().keyBuffer
+    );
+  }
+
   public static reencryptToken(
     cipherText: string,
     ctx: {
@@ -95,41 +106,13 @@ export class MqrBridgeConnection {
       newKeyBuffer: Buffer;
     }
   ): string | null {
+    const decrypted = MqrBridgeConnection.decryptTokenWithKeyResolver(cipherText, (keyId) => {
+      if (!keyId || keyId === ctx.oldKeyId) return ctx.oldKeyBuffer;
+      return KeyManagementService.getVaultKeyBufferByKeyId(keyId);
+    });
+    if (decrypted === null) return null;
+
     try {
-      const parts = cipherText.split(':');
-      let keyBuffer: Buffer | null = null;
-      let ivHex = '';
-      let tagHex = '';
-      let dataHex = '';
-
-      if (parts.length === 4) {
-        const [keyId, iv, tag, data] = parts;
-        keyBuffer =
-          keyId === ctx.oldKeyId
-            ? ctx.oldKeyBuffer
-            : KeyManagementService.getVaultKeyBufferByKeyId(keyId!);
-        ivHex = iv!;
-        tagHex = tag!;
-        dataHex = data!;
-      } else if (parts.length === 3) {
-        keyBuffer = ctx.oldKeyBuffer;
-        [ivHex, tagHex, dataHex] = parts as [string, string, string];
-      } else {
-        return null;
-      }
-
-      if (!keyBuffer || !ivHex || !tagHex || !dataHex) return null;
-      const decipher = crypto.createDecipheriv(
-        'aes-256-gcm',
-        keyBuffer,
-        Buffer.from(ivHex, 'hex')
-      );
-      decipher.setAuthTag(Buffer.from(tagHex, 'hex'));
-      const decrypted = Buffer.concat([
-        decipher.update(Buffer.from(dataHex, 'hex')),
-        decipher.final(),
-      ]).toString('utf8');
-
       const newIv = crypto.randomBytes(12);
       const cipher = crypto.createCipheriv('aes-256-gcm', ctx.newKeyBuffer, newIv);
       const encrypted = Buffer.concat([cipher.update(decrypted, 'utf8'), cipher.final()]);

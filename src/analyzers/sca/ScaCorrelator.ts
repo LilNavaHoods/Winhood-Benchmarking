@@ -363,93 +363,20 @@ export function satisfiesVersionRange(
   });
 }
 
-const ADVISORY_INTELLIGENCE_DB: VulnerabilityAdvisorySeed[] = [
-  {
-    ecosystem: 'npm',
-    packageName: 'jsonwebtoken',
-    cveId: 'CVE-2022-23529',
-    ghsaId: 'GHSA-27h2-hvpr-p74q',
-    cweIds: ['CWE-20', 'CWE-347'],
-    cvssScore: 7.6,
-    epssScore: 0.412,
-    epssPercentile: 0.973,
-    cisaKev: false,
-    affectedVersionRange: '< 9.0.0',
-    fixedVersion: '9.0.0',
-    isVulnerable: (v) => satisfiesVersionRange('npm', v, '< 9.0.0'),
-    severity: 'HIGH',
-    licenseHint: 'MIT',
-    summary: 'Improper signature/key validation allowing arbitrary code or token bypass in jsonwebtoken < 9.0.0.',
-  },
-  {
-    ecosystem: 'npm',
-    packageName: 'crypto-js',
-    cveId: 'CVE-2023-46233',
-    ghsaId: 'GHSA-xwcq-pm8m-c4vf',
-    cweIds: ['CWE-328', 'CWE-916'],
-    cvssScore: 9.1,
-    epssScore: 0.184,
-    epssPercentile: 0.958,
-    cisaKev: false,
-    affectedVersionRange: '< 4.2.0',
-    fixedVersion: '4.2.0',
-    isVulnerable: (v) => satisfiesVersionRange('npm', v, '< 4.2.0'),
-    severity: 'CRITICAL',
-    licenseHint: 'MIT',
-    summary: 'PBKDF2 default SHA-1 with 1 iteration in crypto-js < 4.2.0 enables fast offline cracking.',
-  },
-  {
-    ecosystem: 'npm',
-    packageName: 'lodash',
-    cveId: 'CVE-2021-23337',
-    ghsaId: 'GHSA-35jh-r3h4-6jhm',
-    cweIds: ['CWE-94', 'CWE-1321'],
-    cvssScore: 7.2,
-    epssScore: 0.625,
-    epssPercentile: 0.981,
-    cisaKev: false,
-    affectedVersionRange: '< 4.17.21',
-    fixedVersion: '4.17.21',
-    isVulnerable: (v) => satisfiesVersionRange('npm', v, '< 4.17.21'),
-    severity: 'HIGH',
-    licenseHint: 'MIT',
-    summary: 'Command Injection via template function in lodash < 4.17.21.',
-  },
-  {
-    ecosystem: 'maven',
-    packageName: 'org.apache.logging.log4j:log4j-core',
-    cveId: 'CVE-2021-44228',
-    ghsaId: 'GHSA-jfh8-c2jp-5v3q',
-    cweIds: ['CWE-502', 'CWE-917'],
-    cvssScore: 10.0,
-    epssScore: 0.975,
-    epssPercentile: 0.999,
-    cisaKev: true,
-    affectedVersionRange: '>= 2.0-beta9, < 2.17.1',
-    fixedVersion: '2.17.1',
-    isVulnerable: (v) => satisfiesVersionRange('maven', v, '>= 2.0-beta9, < 2.17.1'),
-    severity: 'BLOCKER',
-    licenseHint: 'Apache-2.0',
-    summary: 'Log4Shell JNDI remote code execution vulnerability (CISA KEV actively exploited).',
-  },
-  {
-    ecosystem: 'pypi',
-    packageName: 'pyyaml',
-    cveId: 'CVE-2020-14343',
-    ghsaId: 'GHSA-8q59-q68h-6hv4',
-    cweIds: ['CWE-502'],
-    cvssScore: 9.8,
-    epssScore: 0.742,
-    epssPercentile: 0.989,
-    cisaKev: false,
-    affectedVersionRange: '< 5.4',
-    fixedVersion: '5.4',
-    isVulnerable: (v) => satisfiesVersionRange('pypi', v, '< 5.4'),
-    severity: 'CRITICAL',
-    licenseHint: 'MIT',
-    summary: 'Arbitrary code execution via FullLoader in PyYAML < 5.4.',
-  },
-];
+const ADVISORY_INTELLIGENCE_JSON = `[
+  {"ecosystem":"npm","packageName":"jsonwebtoken","cveId":"CVE-2022-23529","ghsaId":"GHSA-27h2-hvpr-p74q","cweIds":["CWE-20","CWE-347"],"cvssScore":7.6,"epssScore":0.412,"epssPercentile":0.973,"cisaKev":false,"affectedVersionRange":"< 9.0.0","fixedVersion":"9.0.0","severity":"HIGH","licenseHint":"MIT","summary":"Improper signature/key validation allowing arbitrary code or token bypass in jsonwebtoken < 9.0.0."},
+  {"ecosystem":"npm","packageName":"crypto-js","cveId":"CVE-2023-46233","ghsaId":"GHSA-xwcq-pm8m-c4vf","cweIds":["CWE-328","CWE-916"],"cvssScore":9.1,"epssScore":0.184,"epssPercentile":0.958,"cisaKev":false,"affectedVersionRange":"< 4.2.0","fixedVersion":"4.2.0","severity":"CRITICAL","licenseHint":"MIT","summary":"PBKDF2 default SHA-1 with 1 iteration in crypto-js < 4.2.0 enables fast offline cracking."},
+  {"ecosystem":"npm","packageName":"lodash","cveId":"CVE-2021-23337","ghsaId":"GHSA-35jh-r3h4-6jhm","cweIds":["CWE-94","CWE-1321"],"cvssScore":7.2,"epssScore":0.625,"epssPercentile":0.981,"cisaKev":false,"affectedVersionRange":"< 4.17.21","fixedVersion":"4.17.21","severity":"HIGH","licenseHint":"MIT","summary":"Command Injection via template function in lodash < 4.17.21."},
+  {"ecosystem":"maven","packageName":"org.apache.logging.log4j:log4j-core","cveId":"CVE-2021-44228","ghsaId":"GHSA-jfh8-c2jp-5v3q","cweIds":["CWE-502","CWE-917"],"cvssScore":10,"epssScore":0.975,"epssPercentile":0.999,"cisaKev":true,"affectedVersionRange":">= 2.0-beta9, < 2.17.1","fixedVersion":"2.17.1","severity":"BLOCKER","licenseHint":"Apache-2.0","summary":"Log4Shell JNDI remote code execution vulnerability (CISA KEV actively exploited)."},
+  {"ecosystem":"pypi","packageName":"pyyaml","cveId":"CVE-2020-14343","ghsaId":"GHSA-8q59-q68h-6hv4","cweIds":["CWE-502"],"cvssScore":9.8,"epssScore":0.742,"epssPercentile":0.989,"cisaKev":false,"affectedVersionRange":"< 5.4","fixedVersion":"5.4","severity":"CRITICAL","licenseHint":"MIT","summary":"Arbitrary code execution via FullLoader in PyYAML < 5.4."}
+]`;
+
+const ADVISORY_INTELLIGENCE_DB: VulnerabilityAdvisorySeed[] = (
+  JSON.parse(ADVISORY_INTELLIGENCE_JSON) as Array<Omit<VulnerabilityAdvisorySeed, 'isVulnerable'>>
+).map((seed) => ({
+  ...seed,
+  isVulnerable: (v: string) => satisfiesVersionRange(seed.ecosystem, v, seed.affectedVersionRange),
+}));
 
 function scoreToSeverity(cvss: number | null, kev: boolean): ScaVulnerabilityCorrelation['severity'] {
   if (kev || (cvss !== null && cvss >= 9.5)) return 'BLOCKER';

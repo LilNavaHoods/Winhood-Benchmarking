@@ -47,10 +47,50 @@ function Set-EnvKeyInFile {
     [System.IO.File]::WriteAllText($Path, $content, [System.Text.UTF8Encoding]::new($false))
 }
 
+function Invoke-DockerNative {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string[]]$Arguments,
+        [switch]$StreamOutput
+    )
+    $prevPreference = $ErrorActionPreference
+    $stdoutLines = New-Object System.Collections.Generic.List[string]
+    $stderrLines = New-Object System.Collections.Generic.List[string]
+    $allLines = New-Object System.Collections.Generic.List[string]
+    $exitCode = 1
+
+    try {
+        $ErrorActionPreference = 'Continue'
+        & docker @Arguments 2>&1 | ForEach-Object {
+            if ($_ -is [System.Management.Automation.ErrorRecord]) {
+                $line = $_.ToString()
+                $stderrLines.Add($line)
+                $allLines.Add($line)
+                if ($StreamOutput) { Write-Host $line }
+            } else {
+                $line = [string]$_
+                $stdoutLines.Add($line)
+                $allLines.Add($line)
+                if ($StreamOutput) { Write-Host $line }
+            }
+        }
+        $exitCode = if ($null -ne $LASTEXITCODE) { [int]$LASTEXITCODE } else { 0 }
+    } finally {
+        $ErrorActionPreference = $prevPreference
+    }
+
+    return [PSCustomObject]@{
+        ExitCode = $exitCode
+        StdOut   = ($stdoutLines -join "`n")
+        StdErr   = ($stderrLines -join "`n")
+        Combined = ($allLines -join "`n")
+    }
+}
+
 function Test-LocalPortAvailable {
     param([int]$Port)
-    $running = & docker ps --filter 'name=^/winhood-benchmarking$' --filter 'status=running' --format '{{.Names}}' 2>$null
-    if ($running -and ($running -contains 'winhood-benchmarking')) {
+    $psCheck = Invoke-DockerNative -Arguments @('ps', '--filter', 'name=^/winhood-benchmarking$', '--filter', 'status=running', '--format', '{{.Names}}')
+    if ($psCheck.ExitCode -eq 0 -and ($psCheck.StdOut -split "`n" | Where-Object { $_.Trim() -eq 'winhood-benchmarking' })) {
         return
     }
     $listener = $null
@@ -71,14 +111,14 @@ if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
     exit 1
 }
 
-& docker info *> $null
-if ($LASTEXITCODE -ne 0) {
+$dockerInfo = Invoke-DockerNative -Arguments @('info')
+if ($dockerInfo.ExitCode -ne 0) {
     Write-Error '[WinHood Docker] Erro [DOCKER_ENGINE_UNAVAILABLE]: o Docker Desktop/Engine nao esta em execucao. Inicie o Docker Desktop e aguarde ficar pronto.'
     exit 1
 }
 
-& docker compose version *> $null
-if ($LASTEXITCODE -ne 0) {
+$composeVer = Invoke-DockerNative -Arguments @('compose', 'version')
+if ($composeVer.ExitCode -ne 0) {
     Write-Error '[WinHood Docker] Erro [DOCKER_COMPOSE_MISSING]: Docker Compose v2 ("docker compose") nao encontrado. Atualize o Docker Desktop.'
     exit 1
 }
@@ -161,16 +201,16 @@ if ($WithSonar) {
 Write-Host '[WinHood Docker] Validando configuracao do docker-compose.yml...' -ForegroundColor Cyan
 Push-Location -LiteralPath $RootDir
 try {
-    & docker @($baseComposeArgs + @('config', '-q'))
-    if ($LASTEXITCODE -ne 0) {
-        throw "[INVALID_COMPOSE_CONFIG] Validacao de docker-compose.yml falhou com codigo $LASTEXITCODE"
+    $cfgCheck = Invoke-DockerNative -Arguments ($baseComposeArgs + @('config', '-q'))
+    if ($cfgCheck.ExitCode -ne 0) {
+        throw "[INVALID_COMPOSE_CONFIG] Validacao de docker-compose.yml falhou com codigo $($cfgCheck.ExitCode). $($cfgCheck.Combined.Trim())"
     }
 
     if (-not $NoBuild) {
         Write-Host '[WinHood Docker] Construindo imagens winhood e winhood-scanner-worker (verificando SHA-256 de todos os binarios)...' -ForegroundColor Cyan
-        & docker @($baseComposeArgs + @('build'))
-        if ($LASTEXITCODE -ne 0) {
-            throw "[IMAGE_BUILD_FAILED] Falha ao construir imagens Docker (codigo $LASTEXITCODE). Verifique conectividade HTTPS, integridade SHA-256 e espaco em disco."
+        $buildRes = Invoke-DockerNative -Arguments ($baseComposeArgs + @('build')) -StreamOutput
+        if ($buildRes.ExitCode -ne 0) {
+            throw "[IMAGE_BUILD_FAILED] Falha ao construir imagens Docker (codigo $($buildRes.ExitCode)). Verifique conectividade HTTPS, integridade SHA-256 e espaco em disco."
         }
     }
 } finally {
@@ -183,15 +223,24 @@ $dbUpdaterScript = Join-Path $ScriptDir 'docker-update-scanner-dbs.ps1'
 if ($SkipDbUpdate -or $autoUpdateDbs -eq 'false' -or $autoUpdateDbs -eq '0') {
     $dbBootstrapStatus = 'desativado (modo offline / -SkipDbUpdate)'
 } else {
-    & $dbUpdaterScript -CheckOnly -Quiet
-    if ($LASTEXITCODE -eq 0) {
+    $checkExitCode = 1
+    try {
+        & $dbUpdaterScript -CheckOnly -Quiet
+        $checkExitCode = if ($null -ne $LASTEXITCODE) { [int]$LASTEXITCODE } else { 0 }
+    } catch {
+        $checkExitCode = 1
+        Write-Warning "[WinHood Docker] Aviso ao verificar cache offline SCA: $($_.Exception.Message)"
+    }
+
+    if ($checkExitCode -eq 0) {
         $dbBootstrapStatus = 'bases offline validas e atualizadas (cache existente preservado)'
     } else {
         Write-Host '[WinHood Docker] Bases offline SCA (Grype + OSV-Scanner) ausentes ou expiradas.' -ForegroundColor Yellow
         Write-Host '[WinHood Docker] Iniciando atualizacao controlada em container efemero isolado...' -ForegroundColor Cyan
         try {
             & $dbUpdaterScript
-            if ($LASTEXITCODE -eq 0) {
+            $updateExitCode = if ($null -ne $LASTEXITCODE) { [int]$LASTEXITCODE } else { 0 }
+            if ($updateExitCode -eq 0) {
                 $dbBootstrapStatus = 'atualizadas e validadas (SHA-256 + autoteste offline)'
             } else {
                 $dbBootstrapStatus = 'indisponivel (falha de rede/download - Grype e OSV-Scanner operarao em DATABASE_UNAVAILABLE)'
@@ -208,9 +257,9 @@ if ($SkipDbUpdate -or $autoUpdateDbs -eq 'false' -or $autoUpdateDbs -eq '0') {
 Write-Host "[WinHood Docker] Iniciando servicos WinHood (127.0.0.1:$portInt)..." -ForegroundColor Cyan
 Push-Location -LiteralPath $RootDir
 try {
-    & docker @($baseComposeArgs + @('up', '-d', '--no-build'))
-    if ($LASTEXITCODE -ne 0) {
-        throw "[COMPOSE_UP_FAILED] docker compose up falhou com codigo $LASTEXITCODE"
+    $upRes = Invoke-DockerNative -Arguments ($baseComposeArgs + @('up', '-d', '--no-build')) -StreamOutput
+    if ($upRes.ExitCode -ne 0) {
+        throw "[COMPOSE_UP_FAILED] docker compose up falhou com codigo $($upRes.ExitCode). $($upRes.StdErr.Trim())"
     }
 } finally {
     Pop-Location

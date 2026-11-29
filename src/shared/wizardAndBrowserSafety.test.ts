@@ -39,6 +39,7 @@ import {
   extractRuntimeSpecifiersFromSource,
   isForbiddenBrowserSpecifier,
 } from '../../scripts/check-browser-imports.mjs';
+import { extractResponseCookies } from '../security/testHelpers';
 
 test('Shared benchmark categories and default weights maintain exact canonical math (sum = 100%)', () => {
   assert.equal(ALL_BENCHMARK_CATEGORIES.length, 12);
@@ -404,31 +405,7 @@ test('Full-stack Benchmarking A/B flow: validation errors, cancellation, recover
   const { createWinHoodApp } = await import('../../server');
   const tmpDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'winhood-wizard-ab-e2e-'));
   let server: import('node:http').Server | null = null;
-  const cookies: Record<string, string> = {};
-
-  const extractCookies = (res: Response) => {
-    const anyHeaders = res.headers as unknown as { getSetCookie?: () => string[] };
-    const rawList: string[] =
-      typeof anyHeaders.getSetCookie === 'function'
-        ? anyHeaders.getSetCookie()
-        : res.headers.get('set-cookie')
-          ? [res.headers.get('set-cookie') as string]
-          : [];
-    for (const line of rawList) {
-      const pair = line.split(';')[0]?.trim();
-      if (!pair) continue;
-      const eq = pair.indexOf('=');
-      if (eq > 0) {
-        const k = pair.slice(0, eq).trim();
-        const v = pair.slice(eq + 1).trim();
-        if (!v || line.toLowerCase().includes('max-age=0')) {
-          delete cookies[k];
-        } else {
-          cookies[k] = v;
-        }
-      }
-    }
-  };
+  let cookies: Record<string, string> = {};
 
   const reqJson = async <T = any>(
     baseUrl: string,
@@ -449,7 +426,7 @@ test('Full-stack Benchmarking A/B flow: validation errors, cancellation, recover
       headers,
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
-    extractCookies(res);
+    cookies = extractResponseCookies(res, cookies);
     const rawText = await res.text();
     let parsed: unknown;
     try {

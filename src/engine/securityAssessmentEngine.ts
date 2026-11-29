@@ -24,6 +24,24 @@ import { computeSha256, maskSecretsInText } from './scoringEngine';
 export function buildFull21SecurityAdaptersCatalog(): ToolAdapterInfo[] {
   const isWindowsHost = os.platform() === 'win32';
 
+  const probeCliBinary = (bin: string, envCheck?: () => boolean) => () => {
+    const probe = ToolAvailabilityService.checkBinaryInPath(bin);
+    return {
+      detected: probe.detected,
+      configured: envCheck ? envCheck() || probe.detected : probe.detected,
+      detectedVersion: probe.versionOutput,
+    };
+  };
+
+  const probeNativeOrCli = (bin: string, nativeVersionLabel: string) => () => {
+    const cli = ToolAvailabilityService.checkBinaryInPath(bin);
+    return {
+      detected: true,
+      configured: true,
+      detectedVersion: cli.detected ? cli.versionOutput : nativeVersionLabel,
+    };
+  };
+
   const definitions: Array<{
     id: string;
     name: string;
@@ -87,14 +105,7 @@ export function buildFull21SecurityAdaptersCatalog(): ToolAdapterInfo[] {
       analysisType: 'Secret Scanning, Entropia & Redação Automática',
       executionMethod: 'CLI_BINARY',
       canonicalFormat: 'SARIF_2_1_0',
-      binaryOrEnvCheck: () => {
-        const probe = ToolAvailabilityService.checkBinaryInPath('gitleaks');
-        return {
-          detected: probe.detected,
-          configured: probe.detected,
-          detectedVersion: probe.versionOutput,
-        };
-      },
+      binaryOrEnvCheck: probeCliBinary('gitleaks'),
       description: 'Scanner CLI Gitleaks; WinHood AST também aplica detecção de entropia Shannon nativa.',
       supportedLanguages: ['All'],
     },
@@ -107,14 +118,7 @@ export function buildFull21SecurityAdaptersCatalog(): ToolAdapterInfo[] {
       analysisType: 'Geração de SBOM CycloneDX 1.5 / SPDX 2.3',
       executionMethod: 'NATIVE_AST_ENGINE',
       canonicalFormat: 'CYCLONEDX_1_5',
-      binaryOrEnvCheck: () => {
-        const cli = ToolAvailabilityService.checkBinaryInPath('syft');
-        return {
-          detected: true, // Gerador nativo de lockfiles/manifests sempre operacional; syft CLI opcional
-          configured: true,
-          detectedVersion: cli.detected ? cli.versionOutput : 'WinHood SBOM Parser v4.4.0',
-        };
-      },
+      binaryOrEnvCheck: probeNativeOrCli('syft', 'WinHood SBOM Parser v4.4.0'),
       description: 'Parser nativo CycloneDX 1.5 / SPDX 2.3 com suporte opcional ao binário Anchore Syft.',
       supportedLanguages: ['JSON', 'TypeScript', 'Python', 'Java', 'Go', 'Rust', 'C#'],
     },
@@ -127,14 +131,7 @@ export function buildFull21SecurityAdaptersCatalog(): ToolAdapterInfo[] {
       analysisType: 'SCA Vulnerability Scanner (CVE, GHSA, CVSS, EPSS, KEV)',
       executionMethod: 'NATIVE_AST_ENGINE',
       canonicalFormat: 'CYCLONEDX_1_5',
-      binaryOrEnvCheck: () => {
-        const cli = ToolAvailabilityService.checkBinaryInPath('grype');
-        return {
-          detected: true, // Correlator SCA nativo via snapshots OSV/NVD/EPSS/KEV sempre operacional
-          configured: true,
-          detectedVersion: cli.detected ? cli.versionOutput : 'WinHood SCA Correlator v4.4.0',
-        };
-      },
+      binaryOrEnvCheck: probeNativeOrCli('grype', 'WinHood SCA Correlator v4.4.0'),
       description: 'Correlação real de dependências diretas e transitivas contra snapshots OSV.dev, NVD, EPSS e CISA KEV.',
       supportedLanguages: ['JSON', 'TypeScript', 'Python', 'Java', 'Go', 'Rust', 'C#'],
     },
@@ -147,14 +144,7 @@ export function buildFull21SecurityAdaptersCatalog(): ToolAdapterInfo[] {
       analysisType: 'Container, IaC & Filesystem Security Scanner',
       executionMethod: 'CLI_BINARY',
       canonicalFormat: 'SARIF_2_1_0',
-      binaryOrEnvCheck: () => {
-        const probe = ToolAvailabilityService.checkBinaryInPath('trivy');
-        return {
-          detected: probe.detected,
-          configured: Boolean(process.env.TRIVY_SERVER_URL) || probe.detected,
-          detectedVersion: probe.versionOutput,
-        };
-      },
+      binaryOrEnvCheck: probeCliBinary('trivy', () => Boolean(process.env.TRIVY_SERVER_URL)),
       description: 'Requer binário trivy instalado no PATH do host.',
       supportedLanguages: ['Docker', 'Terraform', 'Kubernetes', 'JSON'],
     },
