@@ -33,10 +33,12 @@ function parseFiniteCvss(...candidates: unknown[]): number | undefined {
   return undefined;
 }
 
+type SarifPropertyBag = Record<string, unknown>;
+
 function sarifLevelToSeverity(
   level: unknown,
-  resultProps?: Record<string, any>,
-  ruleProps?: Record<string, any>
+  resultProps?: SarifPropertyBag,
+  ruleProps?: SarifPropertyBag
 ): SeverityLevel {
   const rank = parseFiniteCvss(
     resultProps?.['security-severity'],
@@ -59,8 +61,8 @@ function sarifLevelToSeverity(
 }
 
 function extractCweFromSarif(
-  resultProps?: Record<string, any>,
-  ruleProps?: Record<string, any>
+  resultProps?: SarifPropertyBag,
+  ruleProps?: SarifPropertyBag
 ): string | undefined {
   const directLists = [resultProps?.cwe, ruleProps?.cwe];
   for (const candidate of directLists) {
@@ -89,8 +91,8 @@ function extractCweFromSarif(
 function resolveConfidenceFromSarif(
   hasPhysicalLocation: boolean,
   hasRuleMeta: boolean,
-  resultProps?: Record<string, any>,
-  ruleProps?: Record<string, any>
+  resultProps?: SarifPropertyBag,
+  ruleProps?: SarifPropertyBag
 ): 'HIGH' | 'MEDIUM' | 'LOW' {
   const precision = String(
     resultProps?.precision || ruleProps?.precision || resultProps?.confidence || ''

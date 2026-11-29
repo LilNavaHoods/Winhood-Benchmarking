@@ -1064,19 +1064,61 @@ test('DockerFirst-WorkerPrereqs: includes /opt/winhood-pytools/bin, aligns env v
     assert.equal(bundledSemgrep.ready, true, 'Bundled offline Semgrep rules must be detected');
     assert.ok(bundledSemgrep.resolvedPath?.includes('semgrep-offline-rules'));
 
-    // Populated Grype & OSV DB caches -> ready: true
+    // Populated DB files WITHOUT manifest.json MUST fail-closed (DATABASE_UNAVAILABLE)
+    const grypePopDir = path.join(populatedDir, 'grype');
+    const osvPopDir = path.join(populatedDir, 'osv');
+    fs.mkdirSync(grypePopDir, { recursive: true });
+    fs.mkdirSync(path.join(osvPopDir, 'osv-scalibr', 'npm'), { recursive: true });
+
+    const grypeBytes = Buffer.from('SQLite format 3 synthetic test cache content over 32 bytes!', 'utf8');
+    fs.writeFileSync(path.join(grypePopDir, 'vulnerability.db'), grypeBytes);
+    const osvBytes = Buffer.from('PK\x03\x04synthetic-osv-zip-payload-content-over-32-bytes!', 'utf8');
+    fs.writeFileSync(path.join(osvPopDir, 'osv-scalibr', 'npm', 'all.zip'), osvBytes);
+
+    process.env.GRYPE_DB_CACHE_DIR = grypePopDir;
+    process.env.WINHOOD_OSV_DB_DIR = osvPopDir;
+    assert.equal(checkToolOfflinePrerequisites('grype').ready, false, 'Grype DB without manifest.json must be rejected');
+    assert.equal(checkToolOfflinePrerequisites('grype').state, 'DATABASE_UNAVAILABLE');
+    assert.equal(checkToolOfflinePrerequisites('osv-scanner').ready, false, 'OSV DB without manifest.json must be rejected');
+    assert.equal(checkToolOfflinePrerequisites('osv-scanner').state, 'DATABASE_UNAVAILABLE');
+
+    // Write valid signed-metadata manifests with SHA-256 + sizeBytes -> ready: true
+    const nowIso = new Date().toISOString();
+    const futureIso = new Date(Date.now() + 86_400_000).toISOString();
     fs.writeFileSync(
-      path.join(populatedDir, 'vulnerability.db'),
-      'SQLite format 3 synthetic test cache content over 32 bytes!',
+      path.join(grypePopDir, 'manifest.json'),
+      JSON.stringify({
+        schemaVersion: '1.0.0',
+        tool: 'grype',
+        updatedAt: nowIso,
+        expiresAt: futureIso,
+        artifacts: [
+          {
+            relativePath: 'vulnerability.db',
+            sizeBytes: grypeBytes.length,
+            sha256: crypto.createHash('sha256').update(grypeBytes).digest('hex'),
+          },
+        ],
+      }),
       'utf8'
     );
     fs.writeFileSync(
-      path.join(populatedDir, 'osv-cache.json'),
-      JSON.stringify({ schema_version: '1.6.0', vulns: [] }),
+      path.join(osvPopDir, 'manifest.json'),
+      JSON.stringify({
+        schemaVersion: '1.0.0',
+        tool: 'osv-scanner',
+        updatedAt: nowIso,
+        expiresAt: futureIso,
+        artifacts: [
+          {
+            relativePath: 'osv-scalibr/npm/all.zip',
+            sizeBytes: osvBytes.length,
+            sha256: crypto.createHash('sha256').update(osvBytes).digest('hex'),
+          },
+        ],
+      }),
       'utf8'
     );
-    process.env.GRYPE_DB_CACHE_DIR = populatedDir;
-    process.env.WINHOOD_OSV_DB_DIR = populatedDir;
     assert.equal(checkToolOfflinePrerequisites('grype').ready, true);
     assert.equal(checkToolOfflinePrerequisites('osv-scanner').ready, true);
     assert.equal(prevCwd, process.cwd());
@@ -1319,26 +1361,90 @@ test('ScannerWorker-Hardening: sanitized Semgrep env, Grype/OSV manifest SHA-256
     // Wrong tool declared in manifest -> rejected
     assert.equal(validateOfflineDbManifest(dbDir, 'osv-scanner').valid, false);
 
-    // Tampered DB content -> SHA-256 mismatch -> DATABASE_UNAVAILABLE
-    fs.writeFileSync(dbFile, Buffer.from('TAMPERED SQLite format 3 bytes that break sha256 verification!'));
+    // Tampered DB content (different length) -> SIZE_MISMATCH -> DATABASE_UNAVAILABLE
+    fs.writeFileSync(dbFile, Buffer.from('TAMPERED SQLite format 3 bytes!'));
+    const tamperedSize = validateOfflineDbManifest(dbDir, 'grype');
+    assert.equal(tamperedSize.valid, false);
+    assert.equal(tamperedSize.errorCode, 'SIZE_MISMATCH');
+
+    // Tampered DB content (exact same length) -> SHA256_MISMATCH -> DATABASE_UNAVAILABLE
+    const sameLenTamper = Buffer.from(dbContent);
+    sameLenTamper[0] = sameLenTamper[0]! ^ 0xff;
+    fs.writeFileSync(dbFile, sameLenTamper);
     const tampered = checkToolOfflinePrerequisites('grype');
     assert.equal(tampered.ready, false);
     assert.equal(tampered.state, 'DATABASE_UNAVAILABLE');
     assert.match(tampered.reason || '', /SHA-256/);
 
-    // Restore valid DB, expire manifest -> DATABASE_UNAVAILABLE
+    // Restore valid DB and test all strict fail-closed manifest error cases
     fs.writeFileSync(dbFile, dbContent);
-    fs.writeFileSync(
-      path.join(dbDir, 'manifest.json'),
-      JSON.stringify({
-        schemaVersion: '1.0.0',
-        tool: 'grype',
-        updatedAt: '2020-01-01T00:00:00Z',
-        expiresAt: '2020-01-08T00:00:00Z',
-        artifacts: [{ relativePath: 'vulnerability.db', sizeBytes: dbContent.length, sha256: validSha }],
-      }),
-      'utf8'
-    );
+    const writeManifest = (obj: unknown) => {
+      fs.writeFileSync(path.join(dbDir, 'manifest.json'), JSON.stringify(obj), 'utf8');
+    };
+    const validArtifact = { relativePath: 'vulnerability.db', sizeBytes: dbContent.length, sha256: validSha };
+    const nowIso = new Date().toISOString();
+
+    // Missing manifest
+    fs.rmSync(path.join(dbDir, 'manifest.json'), { force: true });
+    assert.equal(validateOfflineDbManifest(dbDir, 'grype').errorCode, 'MISSING_MANIFEST');
+
+    // Malformed JSON
+    fs.writeFileSync(path.join(dbDir, 'manifest.json'), '{not-valid-json', 'utf8');
+    assert.equal(validateOfflineDbManifest(dbDir, 'grype').errorCode, 'INVALID_JSON');
+
+    // Unrecognized schemaVersion
+    writeManifest({ schemaVersion: '9.9.9', tool: 'grype', updatedAt: nowIso, expiresAt: futureIso, artifacts: [validArtifact] });
+    assert.equal(validateOfflineDbManifest(dbDir, 'grype').errorCode, 'INVALID_SCHEMA_VERSION');
+
+    // Invalid updatedAt / invalid expiresAt / expired
+    writeManifest({ schemaVersion: '1.0.0', tool: 'grype', updatedAt: 'not-a-date', expiresAt: futureIso, artifacts: [validArtifact] });
+    assert.equal(validateOfflineDbManifest(dbDir, 'grype').errorCode, 'INVALID_UPDATED_AT');
+
+    writeManifest({ schemaVersion: '1.0.0', tool: 'grype', updatedAt: futureIso, expiresAt: nowIso, artifacts: [validArtifact] });
+    assert.equal(validateOfflineDbManifest(dbDir, 'grype').errorCode, 'INVALID_EXPIRES_AT');
+
+    // Empty artifacts
+    writeManifest({ schemaVersion: '1.0.0', tool: 'grype', updatedAt: nowIso, expiresAt: futureIso, artifacts: [] });
+    assert.equal(validateOfflineDbManifest(dbDir, 'grype').errorCode, 'EMPTY_ARTIFACTS');
+
+    // Missing artifact file
+    writeManifest({ schemaVersion: '1.0.0', tool: 'grype', updatedAt: nowIso, expiresAt: futureIso, artifacts: [{ relativePath: 'missing.db', sizeBytes: 10, sha256: validSha }] });
+    assert.equal(validateOfflineDbManifest(dbDir, 'grype').errorCode, 'MISSING_ARTIFACT_FILE');
+
+    // Path traversal & absolute path & duplicate path
+    writeManifest({ schemaVersion: '1.0.0', tool: 'grype', updatedAt: nowIso, expiresAt: futureIso, artifacts: [{ relativePath: '../etc/passwd', sizeBytes: 10, sha256: validSha }] });
+    assert.equal(validateOfflineDbManifest(dbDir, 'grype').errorCode, 'INVALID_ARTIFACT_PATH');
+
+    writeManifest({ schemaVersion: '1.0.0', tool: 'grype', updatedAt: nowIso, expiresAt: futureIso, artifacts: [{ relativePath: '/etc/passwd', sizeBytes: 10, sha256: validSha }] });
+    assert.equal(validateOfflineDbManifest(dbDir, 'grype').errorCode, 'INVALID_ARTIFACT_PATH');
+
+    writeManifest({ schemaVersion: '1.0.0', tool: 'grype', updatedAt: nowIso, expiresAt: futureIso, artifacts: [validArtifact, validArtifact] });
+    assert.equal(validateOfflineDbManifest(dbDir, 'grype').errorCode, 'DUPLICATE_ARTIFACT_PATH');
+
+    // External symlink rejected
+    const outsideFile = path.join(wsDir, 'outside-secret.txt');
+    fs.writeFileSync(outsideFile, dbContent);
+    const symlinkPath = path.join(dbDir, 'linked.db');
+    fs.symlinkSync(outsideFile, symlinkPath);
+    writeManifest({
+      schemaVersion: '1.0.0',
+      tool: 'grype',
+      updatedAt: nowIso,
+      expiresAt: futureIso,
+      artifacts: [{ relativePath: 'linked.db', sizeBytes: dbContent.length, sha256: validSha }],
+    });
+    assert.equal(validateOfflineDbManifest(dbDir, 'grype').errorCode, 'SYMLINK_FORBIDDEN');
+    fs.rmSync(symlinkPath, { force: true });
+
+    // Expired manifest -> EXPIRED_MANIFEST + DATABASE_UNAVAILABLE
+    writeManifest({
+      schemaVersion: '1.0.0',
+      tool: 'grype',
+      updatedAt: '2020-01-01T00:00:00Z',
+      expiresAt: '2020-01-08T00:00:00Z',
+      artifacts: [validArtifact],
+    });
+    assert.equal(validateOfflineDbManifest(dbDir, 'grype').errorCode, 'EXPIRED_MANIFEST');
     const expired = checkToolOfflinePrerequisites('grype');
     assert.equal(expired.ready, false);
     assert.equal(expired.state, 'DATABASE_UNAVAILABLE');

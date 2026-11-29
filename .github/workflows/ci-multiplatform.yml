@@ -77,11 +77,13 @@ jobs:
           STATUS=$(grep -oE 'Status: [A-Z0-9_]+' npm-audit-governance.log | head -n1 | cut -d' ' -f2)
           echo "audit_status=${STATUS:-VERIFIED}" >> "$GITHUB_OUTPUT"
 
-      - name: Verify browser-safe frontend dependency graph & checker test suite
+      - name: Verify browser-safe frontend dependency graph, doc links & scanner release URLs
         id: browser_imports
         run: |
           npm run check:browser-imports
           npm run test:browser-imports
+          node scripts/verify-doc-links.mjs
+          node scripts/verify-scanner-assets.mjs
 
       - name: TypeScript strict typecheck
         id: typecheck
@@ -215,7 +217,7 @@ jobs:
         run: |
           node scripts/verify-docker-local-web.mjs --base-url http://127.0.0.1:3000
 
-      - name: Inspect verified scanner availability inside winhood-scanner-worker
+      - name: Inspect and verify all 8 packaged scanners inside winhood-scanner-worker
         run: |
           node -e "
             (async () => {
@@ -226,10 +228,28 @@ jobs:
               }
               const data = await res.json();
               console.log('workerReachable:', data.workerReachable);
+              const byId = new Map();
               for (const c of data.capabilities || []) {
+                byId.set(c.toolId, c);
                 console.log('-', c.toolId, '| installed:', c.installed, '| state:', c.finalState, '| version:', c.version || 'N/A');
               }
               if (!data.workerReachable) process.exit(1);
+              const packaged = ['ruff', 'bandit', 'semgrep', 'gitleaks', 'eslint', 'syft', 'grype', 'osv-scanner'];
+              const alwaysOperational = ['ruff', 'bandit', 'semgrep', 'gitleaks', 'eslint', 'syft'];
+              for (const id of packaged) {
+                const cap = byId.get(id);
+                if (!cap || !cap.installed) {
+                  console.error('Packaged scanner missing inside worker image:', id);
+                  process.exit(1);
+                }
+              }
+              for (const id of alwaysOperational) {
+                const cap = byId.get(id);
+                if (!cap || cap.finalState !== 'OPERATIONAL') {
+                  console.error('Packaged scanner failed OPERATIONAL self-test:', id, cap?.finalState, cap?.reason);
+                  process.exit(1);
+                }
+              }
             })().catch((err) => {
               console.error(err);
               process.exit(1);

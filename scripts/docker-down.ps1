@@ -28,7 +28,7 @@ if ($PurgeVolumes -and -not $ConfirmDataLoss) {
 }
 
 $composeArgs = @('compose', '--profile', 'sonar')
-if (Test-Path $EnvFile) {
+if (Test-Path -LiteralPath $EnvFile) {
     $composeArgs += @('--env-file', $EnvFile)
 }
 $composeArgs += @('down', '--remove-orphans')
@@ -39,7 +39,7 @@ if ($PurgeVolumes) {
     Write-Host '[WinHood Docker] Encerrando containers (volumes persistentes serao preservados)...' -ForegroundColor Cyan
 }
 
-Push-Location $RootDir
+Push-Location -LiteralPath $RootDir
 try {
     & docker @composeArgs
     if ($LASTEXITCODE -ne 0) {

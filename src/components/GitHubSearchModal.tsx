@@ -1,15 +1,12 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  CheckCircle2,
   ExternalLink,
   FolderGit2,
   GitFork,
   Github,
   Loader2,
   Search,
-  Sparkles,
   Star,
-  Tag,
   X,
 } from 'lucide-react';
 import type { Project } from '../types/benchmark';
@@ -67,9 +64,10 @@ export const GitHubSearchModal: React.FC<GitHubSearchModalProps> = ({
 
   // Target project selection state
   const [selectedProjectId, setSelectedProjectId] = useState<string>('NEW');
-  const [customProjectName, setCustomProjectName] = useState<string>('');
+  const [customProjectName] = useState<string>('');
+  const initialQueryRef = useRef(searchTerm);
 
-  const fetchGitHubRepos = async (query: string) => {
+  const fetchGitHubRepos = useCallback(async (query: string) => {
     setLoading(true);
     try {
       const res = await fetch(`/api/github/search?q=${encodeURIComponent(query)}`);
@@ -89,13 +87,13 @@ export const GitHubSearchModal: React.FC<GitHubSearchModalProps> = ({
     } finally {
       setLoading(false);
     }
-  };
+  }, [onNotify]);
 
   useEffect(() => {
     if (isOpen) {
-      void fetchGitHubRepos(searchTerm);
+      void fetchGitHubRepos(initialQueryRef.current);
     }
-  }, [isOpen]);
+  }, [isOpen, fetchGitHubRepos]);
 
   if (!isOpen) return null;
 

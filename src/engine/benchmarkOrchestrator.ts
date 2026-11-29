@@ -9,7 +9,6 @@ import type {
   BenchmarkRun,
   BenchmarkRunProgress,
   DataOrigin,
-  EvidenceRecord,
   FunctionalEquivalenceRow,
   NormalizedFinding,
   SbomDocumentBundle,

@@ -22,7 +22,6 @@ import { computeSha256, maskSecretsInText } from './scoringEngine';
  * Verifica disponibilidade real de binários e variáveis no host sem simular ferramentas ausentes.
  */
 export function buildFull21SecurityAdaptersCatalog(): ToolAdapterInfo[] {
-  const nowIso = new Date().toISOString();
   const isWindowsHost = os.platform() === 'win32';
 
   const definitions: Array<{

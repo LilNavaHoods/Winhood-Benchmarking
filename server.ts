@@ -26,7 +26,6 @@ import type {
   SonarAndToolsDatabaseBundle,
   SonarInstallationMode,
   SonarTokenVerificationResult,
-  SourceManifest,
   ToolAdapterInfo,
   UnifiedExecutionRecord,
   VulnerabilityValidationState,
@@ -51,10 +50,7 @@ import {
   EVALUATION_CRITERIA_CATALOG,
   METHODOLOGY_CATALOG_VERSION,
   buildPreAnalysisSummary,
-  determineSourceAvailability,
-  determineSourceIngestionState,
   evaluateSoftwareComparability,
-  inferSoftwareDomainKey,
 } from './src/engine/methodologyCatalogEngine';
 import {
   computeCanonicalEvidenceHash,
@@ -169,7 +165,6 @@ const PORT = Number(process.env.PORT || 3000);
 const DEFAULT_DATA_DIR = resolveWinHoodDataRoot();
 const DATA_DIR = DEFAULT_DATA_DIR;
 const ISOLATED_ARTIFACTS_DIR = path.join(DEFAULT_DATA_DIR, 'isolated_artifacts');
-const STORE_FILE = path.join(DEFAULT_DATA_DIR, 'winhood_persistent_db.json');
 
 function isTestRuntimeEnvironment(): boolean {
   return process.env.NODE_ENV === 'test' || process.env.WINHOOD_TEST_MODE === '1';
@@ -3137,7 +3132,6 @@ export async function createWinHoodApp(options?: {
       language,
       license,
       stars,
-      forks,
       defaultBranch,
     } = req.body as {
       projectId?: string;

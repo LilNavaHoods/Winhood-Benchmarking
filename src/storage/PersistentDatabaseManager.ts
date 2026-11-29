@@ -26,6 +26,17 @@ export interface StorageEncryptionInspectionReport {
   verifiedAt: string;
 }
 
+interface PersistedSoftwareRecord extends Record<string, unknown> {
+  sourceFilesContent?: Record<string, string> | string;
+  encryptedSourceFilesEnvelope?: string;
+  sourceFilesEncryptedAtRest?: boolean;
+  sourceFilesEncryptionKeyId?: string;
+}
+
+function getErrorMessage(err: unknown, fallback: string): string {
+  return err instanceof Error && err.message ? err.message : fallback;
+}
+
 function sha256Hex(raw: string): string {
   return crypto.createHash('sha256').update(raw, 'utf8').digest('hex');
 }
@@ -74,6 +85,85 @@ export class PersistentDatabaseManager {
    * Lança erro explícito e tipado em caso de falha de autenticação AES-256-GCM, chave inválida,
    * versão incompatível ou corrupção estrutural (nunca retorna {} silenciosamente em falha).
    */
+  private static decryptV2Envelope(
+    envelope: string,
+    explicitKeyBuffer?: Buffer
+  ): Record<string, string> {
+    const parts = envelope.slice(PersistentDatabaseManager.ENVELOPE_PREFIX.length).split(':');
+    if (parts.length !== 4) {
+      throw new Error(
+        'DECRYPTION_FORMAT_INVALID: Envelope criptográfico whdb:enc:v2 malformado ou truncado.'
+      );
+    }
+    const [keyId, ivHex, authTagHex, cipherBase64] = parts;
+    if (
+      !keyId ||
+      !/^[0-9a-fA-F]+$/.test(ivHex) ||
+      !/^[0-9a-fA-F]+$/.test(authTagHex) ||
+      !cipherBase64
+    ) {
+      throw new Error(
+        'DECRYPTION_FORMAT_INVALID: Campos hexadecimais/base64 ausentes ou corrompidos no envelope whdb:enc:v2.'
+      );
+    }
+
+    const iv = Buffer.from(ivHex, 'hex');
+    const authTag = Buffer.from(authTagHex, 'hex');
+    const ciphertext = Buffer.from(cipherBase64, 'base64');
+
+    if (iv.length !== 12 || authTag.length !== 16) {
+      throw new Error(
+        `DECRYPTION_FORMAT_INVALID: Tamanho inválido de IV (${iv.length}B) ou AuthTag (${authTag.length}B) para AES-256-GCM.`
+      );
+    }
+
+    const keyBuffer =
+      explicitKeyBuffer ||
+      KeyManagementService.getVaultKeyBufferByKeyId(keyId) ||
+      KeyManagementService.getActiveVaultAesKey().keyBuffer;
+
+    if (!keyBuffer || keyBuffer.length !== 32) {
+      throw new Error(
+        `DECRYPTION_KEY_MISSING: Chave AES-256-GCM (${keyId}) inválida ou indisponível no KMS.`
+      );
+    }
+
+    let compressed: Buffer;
+    try {
+      const decipher = crypto.createDecipheriv('aes-256-gcm', keyBuffer, iv);
+      decipher.setAuthTag(authTag);
+      compressed = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+    } catch (err: unknown) {
+      throw new Error(
+        `DECRYPTION_AUTH_FAILED: Falha de integridade ou autenticação AES-256-GCM (${getErrorMessage(err, 'auth tag mismatch')}).`,
+        { cause: err }
+      );
+    }
+
+    let inflated: string;
+    try {
+      inflated = zlib.inflateSync(compressed).toString('utf8');
+    } catch (err: unknown) {
+      throw new Error(
+        `DECRYPTION_PAYLOAD_CORRUPTED: Falha ao descomprimir payload zlib após decifragem (${getErrorMessage(err, 'inflate error')}).`,
+        { cause: err }
+      );
+    }
+
+    try {
+      const parsed: unknown = JSON.parse(inflated);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new Error('Conteúdo decifrado não é um objeto chave-valor válido.');
+      }
+      return parsed as Record<string, string>;
+    } catch (err: unknown) {
+      throw new Error(
+        `DECRYPTION_PAYLOAD_CORRUPTED: JSON decifrado inválido (${getErrorMessage(err, 'json parse error')}).`,
+        { cause: err }
+      );
+    }
+  }
+
   public static decryptSourceFilesMap(
     envelopeOrMap: string | Record<string, string> | undefined | null,
     explicitKeyBuffer?: Buffer
@@ -89,79 +179,7 @@ export class PersistentDatabaseManager {
     }
 
     if (envelopeOrMap.startsWith(PersistentDatabaseManager.ENVELOPE_PREFIX)) {
-      const parts = envelopeOrMap.slice(PersistentDatabaseManager.ENVELOPE_PREFIX.length).split(':');
-      if (parts.length !== 4) {
-        throw new Error(
-          'DECRYPTION_FORMAT_INVALID: Envelope criptográfico whdb:enc:v2 malformado ou truncado.'
-        );
-      }
-      const [keyId, ivHex, authTagHex, cipherBase64] = parts;
-      if (
-        !keyId ||
-        !/^[0-9a-fA-F]+$/.test(ivHex) ||
-        !/^[0-9a-fA-F]+$/.test(authTagHex) ||
-        !cipherBase64
-      ) {
-        throw new Error(
-          'DECRYPTION_FORMAT_INVALID: Campos hexadecimais/base64 ausentes ou corrompidos no envelope whdb:enc:v2.'
-        );
-      }
-
-      const iv = Buffer.from(ivHex, 'hex');
-      const authTag = Buffer.from(authTagHex, 'hex');
-      const ciphertext = Buffer.from(cipherBase64, 'base64');
-
-      if (iv.length !== 12 || authTag.length !== 16) {
-        throw new Error(
-          `DECRYPTION_FORMAT_INVALID: Tamanho inválido de IV (${iv.length}B) ou AuthTag (${authTag.length}B) para AES-256-GCM.`
-        );
-      }
-
-      const keyBuffer =
-        explicitKeyBuffer ||
-        KeyManagementService.getVaultKeyBufferByKeyId(keyId) ||
-        KeyManagementService.getActiveVaultAesKey().keyBuffer;
-
-      if (!keyBuffer || keyBuffer.length !== 32) {
-        throw new Error(
-          `DECRYPTION_KEY_MISSING: Chave AES-256-GCM (${keyId}) inválida ou indisponível no KMS.`
-        );
-      }
-
-      let compressed: Buffer;
-      try {
-        const decipher = crypto.createDecipheriv('aes-256-gcm', keyBuffer, iv);
-        decipher.setAuthTag(authTag);
-        compressed = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
-      } catch (err: any) {
-        throw new Error(
-          `DECRYPTION_AUTH_FAILED: Falha de integridade ou autenticação AES-256-GCM (${err?.message || 'auth tag mismatch'}).`,
-          { cause: err }
-        );
-      }
-
-      let inflated: string;
-      try {
-        inflated = zlib.inflateSync(compressed).toString('utf8');
-      } catch (err: any) {
-        throw new Error(
-          `DECRYPTION_PAYLOAD_CORRUPTED: Falha ao descomprimir payload zlib após decifragem (${err?.message || 'inflate error'}).`,
-          { cause: err }
-        );
-      }
-
-      try {
-        const parsed = JSON.parse(inflated);
-        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-          throw new Error('Conteúdo decifrado não é um objeto chave-valor válido.');
-        }
-        return parsed as Record<string, string>;
-      } catch (err: any) {
-        throw new Error(
-          `DECRYPTION_PAYLOAD_CORRUPTED: JSON decifrado inválido (${err?.message || 'json parse error'}).`,
-          { cause: err }
-        );
-      }
+      return PersistentDatabaseManager.decryptV2Envelope(envelopeOrMap, explicitKeyBuffer);
     }
 
     if (envelopeOrMap.startsWith('whdb:enc:')) {
@@ -171,14 +189,14 @@ export class PersistentDatabaseManager {
     }
 
     try {
-      const parsed = JSON.parse(envelopeOrMap);
+      const parsed: unknown = JSON.parse(envelopeOrMap);
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
         throw new Error('Objeto JSON esperado.');
       }
       return parsed as Record<string, string>;
-    } catch (err: any) {
+    } catch (err: unknown) {
       throw new Error(
-        `DECRYPTION_FORMAT_INVALID: JSON bruto inválido em sourceFilesMap (${err?.message || 'parse error'}).`,
+        `DECRYPTION_FORMAT_INVALID: JSON bruto inválido em sourceFilesMap (${getErrorMessage(err, 'parse error')}).`,
         { cause: err }
       );
     }
@@ -188,7 +206,7 @@ export class PersistentDatabaseManager {
     if (!data || typeof data !== 'object' || Array.isArray(data)) {
       return data;
     }
-    const record = data as Record<string, any>;
+    const record = data as Record<string, unknown>;
     if (!Array.isArray(record.softwares)) {
       return {
         schemaVersion: record.schemaVersion || PersistentDatabaseManager.SCHEMA_VERSION,
@@ -198,8 +216,9 @@ export class PersistentDatabaseManager {
     }
 
     const { keyId } = KeyManagementService.getActiveVaultAesKey();
-    const encryptedSoftwares = record.softwares.map((sw: any) => {
-      if (!sw || typeof sw !== 'object') return sw;
+    const encryptedSoftwares = record.softwares.map((rawSw: unknown) => {
+      if (!rawSw || typeof rawSw !== 'object') return rawSw;
+      const sw = rawSw as PersistedSoftwareRecord;
       const inMemoryFiles: Record<string, string> =
         sw.sourceFilesContent && typeof sw.sourceFilesContent === 'object'
           ? sw.sourceFilesContent
@@ -228,13 +247,14 @@ export class PersistentDatabaseManager {
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
       return parsed;
     }
-    const record = parsed as Record<string, any>;
+    const record = parsed as Record<string, unknown>;
     if (!Array.isArray(record.softwares)) {
       return parsed;
     }
 
-    for (const sw of record.softwares) {
-      if (!sw || typeof sw !== 'object') continue;
+    for (const rawSw of record.softwares) {
+      if (!rawSw || typeof rawSw !== 'object') continue;
+      const sw = rawSw as PersistedSoftwareRecord;
       if (typeof sw.encryptedSourceFilesEnvelope === 'string' && sw.encryptedSourceFilesEnvelope) {
         sw.sourceFilesContent = PersistentDatabaseManager.decryptSourceFilesMap(
           sw.encryptedSourceFilesEnvelope
@@ -340,7 +360,7 @@ export class PersistentDatabaseManager {
           integrityStatus: 'VERIFIED',
         };
       }
-    } catch (primaryErr: any) {
+    } catch (primaryErr: unknown) {
       // Attempt automatic recovery from .bak
       if (fs.existsSync(backupPath)) {
         try {
@@ -354,15 +374,15 @@ export class PersistentDatabaseManager {
             recoveredFromBackup: true,
             storageKind: PersistentDatabaseManager.STORAGE_KIND,
             integrityStatus: 'RECOVERED_FROM_BACKUP',
-            errorMessage: `Arquivo primário corrompido (${primaryErr?.message || 'parse/checksum'}); recuperado a partir de .bak.`,
+            errorMessage: `Arquivo primário corrompido (${getErrorMessage(primaryErr, 'parse/checksum')}); recuperado a partir de .bak.`,
           };
-        } catch (bakErr: any) {
+        } catch (bakErr: unknown) {
           return {
             data: null,
             recoveredFromBackup: false,
             storageKind: PersistentDatabaseManager.STORAGE_KIND,
             integrityStatus: 'CORRUPTED',
-            errorMessage: `Arquivo primário e backup corrompidos: ${bakErr?.message || 'erro desconhecido'}`,
+            errorMessage: `Arquivo primário e backup corrompidos: ${getErrorMessage(bakErr, 'erro desconhecido')}`,
           };
         }
       }
@@ -371,7 +391,7 @@ export class PersistentDatabaseManager {
         recoveredFromBackup: false,
         storageKind: PersistentDatabaseManager.STORAGE_KIND,
         integrityStatus: 'CORRUPTED',
-        errorMessage: primaryErr?.message || 'Arquivo corrompido sem backup disponível.',
+        errorMessage: getErrorMessage(primaryErr, 'Arquivo corrompido sem backup disponível.'),
       };
     }
 
@@ -412,8 +432,10 @@ export class PersistentDatabaseManager {
       const expectedSha = fs.existsSync(checksumPath)
         ? fs.readFileSync(checksumPath, 'utf8').trim()
         : '';
-      const parsed = JSON.parse(raw) as Record<string, any>;
-      const softwares: any[] = Array.isArray(parsed.softwares) ? parsed.softwares : [];
+      const parsed = JSON.parse(raw) as Record<string, unknown>;
+      const softwares: PersistedSoftwareRecord[] = Array.isArray(parsed.softwares)
+        ? (parsed.softwares as PersistedSoftwareRecord[])
+        : [];
       let encryptedCount = 0;
       let plaintextExposed = 0;
 

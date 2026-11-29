@@ -1394,16 +1394,35 @@ test('AUD-001..AUD-007 Regression: CI bash invocation & LF shell scripts, scoped
   assert.match(workerDockerfile, /FROM node:22\.21\.1-bookworm-slim/);
   assert.match(workerDockerfile, /curl --proto '=https' --tlsv1\.2 -fsSL/);
   assert.match(workerDockerfile, /sha256sum -c/);
-  assert.match(workerDockerfile, /ARG ESLINT_VERSION=9\.21\.0/);
+  assert.match(workerDockerfile, /ARG ESLINT_VERSION=10\.15\.0/);
+  assert.match(workerDockerfile, /ARG OSV_SCANNER_VERSION=2\.7\.1/);
+  assert.match(workerDockerfile, /osv-scanner_SHA256SUMS/);
+  assert.equal(workerDockerfile.includes('osv-scanner_${OSV_SCANNER_VERSION}_SHA256SUMS'), false);
+  assert.match(workerDockerfile, /OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY=\/data\/scanner-cache\/osv/);
   assert.match(workerDockerfile, /eslint@\$\{ESLINT_VERSION\}/);
   assert.match(workerDockerfile, /eslint\.config\.mjs/);
   const composeYml = fs.readFileSync(path.join(rootDir, 'docker-compose.yml'), 'utf8');
   assert.match(composeYml, /winhood_scanner_cache:\/data\/scanner-cache:ro/);
+  assert.match(composeYml, /OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY:\s*\/data\/scanner-cache\/osv/);
   assert.match(composeYml, /\/home\/winhood\/\.semgrep/);
   assert.match(composeYml, /\/home\/winhood\/\.cache/);
   const updaterSh = fs.readFileSync(path.join(rootDir, 'scripts', 'docker-update-scanner-dbs.sh'), 'utf8');
   assert.match(updaterSh, /osv-vulnerabilities\.storage\.googleapis\.com/);
+  assert.match(updaterSh, /osv-scalibr/);
   assert.match(updaterSh, /manifest\.json/);
+  assert.match(updaterSh, /--check-only/);
+  const updaterPs1 = fs.readFileSync(path.join(rootDir, 'scripts', 'docker-update-scanner-dbs.ps1'), 'utf8');
+  assert.match(updaterPs1, /osv-scalibr/);
+  assert.match(updaterPs1, /-replace "`r`n", "`n"/);
+  assert.match(updaterPs1, /\[switch\]\$CheckOnly/);
+  const envDockerEx = fs.readFileSync(path.join(rootDir, '.env.docker.example'), 'utf8');
+  assert.match(envDockerEx, /^WINHOOD_AUTO_UPDATE_SCANNER_DATABASES=true$/m);
+  const upSh = fs.readFileSync(path.join(rootDir, 'scripts', 'docker-up.sh'), 'utf8');
+  assert.match(upSh, /--skip-db-update/);
+  assert.match(upSh, /WINHOOD_AUTO_UPDATE_SCANNER_DATABASES/);
+  const upPs1 = fs.readFileSync(path.join(rootDir, 'scripts', 'docker-up.ps1'), 'utf8');
+  assert.match(upPs1, /\[switch\]\$SkipDbUpdate/);
+  assert.match(upPs1, /-LiteralPath/);
 
   // 4. CrossToolBenchmarkHarness stays executable and preserves the 20-case synthetic validation corpus re-export
   const { CrossToolBenchmarkHarness, CONTROLLED_11_CLASS_VALIDATION_CORPUS } = await import(

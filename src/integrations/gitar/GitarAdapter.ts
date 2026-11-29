@@ -1,7 +1,6 @@
 import crypto from 'node:crypto';
 import http from 'node:http';
 import type {
-  GitarCiFailureRecord,
   GitarReviewFinding,
   IntegrationTestStepResult,
   Software,

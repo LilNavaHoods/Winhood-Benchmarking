@@ -540,9 +540,18 @@ export class ScaCorrelator {
       for (const [rel, content] of Object.entries(software.sourceFilesContent)) {
         if (
           rel.endsWith('package-lock.json') ||
+          rel.endsWith('yarn.lock') ||
+          rel.endsWith('pnpm-lock.yaml') ||
+          rel.endsWith('bun.lock') ||
           rel.endsWith('requirements.txt') ||
+          rel.endsWith('poetry.lock') ||
+          rel.endsWith('Pipfile.lock') ||
           rel.endsWith('go.mod') ||
-          rel.endsWith('Cargo.toml')
+          rel.endsWith('Cargo.lock') ||
+          rel.endsWith('Cargo.toml') ||
+          rel.endsWith('pom.xml') ||
+          rel.endsWith('gradle.lockfile') ||
+          rel.endsWith('packages.lock.json')
         ) {
           manifestFiles[rel] = content;
         }
@@ -550,7 +559,15 @@ export class ScaCorrelator {
       if (Object.keys(manifestFiles).length > 0) {
         const sbxRes = SandboxExecutor.runSandboxedCliBinary({
           executablePath: osvInstalled.executablePath,
-          argsBuilder: (dir) => ['--format=json', '-r', dir],
+          argsBuilder: (dir) => [
+            'scan',
+            'source',
+            '--format=json',
+            '--offline',
+            '--download-offline-databases=false',
+            '-r',
+            dir,
+          ],
           filesMap: manifestFiles,
           timeoutMs: 8000,
         });

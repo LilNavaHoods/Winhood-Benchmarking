@@ -80,11 +80,13 @@ const testFiles = [
   'src/security/security.test.ts',
   'src/security/backendHardening.test.ts',
   'src/security/remediationP0P1.test.ts',
+  'src/worker/scannersValidation.test.ts',
   'src/integrations/mqr-bridge/mqrMethodology.test.ts',
   'src/desktop/desktop.test.ts',
   'src/utils/securityFindingsFilter.test.ts',
   'src/execution/coverageEngine.test.ts',
   'src/components/uiAndE2e.test.ts',
+  'src/components/componentsInteractive.test.ts',
   'packages/vscode-extension/test/extension.integration.test.ts',
 ].filter((rel) => fs.existsSync(path.join(rootDir, rel)));
 
@@ -226,6 +228,10 @@ for (const [label, sum] of [
       `${label} coverage (${sum.linesPct}% L / ${sum.functionsPct}% F / ${sum.branchesPct}% B) < 95%`
     );
   }
+}
+
+for (const shortfall of domainShortfalls) {
+  failures.push(`Official domain threshold missed — ${shortfall}`);
 }
 
 const totalEligibleFilesCount = allEligibleFiles.length;

@@ -32,9 +32,10 @@ jobs:
       - name: Install dependencies deterministically
         run: npm ci --ignore-scripts
 
-      - name: Verify strict TypeScript, ESLint and production builds
+      - name: Verify strict TypeScript, ESLint, doc links and production builds
         run: |
           npm run check:browser-imports
+          node scripts/verify-doc-links.mjs
           npm run typecheck
           npm run lint
           npm run build

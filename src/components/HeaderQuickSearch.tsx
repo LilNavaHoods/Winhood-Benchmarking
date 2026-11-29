@@ -6,9 +6,7 @@ import {
   FileCode2,
   FolderGit2,
   Github,
-  Play,
   Search,
-  Sliders,
   Sparkles,
   Upload,
   X,
@@ -42,7 +40,7 @@ export const HeaderQuickSearch: React.FC<HeaderQuickSearchProps> = ({
   onSelectRun,
   onOpenUpload,
   onOpenGitHub,
-  onOpenWizard,
+  onOpenWizard: _onOpenWizard,
 }) => {
   const [isOpen, setIsOpen] = useState(false);
   const [query, setQuery] = useState('');

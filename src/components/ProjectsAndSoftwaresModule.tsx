@@ -26,17 +26,6 @@ interface ProjectsAndSoftwaresModuleProps {
   onOpenGitHub?: () => void;
 }
 
-const PROJECT_CATEGORIES = [
-  'Gerenciadores de Senhas & Criptografia',
-  'VPN & Segurança de Rede',
-  'Sistemas de Chamados (ITSM)',
-  'Ferramentas de Monitoramento & Observabilidade',
-  'Aplicações Desktop Windows',
-  'Aplicações Web & APIs Corporativas',
-  'Aplicações Mobile',
-  'Ferramentas de Infraestrutura & Cloud',
-];
-
 export const ProjectsAndSoftwaresModule: React.FC<ProjectsAndSoftwaresModuleProps> = ({
   projects,
   softwares,
@@ -65,12 +54,12 @@ export const ProjectsAndSoftwaresModule: React.FC<ProjectsAndSoftwaresModuleProp
   const [swDomainTags, setSwDomainTags] = useState('typescript, cryptography, zero-knowledge, kdbx');
   const [swArchitecture, setSwArchitecture] = useState('Clean / Hexagonal Architecture');
   const [swOs, setSwOs] = useState('Windows 11 / Linux');
-  const [swDistribution, setSwDistribution] = useState('Open-Source Auditável');
+  const [swDistribution] = useState('Open-Source Auditável');
   const [swLicense, setSwLicense] = useState('Apache-2.0');
   const [swSourceType, setSwSourceType] = useState<Software['sourceType']>('GIT_REPO');
-  const [swRepoUrl, setSwRepoUrl] = useState('');
-  const [swOfficialUrl, setSwOfficialUrl] = useState('');
-  const [swDocUrl, setSwDocUrl] = useState('');
+  const [swRepoUrl] = useState('');
+  const [swOfficialUrl] = useState('');
+  const [swDocUrl] = useState('');
   const [swCommitHash, setSwCommitHash] = useState('');
   const [swDescription, setSwDescription] = useState('');
   const [swCustomFileName, setSwCustomFileName] = useState('src/core/securityService.ts');

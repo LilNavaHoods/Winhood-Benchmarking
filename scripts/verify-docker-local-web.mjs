@@ -402,10 +402,37 @@ async function runVerification() {
     assert.equal(bombZipRes.status, 400, 'Synthetic ZIP Bomb must be rejected with HTTP 400');
     const bombZipJson = await bombZipRes.json();
     assert.equal(bombZipJson.error, 'ZIP_BOMB_BLOCKED');
+
+    // Path traversal inside ZIP must be rejected
+    const traversalZip = buildZipBuffer([
+      {
+        name: '../../etc/evil.txt',
+        content: 'blocked-traversal',
+        deflate: false,
+      },
+    ]);
+    const traversalRes = await fetch(`${baseUrl}/api/projects/extract-zip`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ zipBase64: traversalZip.toString('base64') }),
+    });
+    assert.equal(traversalRes.status, 400, 'ZIP path traversal must be rejected with HTTP 400');
     record(
-      'ZIP Extraction & ZIP Bomb Guard',
-      `valid ZIP extracted (${validZipJson.extractedCount} file) & synthetic ZIP bomb blocked (HTTP 400 ${bombZipJson.error})`
+      'ZIP Extraction, Path Traversal & ZIP Bomb Guard',
+      `valid ZIP extracted (${validZipJson.extractedCount} file), traversal blocked (HTTP 400) & synthetic ZIP bomb blocked (HTTP 400 ${bombZipJson.error})`
     );
+
+    // 4b. Foreign CORS Origin must NOT be granted Access-Control-Allow-Origin
+    const corsProbeRes = await fetch(`${baseUrl}/api/health`, {
+      headers: { Origin: 'https://evil-untrusted.example.com' },
+    });
+    const acao = corsProbeRes.headers.get('access-control-allow-origin');
+    assert.equal(
+      acao,
+      null,
+      `Foreign origin must not receive Access-Control-Allow-Origin (got: ${acao})`
+    );
+    record('Runtime CORS Isolation', 'Foreign Origin rejected (no Access-Control-Allow-Origin header)');
 
     // 5. POST /api/gitar/configure with http://169.254.169.254 is blocked by SSRF_BLOCKED
     const ssrfRes = await fetch(`${baseUrl}/api/gitar/configure`, {
@@ -542,6 +569,15 @@ async function runVerification() {
     const sarifObj = JSON.parse(sarifText);
     assert.equal(sarifObj.version, '2.1.0');
 
+    const htmlExportRes = await fetch(
+      `${baseUrl}/api/reports/${encodeURIComponent(run.id)}/export?format=html`
+    );
+    assert.equal(htmlExportRes.status, 200);
+    const htmlExportText = await htmlExportRes.text();
+    assert.match(htmlExportText, /<!DOCTYPE html>/i, 'HTML report must be valid HTML document');
+    const htmlExportSha256 = computeSha256(htmlExportText);
+    assert.match(htmlExportSha256, SHA256_HEX_RE);
+
     const sbomRes = await fetch(
       `${baseUrl}/api/runs/${encodeURIComponent(run.id)}/sbom?format=cyclonedx`
     );
@@ -551,8 +587,8 @@ async function runVerification() {
     assert.equal(sbomJson.signatureVerification?.valid, true);
 
     record(
-      'Benchmark & Signed Exports (JSON/SARIF/SBOM)',
-      `run=${run.id} (${run.status}), jsonSha256=${jsonExportSha256.slice(0, 12)}, sarifSha256=${sarifSha256.slice(0, 12)}, sbomSha256=${String(sbomJson.documentSha256).slice(0, 12)}`
+      'Benchmark & Signed Exports (JSON/HTML/SARIF/SBOM)',
+      `run=${run.id} (${run.status}), jsonSha256=${jsonExportSha256.slice(0, 12)}, htmlSha256=${htmlExportSha256.slice(0, 12)}, sarifSha256=${sarifSha256.slice(0, 12)}, sbomSha256=${String(sbomJson.documentSha256).slice(0, 12)}`
     );
 
     // 6b. Verify encrypted-only storage at rest (zero plaintext source files or secret leaks across WINHOOD_DATA_DIR)
@@ -614,10 +650,33 @@ async function runVerification() {
       workerJob.state !== 'QUEUED' && workerJob.state !== 'RUNNING',
       `Scanner worker job did not settle: ${workerJob.state}`
     );
+    const allowedVerdicts = new Set(['VERIFIED', 'PARTIAL', 'INCONCLUSIVE', 'BLOCKED', 'FAILED', 'CANCELLED']);
+    assert.ok(
+      allowedVerdicts.has(String(workerJob.analysisVerdict || '')),
+      `Unexpected scanner worker analysisVerdict: ${String(workerJob.analysisVerdict)}`
+    );
+    assert.ok(
+      Array.isArray(workerJob.results) && workerJob.results.length === 3,
+      `Expected 3 per-tool verdicts in workerJob.results, got ${workerJob.results?.length}`
+    );
+    for (const tr of workerJob.results) {
+      assert.ok(tr.toolId && tr.state, `Missing toolId or state in toolResult: ${JSON.stringify(tr)}`);
+    }
+
+    if (opts.selfHosted && selfHostedWorkerUrl) {
+      const unauthWorkerRes = await fetch(`${selfHostedWorkerUrl}/worker/capabilities`);
+      assert.equal(unauthWorkerRes.status, 401, 'Scanner worker must reject unauthenticated requests with HTTP 401');
+      const badTokenRes = await fetch(`${selfHostedWorkerUrl}/worker/capabilities`, {
+        headers: { Authorization: 'Bearer invalid-token-must-be-rejected' },
+      });
+      assert.equal(badTokenRes.status, 401, 'Scanner worker must reject invalid Bearer tokens with HTTP 401');
+    }
+
     const operationalCount = capsBody.capabilities.filter((c) => c.finalState === 'OPERATIONAL').length;
+    const perToolStates = workerJob.results.map((t) => `${t.toolId}=${t.state}`).join(', ');
     record(
       'Isolated Scanner Worker Auth & Job Orchestration',
-      `workerReachable=true, operationalTools=${operationalCount}/${capsBody.capabilities.length}, job=${workerJob.jobId} (${workerJob.state}, verdict=${workerJob.analysisVerdict})`
+      `workerReachable=true, operationalTools=${operationalCount}/${capsBody.capabilities.length}, job=${workerJob.jobId} (${workerJob.state}, verdict=${workerJob.analysisVerdict}; ${perToolStates})`
     );
 
     // 7. Persistence across restart

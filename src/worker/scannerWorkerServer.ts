@@ -146,69 +146,279 @@ function directoryHasMatchingFile(
   return false;
 }
 
-export function validateOfflineDbManifest(
-  dbDir: string,
-  expectedTool: 'grype' | 'osv-scanner'
-): { valid: boolean; reason?: string } {
-  const manifestPath = path.join(dbDir, 'manifest.json');
-  if (!fs.existsSync(manifestPath)) {
-    return { valid: true };
+export const SUPPORTED_OFFLINE_DB_MANIFEST_SCHEMAS = new Set<string>(['1.0.0']);
+
+export type OfflineDbManifestErrorCode =
+  | 'MISSING_MANIFEST'
+  | 'INVALID_JSON'
+  | 'INVALID_SCHEMA_VERSION'
+  | 'TOOL_MISMATCH'
+  | 'INVALID_UPDATED_AT'
+  | 'INVALID_EXPIRES_AT'
+  | 'EXPIRED_MANIFEST'
+  | 'EMPTY_ARTIFACTS'
+  | 'INVALID_ARTIFACT_PATH'
+  | 'DUPLICATE_ARTIFACT_PATH'
+  | 'INVALID_SHA256_FORMAT'
+  | 'INVALID_SIZE_BYTES'
+  | 'SYMLINK_FORBIDDEN'
+  | 'PATH_ESCAPE_FORBIDDEN'
+  | 'MISSING_ARTIFACT_FILE'
+  | 'SIZE_MISMATCH'
+  | 'SHA256_MISMATCH';
+
+export interface OfflineDbManifestValidationResult {
+  valid: boolean;
+  errorCode?: OfflineDbManifestErrorCode;
+  reason?: string;
+  metadata?: {
+    schemaVersion: string;
+    tool: 'grype' | 'osv-scanner';
+    updatedAt: string;
+    expiresAt: string;
+    artifactCount: number;
+  };
+}
+
+function validateManifestRelativePath(rawPath: unknown): { ok: true; normalized: string } | { ok: false } {
+  if (typeof rawPath !== 'string' || rawPath.trim().length === 0) return { ok: false };
+  if (rawPath.includes('\0') || rawPath.includes('\\')) return { ok: false };
+  if (path.isAbsolute(rawPath) || /^[a-zA-Z]:/.test(rawPath)) return { ok: false };
+  const segments = rawPath.split('/');
+  if (segments.some((s) => s === '' || s === '.' || s === '..')) return { ok: false };
+  return { ok: true, normalized: segments.join('/') };
+}
+
+function validateSingleManifestArtifact(
+  art: OfflineDbManifestArtifact,
+  resolvedDbDir: string,
+  realDbDir: string,
+  expectedTool: 'grype' | 'osv-scanner',
+  seenPaths: Set<string>
+): OfflineDbManifestValidationResult | null {
+  const pathCheck = validateManifestRelativePath(art?.relativePath);
+  if (!pathCheck.ok) {
+    return {
+      valid: false,
+      errorCode: 'INVALID_ARTIFACT_PATH',
+      reason: `Caminho de artefato inválido no manifesto offline do ${expectedTool}: "${String(art?.relativePath ?? '')}".`,
+    };
   }
+  if (seenPaths.has(pathCheck.normalized)) {
+    return {
+      valid: false,
+      errorCode: 'DUPLICATE_ARTIFACT_PATH',
+      reason: `Artefato duplicado no manifesto offline do ${expectedTool}: ${pathCheck.normalized}.`,
+    };
+  }
+  seenPaths.add(pathCheck.normalized);
+
+  if (typeof art.sha256 !== 'string' || !/^[0-9a-f]{64}$/i.test(art.sha256)) {
+    return {
+      valid: false,
+      errorCode: 'INVALID_SHA256_FORMAT',
+      reason: `Hash SHA-256 inválido no manifesto offline do ${expectedTool}: ${pathCheck.normalized}.`,
+    };
+  }
+  if (typeof art.sizeBytes !== 'number' || !Number.isInteger(art.sizeBytes) || art.sizeBytes <= 0) {
+    return {
+      valid: false,
+      errorCode: 'INVALID_SIZE_BYTES',
+      reason: `Tamanho de artefato ausente ou inválido (sizeBytes) no manifesto offline do ${expectedTool}: ${pathCheck.normalized}.`,
+    };
+  }
+
+  const targetPath = path.resolve(resolvedDbDir, pathCheck.normalized);
+  if (!targetPath.startsWith(resolvedDbDir + path.sep)) {
+    return {
+      valid: false,
+      errorCode: 'PATH_ESCAPE_FORBIDDEN',
+      reason: `Escape de diretório bloqueado no manifesto offline do ${expectedTool}: ${pathCheck.normalized}.`,
+    };
+  }
+
+  let lstat: fs.Stats;
   try {
-    const raw = fs.readFileSync(manifestPath, 'utf8');
-    const parsed = JSON.parse(raw) as OfflineDbManifest;
-    if (parsed.tool && parsed.tool !== expectedTool) {
-      return {
-        valid: false,
-        reason: `Manifesto offline inválido para ${expectedTool}: ferramenta declarada "${parsed.tool}".`,
-      };
-    }
-    if (parsed.expiresAt) {
-      const expiresMs = Date.parse(parsed.expiresAt);
-      if (Number.isNaN(expiresMs) || Date.now() > expiresMs) {
-        return {
-          valid: false,
-          reason: `Base offline do ${expectedTool} vencida (${parsed.expiresAt}). Execute scripts/docker-update-scanner-dbs.sh para atualizar.`,
-        };
-      }
-    }
-    if (Array.isArray(parsed.artifacts)) {
-      if (parsed.artifacts.length === 0) {
-        return {
-          valid: false,
-          reason: `Manifesto offline do ${expectedTool} não lista artefatos válidos.`,
-        };
-      }
-      for (const art of parsed.artifacts) {
-        if (!art?.relativePath || !art?.sha256 || art.relativePath.includes('..')) {
-          return {
-            valid: false,
-            reason: `Entrada inválida no manifesto offline do ${expectedTool}.`,
-          };
-        }
-        const targetPath = path.resolve(dbDir, art.relativePath);
-        if (!targetPath.startsWith(path.resolve(dbDir) + path.sep) || !fs.existsSync(targetPath)) {
-          return {
-            valid: false,
-            reason: `Artefato ausente na base offline do ${expectedTool}: ${art.relativePath}.`,
-          };
-        }
-        const actualSha = crypto.createHash('sha256').update(fs.readFileSync(targetPath)).digest('hex');
-        if (actualSha !== art.sha256.toLowerCase()) {
-          return {
-            valid: false,
-            reason: `Corrupção detectada (SHA-256 divergente) na base offline do ${expectedTool}: ${art.relativePath}.`,
-          };
-        }
-      }
-    }
-    return { valid: true };
+    lstat = fs.lstatSync(targetPath);
   } catch {
     return {
       valid: false,
-      reason: `Manifesto offline corrompido (JSON inválido) em ${dbDir}.`,
+      errorCode: 'MISSING_ARTIFACT_FILE',
+      reason: `Artefato ausente na base offline do ${expectedTool}: ${pathCheck.normalized}.`,
     };
   }
+
+  if (lstat.isSymbolicLink()) {
+    return {
+      valid: false,
+      errorCode: 'SYMLINK_FORBIDDEN',
+      reason: `Symlink não permitido na base offline do ${expectedTool}: ${pathCheck.normalized}.`,
+    };
+  }
+  if (!lstat.isFile()) {
+    return {
+      valid: false,
+      errorCode: 'MISSING_ARTIFACT_FILE',
+      reason: `Artefato não é arquivo regular na base offline do ${expectedTool}: ${pathCheck.normalized}.`,
+    };
+  }
+
+  const realTargetPath = fs.realpathSync(targetPath);
+  if (!realTargetPath.startsWith(realDbDir + path.sep)) {
+    return {
+      valid: false,
+      errorCode: 'PATH_ESCAPE_FORBIDDEN',
+      reason: `Caminho real fora do diretório da base offline do ${expectedTool}: ${pathCheck.normalized}.`,
+    };
+  }
+
+  if (lstat.size !== art.sizeBytes) {
+    return {
+      valid: false,
+      errorCode: 'SIZE_MISMATCH',
+      reason: `Tamanho divergente na base offline do ${expectedTool} (${pathCheck.normalized}): esperado ${art.sizeBytes} bytes, encontrado ${lstat.size} bytes.`,
+    };
+  }
+
+  const actualSha = crypto.createHash('sha256').update(fs.readFileSync(realTargetPath)).digest('hex');
+  if (actualSha !== art.sha256.toLowerCase()) {
+    return {
+      valid: false,
+      errorCode: 'SHA256_MISMATCH',
+      reason: `Corrupção detectada (SHA-256 divergente) na base offline do ${expectedTool}: ${pathCheck.normalized}.`,
+    };
+  }
+
+  return null;
+}
+
+export function validateOfflineDbManifest(
+  dbDir: string,
+  expectedTool: 'grype' | 'osv-scanner'
+): OfflineDbManifestValidationResult {
+  const resolvedDbDir = path.resolve(dbDir);
+  const manifestPath = path.join(resolvedDbDir, 'manifest.json');
+  if (!fs.existsSync(manifestPath)) {
+    return {
+      valid: false,
+      errorCode: 'MISSING_MANIFEST',
+      reason: `Manifesto offline obrigatório ausente (${manifestPath}) para ${expectedTool}. Execute ./scripts/docker-update-scanner-dbs.sh (ou .\\scripts\\docker-update-scanner-dbs.ps1).`,
+    };
+  }
+
+  let realDbDir: string;
+  try {
+    const manifestStat = fs.lstatSync(manifestPath);
+    if (manifestStat.isSymbolicLink() || !manifestStat.isFile()) {
+      return {
+        valid: false,
+        errorCode: 'SYMLINK_FORBIDDEN',
+        reason: `Manifesto offline inválido (symlink ou não-arquivo) em ${resolvedDbDir}.`,
+      };
+    }
+    realDbDir = fs.realpathSync(resolvedDbDir);
+    const realManifestPath = fs.realpathSync(manifestPath);
+    if (!realManifestPath.startsWith(realDbDir + path.sep)) {
+      return {
+        valid: false,
+        errorCode: 'PATH_ESCAPE_FORBIDDEN',
+        reason: `Manifesto offline fora do diretório autorizado em ${resolvedDbDir}.`,
+      };
+    }
+  } catch {
+    return {
+      valid: false,
+      errorCode: 'MISSING_MANIFEST',
+      reason: `Falha ao inspecionar manifesto offline de ${expectedTool} em ${resolvedDbDir}.`,
+    };
+  }
+
+  let parsed: OfflineDbManifest;
+  try {
+    const raw = fs.readFileSync(manifestPath, 'utf8');
+    const json: unknown = JSON.parse(raw);
+    if (!json || typeof json !== 'object' || Array.isArray(json)) {
+      return {
+        valid: false,
+        errorCode: 'INVALID_JSON',
+        reason: `Manifesto offline inválido (objeto JSON esperado) em ${resolvedDbDir}.`,
+      };
+    }
+    parsed = json as OfflineDbManifest;
+  } catch {
+    return {
+      valid: false,
+      errorCode: 'INVALID_JSON',
+      reason: `Manifesto offline corrompido (JSON inválido) em ${resolvedDbDir}.`,
+    };
+  }
+
+  if (typeof parsed.schemaVersion !== 'string' || !SUPPORTED_OFFLINE_DB_MANIFEST_SCHEMAS.has(parsed.schemaVersion)) {
+    return {
+      valid: false,
+      errorCode: 'INVALID_SCHEMA_VERSION',
+      reason: `Versão de schema não suportada no manifesto offline do ${expectedTool}: "${String(parsed.schemaVersion ?? '')}".`,
+    };
+  }
+
+  if (parsed.tool !== expectedTool) {
+    return {
+      valid: false,
+      errorCode: 'TOOL_MISMATCH',
+      reason: `Manifesto offline inválido para ${expectedTool}: ferramenta declarada "${String(parsed.tool ?? '')}".`,
+    };
+  }
+
+  const updatedMs = typeof parsed.updatedAt === 'string' ? Date.parse(parsed.updatedAt) : Number.NaN;
+  if (!Number.isFinite(updatedMs)) {
+    return {
+      valid: false,
+      errorCode: 'INVALID_UPDATED_AT',
+      reason: `Timestamp updatedAt ausente ou inválido no manifesto offline do ${expectedTool}.`,
+    };
+  }
+
+  const expiresMs = typeof parsed.expiresAt === 'string' ? Date.parse(parsed.expiresAt) : Number.NaN;
+  if (!Number.isFinite(expiresMs) || expiresMs <= updatedMs) {
+    return {
+      valid: false,
+      errorCode: 'INVALID_EXPIRES_AT',
+      reason: `Timestamp expiresAt ausente ou inválido no manifesto offline do ${expectedTool}.`,
+    };
+  }
+
+  if (Date.now() > expiresMs) {
+    return {
+      valid: false,
+      errorCode: 'EXPIRED_MANIFEST',
+      reason: `Base offline do ${expectedTool} vencida (${parsed.expiresAt}). Execute ./scripts/docker-update-scanner-dbs.sh para atualizar.`,
+    };
+  }
+
+  if (!Array.isArray(parsed.artifacts) || parsed.artifacts.length === 0) {
+    return {
+      valid: false,
+      errorCode: 'EMPTY_ARTIFACTS',
+      reason: `Manifesto offline do ${expectedTool} não lista artefatos válidos.`,
+    };
+  }
+
+  const seenPaths = new Set<string>();
+  for (const art of parsed.artifacts) {
+    const err = validateSingleManifestArtifact(art, resolvedDbDir, realDbDir, expectedTool, seenPaths);
+    if (err) return err;
+  }
+
+  return {
+    valid: true,
+    metadata: {
+      schemaVersion: parsed.schemaVersion,
+      tool: expectedTool,
+      updatedAt: parsed.updatedAt as string,
+      expiresAt: parsed.expiresAt as string,
+      artifactCount: parsed.artifacts.length,
+    },
+  };
 }
 
 /**
@@ -624,21 +834,74 @@ const PINNED_SCANNER_SPECS: Record<ScannerToolId, PinnedScannerRunnerSpec> = {
     toolId: 'osv-scanner',
     binaryNames: ['osv-scanner'],
     versionArgs: ['--version'],
-    buildArgs: (ws, _outFile, dbDir) => [
+    buildArgs: (ws) => [
       'scan',
+      'source',
       '--format=json',
       '--offline',
       '--download-offline-databases=false',
-      ...(dbDir ? ['--local-db-path', dbDir] : []),
       '-r',
       ws,
     ],
     outputFormat: 'JSON',
     validateParsedOutput: (p) => {
-      const obj = p as { results?: unknown[] };
-      return { valid: Boolean(obj && Array.isArray(obj.results)), findingsCount: obj?.results?.length ?? 0 };
+      const obj = p as {
+        results?: Array<{ packages?: Array<{ vulnerabilities?: unknown[] }> }>;
+      };
+      if (!obj || !Array.isArray(obj.results)) {
+        return { valid: false, findingsCount: 0 };
+      }
+      const findingsCount = obj.results.reduce((acc, res) => {
+        const pkgs = Array.isArray(res?.packages) ? res.packages : [];
+        return (
+          acc +
+          pkgs.reduce(
+            (pAcc, pkg) =>
+              pAcc + (Array.isArray(pkg?.vulnerabilities) ? pkg.vulnerabilities.length : 0),
+            0
+          )
+        );
+      }, 0);
+      return { valid: true, findingsCount };
     },
-    selfTestFiles: { 'package-lock.json': JSON.stringify({ name: 'selftest', lockfileVersion: 3, packages: {} }) },
+    selfTestFiles: {
+      'package-lock.json': JSON.stringify({
+        name: 'winhood-selftest-clean',
+        version: '1.0.0',
+        lockfileVersion: 3,
+        requires: true,
+        packages: {
+          '': {
+            name: 'winhood-selftest-clean',
+            version: '1.0.0',
+            dependencies: { 'winhood-internal-clean-pkg': '1.0.0' },
+          },
+          'node_modules/winhood-internal-clean-pkg': {
+            version: '1.0.0',
+          },
+        },
+      }),
+    },
+    positiveTestFiles: {
+      'package-lock.json': JSON.stringify({
+        name: 'winhood-selftest-vuln',
+        version: '1.0.0',
+        lockfileVersion: 3,
+        requires: true,
+        packages: {
+          '': {
+            name: 'winhood-selftest-vuln',
+            version: '1.0.0',
+            dependencies: { lodash: '4.17.15' },
+          },
+          'node_modules/lodash': {
+            version: '4.17.15',
+            resolved: 'https://registry.npmjs.org/lodash/-/lodash-4.17.15.tgz',
+          },
+        },
+      }),
+    },
+    minPositiveFindings: 1,
   },
   syft: {
     toolId: 'syft',
@@ -654,6 +917,24 @@ const PINNED_SCANNER_SPECS: Record<ScannerToolId, PinnedScannerRunnerSpec> = {
       };
     },
     selfTestFiles: { 'package.json': JSON.stringify({ name: 'selftest', version: '1.0.0' }) },
+    positiveTestFiles: {
+      'package.json': JSON.stringify({
+        name: 'winhood-syft-selftest',
+        version: '1.0.0',
+        dependencies: { lodash: '4.17.21' },
+      }),
+      'package-lock.json': JSON.stringify({
+        name: 'winhood-syft-selftest',
+        version: '1.0.0',
+        lockfileVersion: 3,
+        requires: true,
+        packages: {
+          '': { name: 'winhood-syft-selftest', version: '1.0.0', dependencies: { lodash: '4.17.21' } },
+          'node_modules/lodash': { version: '4.17.21' },
+        },
+      }),
+    },
+    minPositiveFindings: 1,
   },
   grype: {
     toolId: 'grype',
@@ -666,6 +947,22 @@ const PINNED_SCANNER_SPECS: Record<ScannerToolId, PinnedScannerRunnerSpec> = {
       return { valid: Boolean(obj && Array.isArray(obj.matches)), findingsCount: obj?.matches?.length ?? 0 };
     },
     selfTestFiles: { 'package.json': JSON.stringify({ name: 'selftest', version: '1.0.0' }) },
+    positiveTestFiles: {
+      'package-lock.json': JSON.stringify({
+        name: 'winhood-grype-selftest',
+        version: '1.0.0',
+        lockfileVersion: 3,
+        requires: true,
+        packages: {
+          '': { name: 'winhood-grype-selftest', version: '1.0.0', dependencies: { lodash: '4.17.15' } },
+          'node_modules/lodash': {
+            version: '4.17.15',
+            resolved: 'https://registry.npmjs.org/lodash/-/lodash-4.17.15.tgz',
+          },
+        },
+      }),
+    },
+    minPositiveFindings: 1,
   },
   trivy: {
     toolId: 'trivy',
@@ -680,6 +977,10 @@ const PINNED_SCANNER_SPECS: Record<ScannerToolId, PinnedScannerRunnerSpec> = {
     selfTestFiles: { 'package.json': JSON.stringify({ name: 'selftest', version: '1.0.0' }) },
   },
 };
+
+export function getPinnedScannerSpec(toolId: ScannerToolId): PinnedScannerRunnerSpec {
+  return PINNED_SCANNER_SPECS[toolId];
+}
 
 function detectBinaryVersion(binaryPath: string, versionArgs: string[]): string | null {
   try {
@@ -1066,6 +1367,29 @@ export async function runIsolatedScannerTool(params: {
       const rawOutputSha256 = crypto.createHash('sha256').update(rawOutput, 'utf8').digest('hex');
 
       if (!rawOutput.trim()) {
+        // OSV-Scanner v2 returns exit code 128 when the target workspace legitimately contains
+        // zero supported package lockfiles/manifests (while the offline DB prerequisite is valid).
+        if (
+          params.toolId === 'osv-scanner' &&
+          proc.exitCode === 128 &&
+          /No package sources found/i.test(proc.stderr || '')
+        ) {
+          return {
+            toolId: params.toolId,
+            state: 'COMPLETED' as const,
+            version,
+            exitCode: proc.exitCode,
+            durationMs,
+            outputFormat: spec.outputFormat,
+            outputValidated: true,
+            findingsCount: 0,
+            rawOutputSha256: crypto.createHash('sha256').update('{"results":[]}', 'utf8').digest('hex'),
+            normalizedPayload: { results: [] },
+            limitations: [
+              'Nenhum lockfile ou manifesto de dependências suportado encontrado no workspace analisado.',
+            ],
+          };
+        }
         return {
           toolId: params.toolId,
           state: 'INCONCLUSIVE' as const,
@@ -1123,6 +1447,173 @@ export async function runIsolatedScannerTool(params: {
   return result;
 }
 
+function buildCapabilityRecordBase(
+  catalogEntry: (typeof SCANNER_TOOL_CATALOG)[number],
+  checkedAt: string
+): Omit<
+  ToolCapabilityRecord,
+  | 'installed'
+  | 'version'
+  | 'executionEnvironment'
+  | 'isolationAvailable'
+  | 'executionPerformed'
+  | 'outputValidated'
+  | 'limitations'
+  | 'finalState'
+> {
+  return {
+    toolId: catalogEntry.toolId,
+    displayName: catalogEntry.displayName,
+    purpose: catalogEntry.purpose,
+    category: catalogEntry.category,
+    packagedInDockerWorker: catalogEntry.packagedInDockerWorker,
+    pinnedVersion: catalogEntry.pinnedVersion,
+    requiresOfflineDb: catalogEntry.requiresOfflineDb,
+    requiresOfflineRules: catalogEntry.requiresOfflineRules,
+    remediationHint: catalogEntry.remediationHint,
+    binaryNames: [...catalogEntry.binaryNames],
+    checkedAt,
+  };
+}
+
+function mapProbeFinalState(
+  operational: boolean,
+  probeState: ScannerToolJobOutput['state']
+): ToolCapabilityRecord['finalState'] {
+  if (operational) return 'OPERATIONAL';
+  if (
+    probeState === 'DATABASE_UNAVAILABLE' ||
+    probeState === 'RULES_UNAVAILABLE' ||
+    probeState === 'NOT_CONFIGURED' ||
+    probeState === 'INCONCLUSIVE' ||
+    probeState === 'BLOCKED'
+  ) {
+    return probeState;
+  }
+  return 'EXECUTION_FAILED';
+}
+
+async function runToolPositiveSelfTest(
+  spec: PinnedScannerRunnerSpec,
+  baseWorkspaceDir?: string
+): Promise<{ ok: boolean; limitation?: string }> {
+  if (!spec.positiveTestFiles || (spec.minPositiveFindings ?? 0) <= 0) {
+    return { ok: true };
+  }
+  const minFindings = spec.minPositiveFindings ?? 1;
+  const posRun = await runIsolatedScannerTool({
+    jobId: `selftest-pos-${spec.toolId}`,
+    toolId: spec.toolId,
+    filesMap: spec.positiveTestFiles,
+    timeoutMs: 12_000,
+    baseWorkspaceDir,
+  });
+  if (posRun.state !== 'COMPLETED' || !posRun.outputValidated || posRun.findingsCount < minFindings) {
+    return {
+      ok: false,
+      limitation: `Autoteste positivo falhou para ${spec.toolId} (esperado >= ${minFindings} achado(s), obtido ${posRun.findingsCount}).`,
+    };
+  }
+  if (spec.toolId === 'gitleaks' && posRun.normalizedPayload) {
+    const serializedPos = JSON.stringify(posRun.normalizedPayload);
+    if (serializedPos.includes(['AKIA', 'IOSFODNN7EXAMPLE'].join(''))) {
+      return {
+        ok: false,
+        limitation: 'Falha de redação de segredo no autoteste positivo do Gitleaks.',
+      };
+    }
+  }
+  return { ok: true };
+}
+
+async function probeSingleToolCapability(
+  catalogEntry: (typeof SCANNER_TOOL_CATALOG)[number],
+  isContainerizedWorker: boolean,
+  baseWorkspaceDir?: string
+): Promise<ToolCapabilityRecord> {
+  const spec = PINNED_SCANNER_SPECS[catalogEntry.toolId];
+  const checkedAt = new Date().toISOString();
+  const base = buildCapabilityRecordBase(catalogEntry, checkedAt);
+  const binPath = resolveAllowedBinary(spec.binaryNames);
+
+  if (!binPath) {
+    return {
+      ...base,
+      installed: false,
+      version: null,
+      executionEnvironment: isContainerizedWorker ? 'DOCKER_SCANNER_WORKER' : 'UNAVAILABLE',
+      isolationAvailable: isContainerizedWorker,
+      executionPerformed: false,
+      outputValidated: false,
+      limitations: ['Ferramenta não instalada nesta imagem de worker.'],
+      finalState: 'NOT_INSTALLED',
+    };
+  }
+
+  const version = detectBinaryVersion(binPath, spec.versionArgs);
+  const prereq = checkToolOfflinePrerequisites(catalogEntry.toolId);
+  if (!prereq.ready) {
+    return {
+      ...base,
+      installed: true,
+      version,
+      executionEnvironment: isContainerizedWorker ? 'DOCKER_SCANNER_WORKER' : 'UNAVAILABLE',
+      isolationAvailable: isContainerizedWorker,
+      executionPerformed: false,
+      outputValidated: false,
+      limitations: [prereq.reason || 'Pré-requisito offline ausente.'],
+      finalState: prereq.state || 'NOT_CONFIGURED',
+    };
+  }
+
+  if (!isContainerizedWorker && process.env.WINHOOD_ALLOW_WORKER_SELFTEST_HOST !== 'true') {
+    return {
+      ...base,
+      installed: true,
+      version,
+      executionEnvironment: 'UNAVAILABLE',
+      isolationAvailable: false,
+      executionPerformed: false,
+      outputValidated: false,
+      limitations: [
+        'Binário detectado, porém isolamento de container worker não está ativo; execução bloqueada.',
+      ],
+      finalState: 'BLOCKED',
+    };
+  }
+
+  const probeRun = await runIsolatedScannerTool({
+    jobId: `selftest-neg-${catalogEntry.toolId}`,
+    toolId: catalogEntry.toolId,
+    filesMap: spec.selfTestFiles,
+    timeoutMs: 12_000,
+    baseWorkspaceDir,
+  });
+
+  let operational = probeRun.state === 'COMPLETED' && probeRun.outputValidated;
+  const probeLimitations = [...probeRun.limitations];
+
+  if (operational) {
+    const posOutcome = await runToolPositiveSelfTest(spec, baseWorkspaceDir);
+    if (!posOutcome.ok) {
+      operational = false;
+      if (posOutcome.limitation) probeLimitations.push(posOutcome.limitation);
+    }
+  }
+
+  return {
+    ...base,
+    installed: true,
+    version: probeRun.version || version,
+    executionEnvironment: isContainerizedWorker ? 'DOCKER_SCANNER_WORKER' : 'OS_SANDBOX_SUBPROCESS',
+    isolationAvailable: isContainerizedWorker,
+    executionPerformed: true,
+    outputValidated: operational,
+    limitations: probeLimitations,
+    finalState: mapProbeFinalState(operational, probeRun.state),
+  };
+}
+
 /**
  * Probes every cataloged tool by actually executing it on a minimal ephemeral self-test file.
  * A tool is NEVER marked `OPERATIONAL` solely because its binary exists on PATH or when its
@@ -1134,138 +1625,9 @@ export async function probeVerifiedWorkerCapabilities(
   const isContainerizedWorker =
     process.env.WINHOOD_SCANNER_WORKER_CONTAINER === 'true' || fs.existsSync('/.dockerenv');
   const results: ToolCapabilityRecord[] = [];
-
   for (const catalogEntry of SCANNER_TOOL_CATALOG) {
-    const spec = PINNED_SCANNER_SPECS[catalogEntry.toolId];
-    const binPath = resolveAllowedBinary(spec.binaryNames);
-    const checkedAt = new Date().toISOString();
-
-    if (!binPath) {
-      results.push({
-        toolId: catalogEntry.toolId,
-        displayName: catalogEntry.displayName,
-        purpose: catalogEntry.purpose,
-        binaryNames: [...catalogEntry.binaryNames],
-        installed: false,
-        version: null,
-        executionEnvironment: isContainerizedWorker ? 'DOCKER_SCANNER_WORKER' : 'UNAVAILABLE',
-        isolationAvailable: isContainerizedWorker,
-        executionPerformed: false,
-        outputValidated: false,
-        limitations: ['Ferramenta não instalada nesta imagem de worker.'],
-        finalState: 'NOT_INSTALLED',
-        checkedAt,
-      });
-      continue;
-    }
-
-    const version = detectBinaryVersion(binPath, spec.versionArgs);
-    const prereq = checkToolOfflinePrerequisites(catalogEntry.toolId);
-    if (!prereq.ready) {
-      results.push({
-        toolId: catalogEntry.toolId,
-        displayName: catalogEntry.displayName,
-        purpose: catalogEntry.purpose,
-        binaryNames: [...catalogEntry.binaryNames],
-        installed: true,
-        version,
-        executionEnvironment: isContainerizedWorker ? 'DOCKER_SCANNER_WORKER' : 'UNAVAILABLE',
-        isolationAvailable: isContainerizedWorker,
-        executionPerformed: false,
-        outputValidated: false,
-        limitations: [prereq.reason || 'Pré-requisito offline ausente.'],
-        finalState: prereq.state || 'NOT_CONFIGURED',
-        checkedAt,
-      });
-      continue;
-    }
-
-    if (!isContainerizedWorker && process.env.WINHOOD_ALLOW_WORKER_SELFTEST_HOST !== 'true') {
-      results.push({
-        toolId: catalogEntry.toolId,
-        displayName: catalogEntry.displayName,
-        purpose: catalogEntry.purpose,
-        binaryNames: [...catalogEntry.binaryNames],
-        installed: true,
-        version,
-        executionEnvironment: 'UNAVAILABLE',
-        isolationAvailable: false,
-        executionPerformed: false,
-        outputValidated: false,
-        limitations: [
-          'Binário detectado, porém isolamento de container worker não está ativo; execução bloqueada.',
-        ],
-        finalState: 'BLOCKED',
-        checkedAt,
-      });
-      continue;
-    }
-
-    const probeRun = await runIsolatedScannerTool({
-      jobId: `selftest-neg-${catalogEntry.toolId}`,
-      toolId: catalogEntry.toolId,
-      filesMap: spec.selfTestFiles,
-      timeoutMs: 12_000,
-      baseWorkspaceDir,
-    });
-
-    let operational = probeRun.state === 'COMPLETED' && probeRun.outputValidated;
-    const probeLimitations = [...probeRun.limitations];
-
-    // Positive detection & secret-redaction check for offline-verifiable tools
-    if (operational && spec.positiveTestFiles && (spec.minPositiveFindings ?? 0) > 0) {
-      const posRun = await runIsolatedScannerTool({
-        jobId: `selftest-pos-${catalogEntry.toolId}`,
-        toolId: catalogEntry.toolId,
-        filesMap: spec.positiveTestFiles,
-        timeoutMs: 12_000,
-        baseWorkspaceDir,
-      });
-      if (
-        posRun.state !== 'COMPLETED' ||
-        !posRun.outputValidated ||
-        posRun.findingsCount < (spec.minPositiveFindings ?? 1)
-      ) {
-        operational = false;
-        probeLimitations.push(
-          `Autoteste positivo falhou para ${catalogEntry.toolId} (esperado >= ${spec.minPositiveFindings ?? 1} achado(s), obtido ${posRun.findingsCount}).`
-        );
-      } else if (catalogEntry.toolId === 'gitleaks' && posRun.normalizedPayload) {
-        const serializedPos = JSON.stringify(posRun.normalizedPayload);
-        if (serializedPos.includes(['AKIA', 'IOSFODNN7EXAMPLE'].join(''))) {
-          operational = false;
-          probeLimitations.push('Falha de redação de segredo no autoteste positivo do Gitleaks.');
-        }
-      }
-    }
-
-    const mappedState = operational
-      ? 'OPERATIONAL'
-      : probeRun.state === 'DATABASE_UNAVAILABLE' ||
-          probeRun.state === 'RULES_UNAVAILABLE' ||
-          probeRun.state === 'NOT_CONFIGURED' ||
-          probeRun.state === 'INCONCLUSIVE' ||
-          probeRun.state === 'BLOCKED'
-        ? probeRun.state
-        : 'EXECUTION_FAILED';
-
-    results.push({
-      toolId: catalogEntry.toolId,
-      displayName: catalogEntry.displayName,
-      purpose: catalogEntry.purpose,
-      binaryNames: [...catalogEntry.binaryNames],
-      installed: true,
-      version: probeRun.version || version,
-      executionEnvironment: isContainerizedWorker ? 'DOCKER_SCANNER_WORKER' : 'OS_SANDBOX_SUBPROCESS',
-      isolationAvailable: isContainerizedWorker,
-      executionPerformed: true,
-      outputValidated: operational,
-      limitations: probeLimitations,
-      finalState: mappedState,
-      checkedAt,
-    });
+    results.push(await probeSingleToolCapability(catalogEntry, isContainerizedWorker, baseWorkspaceDir));
   }
-
   return results;
 }
 

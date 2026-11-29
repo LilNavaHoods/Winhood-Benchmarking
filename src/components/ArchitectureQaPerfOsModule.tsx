@@ -1,12 +1,9 @@
 import React, { useState } from 'react';
 import {
-  Activity,
   AlertTriangle,
   CheckCircle2,
   Cpu,
-  Database,
   GitBranch,
-  HardDrive,
   Monitor,
   XCircle,
 } from 'lucide-react';

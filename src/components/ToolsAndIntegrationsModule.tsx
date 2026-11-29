@@ -1,26 +1,15 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { csrfFetch as fetch } from '../utils/csrfFetch';
 import {
-  Activity,
   AlertTriangle,
-  CheckCircle2,
   Cloud,
   Code2,
-  Cpu,
-  Database,
-  GitBranch,
   GitPullRequest,
   HardDrive,
-  Lock,
   Play,
-  Power,
-  RefreshCw,
   Server,
   ShieldCheck,
-  Sliders,
   Terminal,
-  Wrench,
-  XCircle,
 } from 'lucide-react';
 import type {
   GitProviderType,
@@ -90,7 +79,7 @@ export const ToolsAndIntegrationsModule: React.FC<ToolsAndIntegrationsModuleProp
   const [localPort, setLocalPort] = useState<number>(9000);
   const [localToken, setLocalToken] = useState<string>('');
   const [remoteUrl, setRemoteUrl] = useState<string>('');
-  const [remoteName, setRemoteName] = useState<string>('MqrBridge Community Build Remoto');
+  const [remoteName] = useState<string>('MqrBridge Community Build Remoto');
   const [remoteToken, setRemoteToken] = useState<string>('');
 
   // Form state for MqrBridge Cloud
@@ -105,7 +94,7 @@ export const ToolsAndIntegrationsModule: React.FC<ToolsAndIntegrationsModuleProp
 
   // Form state for Remediação Supervisionada
   const [gitarProvider, setGitarProvider] = useState<GitProviderType>('GITHUB');
-  const [gitarApiUrl, setGitarApiUrl] = useState<string>('https://api.gitar.ai/v1');
+  const [gitarApiUrl] = useState<string>('https://api.gitar.ai/v1');
   const [gitarToken, setGitarToken] = useState<string>('');
   const [gitarRepos, setGitarRepos] = useState<string>(
     'corp-sec/vaultcore-internal, open-sec/keesafe-kdbx'

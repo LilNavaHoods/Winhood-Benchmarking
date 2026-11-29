@@ -31,10 +31,13 @@ export const AnalysisProgressHeaderBanner: React.FC<AnalysisProgressHeaderBanner
     }
   }, [activeRun?.progress]);
 
+  const activeRunId = activeRun?.id;
+  const activeRunStatus = activeRun?.status;
+
   // Polling em tempo real se a corrida estiver com status RUNNING
   useEffect(() => {
-    if (!activeRun || activeRun.status !== 'RUNNING') return;
-    const safeRunId = activeRun.id;
+    if (!activeRunId || activeRunStatus !== 'RUNNING') return;
+    const safeRunId = activeRunId;
     if (!/^[a-zA-Z0-9_-]+$/.test(safeRunId)) return;
 
     let cancelled = false;
@@ -80,7 +83,7 @@ export const AnalysisProgressHeaderBanner: React.FC<AnalysisProgressHeaderBanner
       activeController?.abort();
       clearInterval(interval);
     };
-  }, [activeRun?.id, activeRun?.status, onRefresh]);
+  }, [activeRunId, activeRunStatus, onRefresh]);
 
   if (!activeRun || activeRun.status !== 'RUNNING') {
     return null;

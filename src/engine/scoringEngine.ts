@@ -1,7 +1,6 @@
 import crypto from 'node:crypto';
 import type {
   BenchmarkCategoryKey,
-  BenchmarkProfileConfig,
   CategoryEvaluationReason,
   CategoryScoreDetail,
   CleanCodeAttribute,
@@ -14,7 +13,6 @@ import type {
   SbomDocumentBundle,
   ScaVulnerabilityCorrelation,
   SeverityLevel,
-  SoftwareQualityAttribute,
   SoftwareScoreCard,
   VeracityClassification,
 } from '../types/benchmark';
@@ -443,7 +441,6 @@ export function calculateDeterministicScoreCard(
   ).filter((c) => !notApplicableSet.has(c));
   const enabledSet = new Set<BenchmarkCategoryKey>(enabledList);
   const originalWeights = { ...DEFAULT_CATEGORY_WEIGHTS, ...weights };
-  const normalizedWeights = normalizeEnabledCategoryWeights(weights, enabledList);
 
   const isEligibleForScoring =
     input.eligibleForScoring !== false &&
@@ -1698,7 +1695,6 @@ export function calculateDeterministicScoreCard(
   });
 
   const failedConditions = sharedGateEval.failedConditions;
-  const unmeasuredMandatoryConditions = sharedGateEval.unmeasuredMandatoryConditions;
   const qualityGateStatus = sharedGateEval.qualityGateStatus;
   const executiveDecision = sharedGateEval.executiveDecision;
 

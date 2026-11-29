@@ -80,6 +80,7 @@ services:
       GRYPE_DB_CACHE_DIR: /data/scanner-cache/grype
       GRYPE_DB_AUTO_UPDATE: "false"
       WINHOOD_OSV_DB_DIR: /data/scanner-cache/osv
+      OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY: /data/scanner-cache/osv
     cap_drop:
       - ALL
     security_opt:

@@ -16,9 +16,10 @@ import {
   ShieldCheck,
   Download,
 } from 'lucide-react';
-import type { BenchmarkCategoryKey, BenchmarkRun, VisualReportCategoryKey } from '../types/benchmark';
+import type { BenchmarkCategoryKey, BenchmarkRun } from '../types/benchmark';
 import { WinHoodLogo } from './WinHoodLogo';
 import { HairlineAnimatedFigure } from './HairlineAnimatedFigure';
+import { ScannerReadinessPanel } from './ScannerReadinessPanel';
 
 export const CATEGORY_LABELS: Record<BenchmarkCategoryKey, string> = {
   functionality: 'Funcionalidades',
@@ -456,6 +457,12 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
           )}
         </div>
       </div>
+
+      {/* Prontidão Operacional, Onboarding e Scanner Worker Isolado (acima da dobra) */}
+      <ScannerReadinessPanel
+        onNavigate={onNavigate}
+        hasEvaluations={Boolean(data?.hasEvaluations && latestRun)}
+      />
 
       {/* Domínios da Plataforma & Atalhos Operacionais — Estado Real do Backend */}
       <div

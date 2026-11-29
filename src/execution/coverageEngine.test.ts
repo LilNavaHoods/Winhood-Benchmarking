@@ -3,15 +3,12 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createRequire } from 'node:module';
 import esbuild from 'esbuild';
 import {
   OFFICIAL_13_COVERAGE_DOMAINS,
   scanOfficial13DomainsInventory,
   computeThreeWaySeparatedCoverage,
 } from './CoverageDomainInventory';
-
-const require = createRequire(import.meta.url);
 
 async function runMicroproject(
   files: Record<string, string>,

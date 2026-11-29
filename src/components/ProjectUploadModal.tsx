@@ -1,10 +1,8 @@
 import React, { useRef, useState } from 'react';
 import {
-  AlertTriangle,
   CheckCircle2,
   FileCode2,
   FolderArchive,
-  Hash,
   Loader2,
   Plus,
   Trash2,
@@ -23,18 +21,6 @@ async function computeClientSha256(filesMap: Record<string, string>): Promise<st
   const hashArray = Array.from(new Uint8Array(hashBuffer));
   return hashArray.map((b) => b.toString(16).padStart(2, '0')).join('');
 }
-
-const PROJECT_CATEGORIES = [
-  'Gerenciadores de Senhas & Criptografia',
-  'VPN & Segurança de Rede',
-  'Sistemas de Chamados (ITSM)',
-  'Ferramentas de Monitoramento & Observabilidade',
-  'Aplicações Desktop Windows',
-  'Aplicações Web & APIs Corporativas',
-  'Aplicações Mobile',
-  'Ferramentas de Infraestrutura & Cloud',
-  'Engenharia de Software & Segurança',
-];
 
 const IGNORED_UPLOAD_DIRS = /(^|\/)(node_modules|\.git|dist|dist-desktop|build|coverage|\.next|\.nuxt|\.cache|\.vscode|\.idea|out|target|bin|obj|vendor|__pycache__)(\/|$)/i;
 const BINARY_FILE_EXTENSIONS = /\.(png|jpe?g|gif|webp|ico|bmp|tiff|pdf|exe|dll|so|dylib|bin|dat|db|sqlite|sqlite3|woff2?|ttf|eot|otf|mp3|mp4|wav|avi|mov|mkv|pyc|class|jar|war|ear|o|a|lib|pdb|vsix|dmg|iso|tar|gz|7z|rar)$/i;
@@ -76,7 +62,7 @@ export const ProjectUploadModal: React.FC<ProjectUploadModalProps> = ({
   const [qualityGateId, setQualityGateId] = useState('winhood-standard-v2');
   const [evaluateAll12Categories, setEvaluateAll12Categories] = useState(true);
   const [objective, setObjective] = useState('');
-  const [description, setDescription] = useState('');
+  const [description] = useState('');
   const [softwareName, setSoftwareName] = useState('');
   const [softwareVendor, setSoftwareVendor] = useState('Equipe de Engenharia');
   const [softwareVersion, setSoftwareVersion] = useState('1.0.0');

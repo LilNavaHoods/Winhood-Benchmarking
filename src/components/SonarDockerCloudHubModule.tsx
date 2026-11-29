@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { csrfFetch as fetch } from '../utils/csrfFetch';
 import {
   Server,
@@ -12,7 +12,6 @@ import {
   ShieldCheck,
   Play,
   Layers,
-  ArrowRight,
   Monitor,
   HardDrive,
   Zap,
@@ -132,7 +131,7 @@ export const SonarDockerCloudHubModule: React.FC<Props> = ({ onNotify, onRefresh
   // Hardware Acceleration state
   const [hardware, setHardware] = useState<HardwareProfile | null>(null);
   const [loadingHardware, setLoadingHardware] = useState(false);
-  const [savingHardware, setSavingHardware] = useState(false);
+  const [, setSavingHardware] = useState(false);
 
   // Automatic Backend Docker & Quick Analysis state
   const [startingDocker, setStartingDocker] = useState(false);
@@ -468,52 +467,6 @@ export const SonarDockerCloudHubModule: React.FC<Props> = ({ onNotify, onRefresh
     }
   };
 
-  const handleDownloadFormPs1Script = async () => {
-    setExportingPs1Id('form-direct');
-    try {
-      const res = await fetch('/api/sonar/export-ps1-direct', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          platform: profPlatform,
-          serverUrl:
-            profServerUrl.trim() ||
-            (profPlatform === 'SONARCLOUD'
-              ? 'https://sonarcloud.io'
-              : 'http://localhost:9000'),
-          projectKey: profProjectKey.trim(),
-          organization: profOrganization.trim(),
-          token: profToken.trim() || undefined,
-        }),
-      });
-      if (!res.ok) {
-        onNotify('Falha ao gerar script PowerShell (.ps1).', 'error');
-        return;
-      }
-      const blob = await res.blob();
-      const safeKey = (profProjectKey.trim() || 'sonar_project').replace(
-        /[^a-zA-Z0-9._-]/g,
-        '_'
-      );
-      const downloadUrl = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = downloadUrl;
-      a.download = `winhood-mqr-${safeKey}.ps1`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(downloadUrl);
-      onNotify(
-        `Script PowerShell completo winhood-mqr-${safeKey}.ps1 baixado!`,
-        'success'
-      );
-    } catch {
-      onNotify('Erro ao baixar script PowerShell (.ps1).', 'error');
-    } finally {
-      setExportingPs1Id(null);
-    }
-  };
-
   const handleDeleteSavedProject = async (proj: SavedSonarProjectWithVerification) => {
     try {
       const res = await fetch(`/api/sonar/saved-projects/${proj.id}`, {
@@ -533,8 +486,10 @@ export const SonarDockerCloudHubModule: React.FC<Props> = ({ onNotify, onRefresh
     }
   };
 
+  const checkDockerStatusRef = useRef<() => Promise<void>>(async () => {});
+
   useEffect(() => {
-    void checkDockerStatus();
+    void checkDockerStatusRef.current();
     void loadHardwareProfile();
     void loadSavedSonarProjects();
   }, []);
@@ -558,6 +513,7 @@ export const SonarDockerCloudHubModule: React.FC<Props> = ({ onNotify, onRefresh
       setTestingDocker(false);
     }
   };
+  checkDockerStatusRef.current = checkDockerStatus;
 
   const handleAutoStartDocker = async () => {
     setStartingDocker(true);

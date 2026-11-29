@@ -49,10 +49,18 @@ export type ScannerJobAnalysisVerdict =
   | 'FAILED'
   | 'CANCELLED';
 
+export type ScannerToolCategory = 'SAST' | 'SECRETS' | 'SCA' | 'SBOM' | 'LINT';
+
 export interface ToolCapabilityRecord {
   toolId: ScannerToolId;
   displayName: string;
   purpose: string;
+  category?: ScannerToolCategory;
+  packagedInDockerWorker?: boolean;
+  pinnedVersion?: string | null;
+  requiresOfflineDb?: boolean;
+  requiresOfflineRules?: boolean;
+  remediationHint?: string;
   binaryNames: string[];
   installed: boolean;
   version: string | null;
@@ -128,6 +136,13 @@ export interface ScannerToolCatalogSpec {
   toolId: ScannerToolId;
   displayName: string;
   purpose: string;
+  category: ScannerToolCategory;
+  packagedInDockerWorker: boolean;
+  pinnedVersion: string | null;
+  requiresOfflineDb: boolean;
+  requiresOfflineRules: boolean;
+  defaultTimeoutMs: number;
+  remediationHint: string;
   binaryNames: string[];
   outputFormat: 'SARIF' | 'JSON';
   expectedExtensions: string[];
@@ -138,6 +153,13 @@ export const SCANNER_TOOL_CATALOG: readonly ScannerToolCatalogSpec[] = [
     toolId: 'semgrep',
     displayName: 'Semgrep / Opengrep',
     purpose: 'SAST (Multi-language semantic rules)',
+    category: 'SAST',
+    packagedInDockerWorker: true,
+    pinnedVersion: '1.109.0',
+    requiresOfflineDb: false,
+    requiresOfflineRules: true,
+    defaultTimeoutMs: 60_000,
+    remediationHint: 'Verifique WINHOOD_SEMGREP_RULES_DIR (/opt/winhood-scanner-rules) e reconstrua winhood-scanner-worker.',
     binaryNames: ['semgrep', 'opengrep'],
     outputFormat: 'JSON',
     expectedExtensions: ['.ts', '.tsx', '.js', '.jsx', '.py', '.java', '.go', '.cs', '.rs'],
@@ -146,6 +168,13 @@ export const SCANNER_TOOL_CATALOG: readonly ScannerToolCatalogSpec[] = [
     toolId: 'codeql',
     displayName: 'CodeQL CLI',
     purpose: 'Semantic Taint & Dataflow Analysis',
+    category: 'SAST',
+    packagedInDockerWorker: false,
+    pinnedVersion: null,
+    requiresOfflineDb: false,
+    requiresOfflineRules: true,
+    defaultTimeoutMs: 120_000,
+    remediationHint: 'Ferramenta opcional não empacotada na imagem padrão; instale em imagem customizada se necessário.',
     binaryNames: ['codeql'],
     outputFormat: 'SARIF',
     expectedExtensions: ['.ts', '.tsx', '.js', '.jsx', '.py', '.java', '.go', '.cs'],
@@ -154,6 +183,13 @@ export const SCANNER_TOOL_CATALOG: readonly ScannerToolCatalogSpec[] = [
     toolId: 'gitleaks',
     displayName: 'Gitleaks',
     purpose: 'Secrets Detection',
+    category: 'SECRETS',
+    packagedInDockerWorker: true,
+    pinnedVersion: '8.24.0',
+    requiresOfflineDb: false,
+    requiresOfflineRules: false,
+    defaultTimeoutMs: 45_000,
+    remediationHint: 'Reconstrua a imagem winhood-scanner-worker para restaurar o binário Gitleaks verificado por SHA-256.',
     binaryNames: ['gitleaks'],
     outputFormat: 'JSON',
     expectedExtensions: ['*'],
@@ -162,6 +198,13 @@ export const SCANNER_TOOL_CATALOG: readonly ScannerToolCatalogSpec[] = [
     toolId: 'eslint',
     displayName: 'ESLint',
     purpose: 'JavaScript / TypeScript Quality & Security',
+    category: 'LINT',
+    packagedInDockerWorker: true,
+    pinnedVersion: '10.15.0',
+    requiresOfflineDb: false,
+    requiresOfflineRules: true,
+    defaultTimeoutMs: 45_000,
+    remediationHint: 'Verifique WINHOOD_ESLINT_CONFIG_PATH (/opt/winhood-scanner-rules/eslint.config.mjs).',
     binaryNames: ['eslint'],
     outputFormat: 'JSON',
     expectedExtensions: ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs'],
@@ -170,6 +213,13 @@ export const SCANNER_TOOL_CATALOG: readonly ScannerToolCatalogSpec[] = [
     toolId: 'ruff',
     displayName: 'Ruff',
     purpose: 'Python Quality & Lint',
+    category: 'LINT',
+    packagedInDockerWorker: true,
+    pinnedVersion: '0.9.6',
+    requiresOfflineDb: false,
+    requiresOfflineRules: false,
+    defaultTimeoutMs: 45_000,
+    remediationHint: 'Reconstrua winhood-scanner-worker para restaurar /opt/winhood-pytools/bin/ruff.',
     binaryNames: ['ruff'],
     outputFormat: 'JSON',
     expectedExtensions: ['.py'],
@@ -178,6 +228,13 @@ export const SCANNER_TOOL_CATALOG: readonly ScannerToolCatalogSpec[] = [
     toolId: 'bandit',
     displayName: 'Bandit',
     purpose: 'Python SAST Security',
+    category: 'SAST',
+    packagedInDockerWorker: true,
+    pinnedVersion: '1.8.3',
+    requiresOfflineDb: false,
+    requiresOfflineRules: false,
+    defaultTimeoutMs: 45_000,
+    remediationHint: 'Reconstrua winhood-scanner-worker para restaurar /opt/winhood-pytools/bin/bandit.',
     binaryNames: ['bandit'],
     outputFormat: 'JSON',
     expectedExtensions: ['.py'],
@@ -186,6 +243,13 @@ export const SCANNER_TOOL_CATALOG: readonly ScannerToolCatalogSpec[] = [
     toolId: 'roslyn',
     displayName: 'Roslyn Analyzers (.NET)',
     purpose: '.NET / C# Static Analysis',
+    category: 'SAST',
+    packagedInDockerWorker: false,
+    pinnedVersion: null,
+    requiresOfflineDb: false,
+    requiresOfflineRules: false,
+    defaultTimeoutMs: 90_000,
+    remediationHint: 'Ferramenta opcional não empacotada na imagem padrão (.NET SDK externo).',
     binaryNames: ['dotnet'],
     outputFormat: 'SARIF',
     expectedExtensions: ['.cs', '.csproj'],
@@ -194,6 +258,13 @@ export const SCANNER_TOOL_CATALOG: readonly ScannerToolCatalogSpec[] = [
     toolId: 'spotbugs',
     displayName: 'SpotBugs',
     purpose: 'Java Security & Bug Analysis',
+    category: 'SAST',
+    packagedInDockerWorker: false,
+    pinnedVersion: null,
+    requiresOfflineDb: false,
+    requiresOfflineRules: false,
+    defaultTimeoutMs: 90_000,
+    remediationHint: 'Ferramenta opcional não empacotada na imagem padrão (JDK/SpotBugs externo).',
     binaryNames: ['spotbugs'],
     outputFormat: 'SARIF',
     expectedExtensions: ['.java'],
@@ -202,6 +273,13 @@ export const SCANNER_TOOL_CATALOG: readonly ScannerToolCatalogSpec[] = [
     toolId: 'checkstyle',
     displayName: 'Checkstyle',
     purpose: 'Java Code Quality & Style',
+    category: 'LINT',
+    packagedInDockerWorker: false,
+    pinnedVersion: null,
+    requiresOfflineDb: false,
+    requiresOfflineRules: true,
+    defaultTimeoutMs: 60_000,
+    remediationHint: 'Ferramenta opcional não empacotada na imagem padrão (Checkstyle externo).',
     binaryNames: ['checkstyle'],
     outputFormat: 'SARIF',
     expectedExtensions: ['.java'],
@@ -210,14 +288,38 @@ export const SCANNER_TOOL_CATALOG: readonly ScannerToolCatalogSpec[] = [
     toolId: 'osv-scanner',
     displayName: 'OSV-Scanner',
     purpose: 'SCA Dependency Vulnerability Scanning',
+    category: 'SCA',
+    packagedInDockerWorker: true,
+    pinnedVersion: '2.7.1',
+    requiresOfflineDb: true,
+    requiresOfflineRules: false,
+    defaultTimeoutMs: 60_000,
+    remediationHint: 'Execute ./scripts/docker-update-scanner-dbs.sh (ou .\\scripts\\docker-update-scanner-dbs.ps1) para baixar/atualizar a base offline OSV.',
     binaryNames: ['osv-scanner'],
     outputFormat: 'JSON',
-    expectedExtensions: ['package-lock.json', 'requirements.txt', 'go.mod', 'Cargo.lock', 'pom.xml'],
+    expectedExtensions: [
+      'package-lock.json',
+      'yarn.lock',
+      'pnpm-lock.yaml',
+      'bun.lock',
+      'requirements.txt',
+      'go.mod',
+      'Cargo.lock',
+      'pom.xml',
+      'packages.lock.json',
+    ],
   },
   {
     toolId: 'syft',
     displayName: 'Syft',
     purpose: 'SBOM Generation (CycloneDX / SPDX)',
+    category: 'SBOM',
+    packagedInDockerWorker: true,
+    pinnedVersion: '1.20.0',
+    requiresOfflineDb: false,
+    requiresOfflineRules: false,
+    defaultTimeoutMs: 60_000,
+    remediationHint: 'Reconstrua winhood-scanner-worker para restaurar o binário Syft verificado por SHA-256.',
     binaryNames: ['syft'],
     outputFormat: 'JSON',
     expectedExtensions: ['*'],
@@ -226,6 +328,13 @@ export const SCANNER_TOOL_CATALOG: readonly ScannerToolCatalogSpec[] = [
     toolId: 'grype',
     displayName: 'Grype',
     purpose: 'SBOM & Dependency Vulnerability Matching',
+    category: 'SCA',
+    packagedInDockerWorker: true,
+    pinnedVersion: '0.89.0',
+    requiresOfflineDb: true,
+    requiresOfflineRules: false,
+    defaultTimeoutMs: 60_000,
+    remediationHint: 'Execute ./scripts/docker-update-scanner-dbs.sh (ou .\\scripts\\docker-update-scanner-dbs.ps1) para baixar/atualizar a base offline do Grype.',
     binaryNames: ['grype'],
     outputFormat: 'JSON',
     expectedExtensions: ['*'],
@@ -234,6 +343,13 @@ export const SCANNER_TOOL_CATALOG: readonly ScannerToolCatalogSpec[] = [
     toolId: 'trivy',
     displayName: 'Trivy',
     purpose: 'SCA / IaC / Container Misconfiguration Scanning',
+    category: 'SCA',
+    packagedInDockerWorker: false,
+    pinnedVersion: null,
+    requiresOfflineDb: true,
+    requiresOfflineRules: false,
+    defaultTimeoutMs: 60_000,
+    remediationHint: 'Ferramenta opcional não empacotada na imagem padrão.',
     binaryNames: ['trivy'],
     outputFormat: 'JSON',
     expectedExtensions: ['*'],
@@ -582,6 +698,12 @@ export class ScannerJobOrchestrator {
       toolId: spec.toolId,
       displayName: spec.displayName,
       purpose: spec.purpose,
+      category: spec.category,
+      packagedInDockerWorker: spec.packagedInDockerWorker,
+      pinnedVersion: spec.pinnedVersion,
+      requiresOfflineDb: spec.requiresOfflineDb,
+      requiresOfflineRules: spec.requiresOfflineRules,
+      remediationHint: spec.remediationHint,
       binaryNames: [...spec.binaryNames],
       installed: false,
       version: null,

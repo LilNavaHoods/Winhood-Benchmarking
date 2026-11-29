@@ -2,11 +2,8 @@ import React, { useMemo, useState } from 'react';
 import {
   AlertOctagon,
   AlertTriangle,
-  ArrowRight,
   Calculator,
-  CheckCircle2,
   Clock,
-  Code2,
   FileCode,
   GitCommit,
   Hash,
@@ -44,7 +41,7 @@ export const FindingsAndDevSecOpsModule: React.FC<FindingsAndDevSecOpsModuleProp
   const [triageLoadingId, setTriageLoadingId] = useState<string | null>(null);
   const [simulatedFixedIds, setSimulatedFixedIds] = useState<Set<string>>(() => new Set());
 
-  const findings = latestRun?.findings || [];
+  const findings = useMemo(() => latestRun?.findings ?? [], [latestRun?.findings]);
 
   const statusCounters = useMemo(() => {
     const activeOpen = findings.filter(
@@ -588,29 +585,30 @@ export const FindingsAndDevSecOpsModule: React.FC<FindingsAndDevSecOpsModuleProp
               </button>
             </div>
 
-            <div className="grid grid-cols-3 sm:grid-cols-6 gap-2.5 mt-4 text-xs font-mono tabular-nums">
-              <div>
-                <div className="text-slate-400 font-sans text-[11px]">Críticas</div>
+            <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-3 mt-4 text-xs font-mono tabular-nums">
+              <div className="min-w-0">
+                <div className="text-slate-400 font-sans text-[11px] truncate">Críticas</div>
                 <div className="font-bold text-rose-500 text-sm">{sc.metricsSummary.criticalVulns}</div>
               </div>
-              <div>
-                <div className="text-slate-400 font-sans text-[11px]">Segredos</div>
+              <div className="min-w-0">
+                <div className="text-slate-400 font-sans text-[11px] truncate">Segredos</div>
                 <div className="font-bold text-rose-500 text-sm">{sc.metricsSummary.secretsExposed}</div>
               </div>
-              <div>
-                <div className="text-slate-400 font-sans text-[11px]">Bugs</div>
+              <div className="min-w-0">
+                <div className="text-slate-400 font-sans text-[11px] truncate">Bugs</div>
                 <div className="font-bold text-amber-500 text-sm">{sc.metricsSummary.bugs}</div>
               </div>
-              <div>
-                <div className="text-slate-400 font-sans text-[11px]">Code Smells</div>
+              <div className="min-w-0">
+                <div className="text-slate-400 font-sans text-[11px] truncate">Code Smells</div>
                 <div className="font-bold text-slate-900 dark:text-slate-100 text-sm">
                   {sc.metricsSummary.codeSmells}
                 </div>
               </div>
-              <div>
-                <div className="text-slate-400 font-sans text-[11px]">Quality Gate</div>
+              <div className="min-w-0">
+                <div className="text-slate-400 font-sans text-[11px] truncate">Quality Gate</div>
                 <div
-                  className={`font-bold text-sm ${
+                  title={sc.qualityGate?.status || 'N/A'}
+                  className={`font-bold text-xs leading-5 truncate ${
                     sc.qualityGate?.status === 'PASSED'
                       ? 'text-emerald-500'
                       : sc.qualityGate?.status === 'WARN'
@@ -621,8 +619,8 @@ export const FindingsAndDevSecOpsModule: React.FC<FindingsAndDevSecOpsModuleProp
                   {sc.qualityGate?.status || 'N/A'}
                 </div>
               </div>
-              <div>
-                <div className="text-slate-400 font-sans text-[11px]">Dívida Técnica</div>
+              <div className="min-w-0">
+                <div className="text-slate-400 font-sans text-[11px] truncate">Dívida Técnica</div>
                 <div className="font-bold text-slate-900 dark:text-slate-100 text-sm">
                   {sc.metricsSummary.technicalDebtMinutes}m
                 </div>

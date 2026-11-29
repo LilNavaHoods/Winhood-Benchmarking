@@ -16,10 +16,10 @@
 | 2 | **Bandit** | SAST Python | `1.8.3` | Pip versão pinada em venv isolado | Nativo offline | `OPERATIONAL` |
 | 3 | **Semgrep** | SAST multi-linguagem | `1.109.0` | Pip versão pinada em venv isolado | Regras embarcadas `/opt/winhood-scanner-rules/winhood-core.yaml`, `--disable-version-check`, `tmpfs` em `/home/winhood/.semgrep` e `/home/winhood/.cache` | `OPERATIONAL` |
 | 4 | **Gitleaks** | Detecção de segredos | `8.24.0` | `curl --proto '=https' --tlsv1.2 -fsSL` + `sha256sum -c` | Execução com `--redact` + redação defensiva de payloads (`redactScannerPayloadSecrets`) | `OPERATIONAL` |
-| 5 | **ESLint** | Qualidade / Segurança JS & TS | `9.21.0` | Instalação npm pinada (`ARG ESLINT_VERSION=9.21.0`) | Config flat embarcada zero-dependência `/opt/winhood-scanner-rules/eslint.config.mjs` (`WINHOOD_ESLINT_CONFIG_PATH`) | `OPERATIONAL` |
-| 6 | **Syft** | Geração de SBOM (CycloneDX) | `1.20.0` | `curl --proto '=https' --tlsv1.2 -fsSL` + `sha256sum -c` | Nativo offline | `OPERATIONAL` |
-| 7 | **Grype** | Correlação SCA offline | `0.89.0` | `curl --proto '=https' --tlsv1.2 -fsSL` + `sha256sum -c` | Exige cache offline íntegro em `/data/scanner-cache/grype` (`:ro`) com `manifest.json` (SHA-256 + TTL) | `DATABASE_UNAVAILABLE` até rodar `docker-update-scanner-dbs` |
-| 8 | **OSV-Scanner** | SCA em lockfiles offline | `1.9.2` | `curl --proto '=https' --tlsv1.2 -fsSL` + `sha256sum -c` | Exige cache offline íntegro em `/data/scanner-cache/osv` (`:ro`) com `manifest.json` (SHA-256 + TTL) | `DATABASE_UNAVAILABLE` até rodar `docker-update-scanner-dbs` |
+| 5 | **ESLint** | Qualidade / Segurança JS & TS | `10.15.0` | Instalação npm pinada (`ARG ESLINT_VERSION=10.15.0`) | Config flat embarcada zero-dependência `/opt/winhood-scanner-rules/eslint.config.mjs` (`WINHOOD_ESLINT_CONFIG_PATH`) | `OPERATIONAL` |
+| 6 | **Syft** | Geração de SBOM (CycloneDX) | `1.20.0` | `curl --proto '=https' --tlsv1.2 -fsSL` + `sha256sum -c` (`amd64`/`arm64`) | Nativo offline | `OPERATIONAL` |
+| 7 | **Grype** | Correlação SCA offline | `0.89.0` | `curl --proto '=https' --tlsv1.2 -fsSL` + `sha256sum -c` (`amd64`/`arm64`) | Exige cache offline íntegro em `/data/scanner-cache/grype` (`:ro`) com `manifest.json` (SHA-256 + TTL) | `OPERATIONAL` após bootstrap automático (ou `DATABASE_UNAVAILABLE` sem cache) |
+| 8 | **OSV-Scanner** | SCA em lockfiles offline | `2.7.1` | `curl --proto '=https' --tlsv1.2 -fsSL` + `sha256sum -c` (`osv-scanner_SHA256SUMS`, `amd64`/`arm64`) | Exige cache offline íntegro em `/data/scanner-cache/osv/osv-scalibr` (`:ro`, `OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY`) com `manifest.json` (SHA-256 + TTL) | `OPERATIONAL` após bootstrap automático (ou `DATABASE_UNAVAILABLE` sem cache) |
 
 ### B. 5 Ferramentas Externas Opcionais (Não Empacotadas na Imagem Slim)
 
@@ -41,10 +41,10 @@
 2. **Montagem Somente Leitura do Cache Offline:**
    - `winhood_scanner_cache:/data/scanner-cache:ro` garante que jobs de análise nunca possam alterar ou envenenar as bases de vulnerabilidades durante a execução.
 3. **Atualização Atômica Fora de Banda (Grype + OSV-Scanner):**
-   - `scripts/docker-update-scanner-dbs.sh` e `scripts/docker-update-scanner-dbs.ps1` atualizam tanto a base do **Grype** quanto os arquivos oficiais do **OSV-Scanner** (`npm`, `PyPI`, `Go`, `Maven`, `NuGet`, `crates.io` via `https://osv-vulnerabilities.storage.googleapis.com/<ecossistema>/all.zip`).
+   - `scripts/docker-update-scanner-dbs.sh` e `scripts/docker-update-scanner-dbs.ps1` atualizam tanto a base do **Grype** quanto os arquivos oficiais do **OSV-Scanner v2.7.1** (`osv-scalibr/<ecossistema>/all.zip` para `npm`, `PyPI`, `Go`, `Maven`, `NuGet`, `crates.io` via `https://osv-vulnerabilities.storage.googleapis.com/<ecossistema>/all.zip`), com resolução dinâmica do volume Docker Compose, `--check-only`/`-CheckOnly`, auto-teste offline pré-swap e rollback automático em falha.
    - Cada arquivo ZIP é validado com `python3 -m zipfile -t`, recebe hash `SHA-256` gravado em `manifest.json` (junto com `tool`, `updatedAt` e `expiresAt`), e só então é promovido por substituição atômica para o diretório ativo.
 4. **Validação Estrita de Integridade e Validade (`validateOfflineDbManifest`):**
-   - Antes de executar Grype ou OSV-Scanner, o worker valida a existência do `manifest.json`, correspondência do campo `tool`, validade temporal (`expiresAt > now`) e hash `SHA-256` de cada artefato listado.
+   - Antes de executar Grype ou OSV-Scanner, o worker valida a existência do `manifest.json`, correspondência do campo `tool`, validade temporal (`expiresAt > now`), prevenção contra path traversal e hash `SHA-256` de cada artefato listado (17 códigos de erro estruturados).
    - Em caso de ausência, adulteração ou expiração, retorna explicitamente `DATABASE_UNAVAILABLE` (nunca `0 vulnerabilidades`).
 5. **Prevenção de Vazamento de Segredos em Payloads:**
    - Gitleaks executa sempre com `--redact`.
@@ -56,7 +56,9 @@
 
 ## 3. Evidências de Testes de Regressão
 
-- `src/security/remediationP0P1.test.ts` — **Teste 13 (`ScannerWorker-Hardening`)**: valida `buildSanitizedScannerEnv`, existência da config offline do ESLint, aprovação de `manifest.json` válido, rejeição de manifesto adulterado (SHA-256 divergente) e expirado (TTL vencido), e redação de segredos/blocos PEM no payload do Gitleaks (**`PASS`**).
-- `src/security/backendHardening.test.ts` — validações estruturais de `Dockerfile`, `Dockerfile.scanner-worker`, `docker-compose.yml` e `scripts/docker-update-scanner-dbs.sh` (**`PASS`**).
+- `node scripts/verify-scanner-assets.mjs` — **12/12 assets oficiais de release** (Gitleaks `8.24.0`, OSV-Scanner `2.7.1` + `osv-scanner_SHA256SUMS`, Syft `1.20.0`, Grype `0.89.0` para `amd64` e `arm64`) verificados ao vivo via HTTP 200 (**`PASS`**).
+- `src/worker/scannersValidation.test.ts` — valida alinhamento de `SCANNER_TOOL_CATALOG` com `Dockerfile.scanner-worker`, parsers positivos/negativos/malformados de todos os 8 scanners, execução real ao vivo do **ESLint `10.15.0`** via `runIsolatedScannerTool`, kill real de process-group em timeout, sintaxe/espaços em scripts Bash, 9 ecossistemas SCA/SBOM (CycloneDX 1.5/1.7 & SPDX 2.3/3.0.1 + SARIF 2.1.0) e `validateOfflineDbManifest` para `osv-scalibr` (**`PASS`**).
+- `src/security/remediationP0P1.test.ts` — **Teste 13 (`ScannerWorker-Hardening`)**: valida `buildSanitizedScannerEnv`, config offline do ESLint, aprovação de `manifest.json` válido, rejeição de manifesto adulterado/expirado e redação de segredos/blocos PEM no Gitleaks (**`PASS`**).
+- `src/security/backendHardening.test.ts` — validações estruturais de `Dockerfile`, `Dockerfile.scanner-worker`, `docker-compose.yml` e scripts Docker/PowerShell (**`PASS`**).
 - `bash -n scripts/docker-up.sh scripts/docker-down.sh scripts/docker-update-scanner-dbs.sh` (**`PASS`**).
 - Execução real dos 8 scanners dentro do container `winhood-scanner-worker`: **`NOT_EXECUTED`** neste sandbox (requer host com Docker Engine / Docker Desktop).

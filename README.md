@@ -173,8 +173,10 @@ Se você ainda não possui o Docker instalado, expanda o guia do seu sistema ope
 | Operação | Linux / macOS | Windows (PowerShell) |
 | :--- | :--- | :--- |
 | **Iniciar rápido (sem rebuild)** | `./scripts/docker-up.sh --no-build` | `.\scripts\docker-up.ps1 -NoBuild` |
+| **Iniciar sem atualizar bases SCA** | `./scripts/docker-up.sh --skip-db-update` | `.\scripts\docker-up.ps1 -SkipDbUpdate` |
 | **Subir com SonarQube local (`:9000`)** | `./scripts/docker-up.sh --with-sonar` | `.\scripts\docker-up.ps1 -WithSonar` |
 | **Atualizar bases offline (Grype + OSV-Scanner)** | `./scripts/docker-update-scanner-dbs.sh` | `.\scripts\docker-update-scanner-dbs.ps1` |
+| **Verificar integridade das bases offline** | `./scripts/docker-update-scanner-dbs.sh --check-only` | `.\scripts\docker-update-scanner-dbs.ps1 -CheckOnly` |
 | **Status e healthchecks** | `docker compose ps` | `docker compose ps` |
 | **Logs em tempo real** | `docker compose logs -f` | `docker compose logs -f` |
 | **Encerrar preservando dados** | `./scripts/docker-down.sh` | `.\scripts\docker-down.ps1` |
@@ -274,10 +276,10 @@ flowchart LR
 | **Bandit** | SAST Python | `1.8.3` | Incluído (`winhood-scanner-worker`) | `OPERATIONAL` |
 | **Semgrep** | SAST multi-linguagem offline | `1.109.0` | Incluído (`winhood-scanner-worker`) | `OPERATIONAL` (regras `winhood-core.yaml`) |
 | **Gitleaks** | Detecção de segredos (`--redact`) | `8.24.0` | Incluído (`winhood-scanner-worker`) | `OPERATIONAL` |
-| **ESLint** | Qualidade e segurança JS/TS offline | `9.21.0` | Incluído (`winhood-scanner-worker`) | `OPERATIONAL` (`eslint.config.mjs` embarcado) |
+| **ESLint** | Qualidade e segurança JS/TS offline | `10.15.0` | Incluído (`winhood-scanner-worker`) | `OPERATIONAL` (`eslint.config.mjs` embarcado) |
 | **Syft** | Geração de SBOM CycloneDX | `1.20.0` | Incluído (`winhood-scanner-worker`) | `OPERATIONAL` |
-| **Grype** | Correlação SCA offline | `0.89.0` | Incluído (`winhood-scanner-worker`) | `DATABASE_UNAVAILABLE` até rodar `docker-update-scanner-dbs` |
-| **OSV-Scanner** | SCA em lockfiles offline | `1.9.2` | Incluído (`winhood-scanner-worker`) | `DATABASE_UNAVAILABLE` até rodar `docker-update-scanner-dbs` |
+| **Grype** | Correlação SCA offline | `0.89.0` | Incluído (`winhood-scanner-worker`) | `OPERATIONAL` após bootstrap automático (ou `DATABASE_UNAVAILABLE` se `--skip-db-update`) |
+| **OSV-Scanner** | SCA em lockfiles offline | `2.7.1` | Incluído (`winhood-scanner-worker`) | `OPERATIONAL` após bootstrap automático (ou `DATABASE_UNAVAILABLE` se `--skip-db-update`) |
 | **CodeQL / Roslyn / SpotBugs / Checkstyle / Trivy** | Scanners externos opcionais | — | Não incluídos na imagem padrão | `NOT_INSTALLED` (importação via SARIF 2.1.0) |
 
 > **Regra de honestidade operacional:** Ferramentas em `NOT_INSTALLED`, `DATABASE_UNAVAILABLE`, `RULES_UNAVAILABLE` ou `BLOCKED` produzem `analysisVerdict: "INCONCLUSIVE"` (ou `"PARTIAL"` / `"BLOCKED"`) e **nunca** são convertidas em "0 vulnerabilidades".
@@ -328,9 +330,11 @@ Detalhes completos em [`LIMITATIONS_AND_BIAS.md`](./LIMITATIONS_AND_BIAS.md) e [
 
 | Documento | Conteúdo |
 | :--- | :--- |
+| [`RELEASE_READINESS_REPORT.md`](./RELEASE_READINESS_REPORT.md) | Relatório consolidado de prontidão para release (4 módulos, evidências reais e itens `NOT_EXECUTED`) |
 | [`DOCKER_LOCAL_WEB.md`](./DOCKER_LOCAL_WEB.md) | Topologia Docker, volumes, healthchecks e validação E2E |
 | [`SCANNER_CAPABILITIES_REPORT.md`](./SCANNER_CAPABILITIES_REPORT.md) | Matriz de scanners empacotados vs opcionais, offline DBs e self-tests |
 | [`AUDIT_REMEDIATION_REPORT.md`](./AUDIT_REMEDIATION_REPORT.md) | Relatório consolidado de remediação técnica, segurança e confiabilidade |
+| [`COVERAGE_VALIDATION_REPORT.md`](./COVERAGE_VALIDATION_REPORT.md) | Validação de cobertura real `c8` nos 13 domínios oficiais |
 | [`SONARCLOUD_REMEDIATION_REPORT.md`](./SONARCLOUD_REMEDIATION_REPORT.md) | Remediação dos apontamentos SonarCloud, cobertura LCOV e duplicação |
 | [`CI_VALIDATION_REPORT.md`](./CI_VALIDATION_REPORT.md) | Diagnóstico e validação dos workflows de CI/CD |
 | [`ARCHITECTURE.md`](./ARCHITECTURE.md) | Arquitetura de backend, analisadores, storage e worker |

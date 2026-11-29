@@ -35,21 +35,23 @@
 
 | Passo Equivalente de CI | Comando Executado | Estado | Resultado Exato |
 |---|---|---|---|
-| Browser import guard | `npm run check:browser-imports` | **`PASS`** | 38 módulos verificados, `0` imports proibidos |
+| Browser import guard | `npm run check:browser-imports` + `npm run test:browser-imports` | **`PASS`** | 39 módulos verificados (37 entry points), `0` imports proibidos, `5/5` testes aprovados |
 | TypeScript check | `npm run typecheck` | **`PASS`** | `tsc --noEmit` exit `0` (`0` erros) |
-| ESLint | `npm run lint` | **`PASS`** | `0` erros (`350` warnings não bloqueantes) |
-| Client build | `npm run build` | **`PASS`** | Vite `v8.3.8` (`dist/`, 1.693 módulos) |
-| Server + Worker build | `npm run build:server` | **`PASS`** | `dist-server/server.mjs` + `dist-server/scanner-worker.mjs` |
+| ESLint (budget anti-regressão) | `npm run lint` (`eslint . --max-warnings 252`) | **`PASS`** | `0` erros, `252` warnings (reduzido de `349`; `0` `no-unused-vars`, `0` `react-hooks/exhaustive-deps`) |
+| Client build | `npm run build` | **`PASS`** | Vite `v8.3.8` (`dist/`, `1.694` módulos) |
+| Server + Worker build | `npm run build:server` | **`PASS`** | `dist-server/server.mjs` (`1738.3 KB`) + `dist-server/scanner-worker.mjs` (`167.7 KB`) |
 | Security suite | `npm run test:security` | **`PASS`** | **43 / 43** passed (`0` failed) |
 | Golden dataset suite | `npm run test:golden` | **`PASS`** | **7 / 7** passed (`0` failed) |
 | MQR suite | `npm run test:mqr` | **`PASS`** | **6 / 6** passed (`0` failed) |
-| Desktop suite | `npm run test:desktop` | **`PASS`** | **8 / 8** passed (`0` failed) |
-| Full suite + V8 Coverage + LCOV | `npm run test:coverage` | **`PASS`** | **167 / 167** passed; núcleo `89.02% L / 94.77% F / 94.98% B`; 13 domínios `72.44% L`; `lcov.info`, `coverage-summary.json` e `index.html` válidos com `^SF:src/` |
+| Full suite + V8 Coverage + LCOV | `npm run test:coverage` | **`PASS`** | **175 / 175** passed; **13/13 domínios oficiais aprovados** (`85.38% L / 84.30% F / 89.61% B`); núcleo `88.90% L / 94.77% F / 95.00% B`; `lcov.info`, `coverage-summary.json` e `index.html` válidos com `^SF:src/` |
 | NPM Audit Governance | `node scripts/verify-npm-audit.mjs` | **`PASS`** | `ZERO_VULNERABILITIES` (`0` Critical/High/Moderate/Low) |
-| Positioning Check | `node scripts/verify-independent-positioning.mjs` | **`PASS`** | `161` arquivos, `5/5` self-tests, `0` violações |
-| Local-Web E2E (self-hosted) | `node scripts/verify-docker-local-web.mjs --self-hosted` | **`PASS`** | Exit code `0` |
-| Shell script syntax | `bash -n scripts/docker-up.sh scripts/docker-down.sh scripts/docker-update-scanner-dbs.sh` | **`PASS`** | Exit code `0` |
-| WinHood CLI Self-Audit | `./node_modules/.bin/tsx cli/winhood-cli.ts analyze --path ./src --name WinHoodSelfAudit` | **`PASS`** | **`APPROVED`** (`exit=0`, `5/5` condições) |
+| Positioning Check | `node scripts/verify-independent-positioning.mjs` | **`PASS`** | `164` arquivos, `5/5` self-tests, `0` violações |
+| Scanner Release Assets Check | `node scripts/verify-scanner-assets.mjs` | **`PASS`** | `12/12` assets de release (`amd64` + `arm64` + SHA-256) HTTP 200 |
+| Markdown Links Integrity | `node scripts/verify-doc-links.mjs` | **`PASS`** | `40` links internos em `56` arquivos Markdown, `0` quebrados |
+| CI Causal Summary Self-Test | `node scripts/ci-summary.mjs --self-test` | **`PASS`** | `7/7` cenários verificados |
+| Local-Web E2E (self-hosted) | `node scripts/verify-docker-local-web.mjs --self-hosted` | **`PASS`** | **10 / 10** checks aprovados (SPA, Health, Local-First, ZIP/Traversal/Bomb, CORS, SSRF, Exports JSON/HTML/SARIF/SBOM, Encrypted Storage, Worker 401/Job, Restart Persistence) |
+| Shell script syntax | `bash -n scripts/docker-up.sh scripts/docker-down.sh scripts/docker-update-scanner-dbs.sh` | **`PASS`** | Exit code `0` (`LF` verificado) |
+| WinHood CLI Self-Audit & Determinism | `cli/winhood-cli.ts analyze --path ./src` + `--deterministic` x2 | **`PASS`** | **`APPROVED`** (`exit=0`) e saída bit-a-bit idêntica (`49.147` bytes) |
 | `docker compose config -q` & `docker-e2e` job | Requer daemon Docker | **`NOT_EXECUTED`** | `docker` não instalado neste sandbox |
 | GitHub Actions `build.yml` + SonarCloud Scan | Requer push + `SONAR_TOKEN` | **`NOT_EXECUTED`** | Aguarda push para `main` |
 

@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { csrfFetch as fetch } from '../utils/csrfFetch';
 import {
-  AlertTriangle,
   CheckCircle2,
   Database,
   Download,
@@ -1696,16 +1695,16 @@ export const ReferenceIntelligenceModule: React.FC<ReferenceIntelligenceModulePr
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px]">
                       <div>
-                        HMAC-SHA256: {keyVerificationResult.checks.hmacSha256SelfTest ? 'OK' : 'FALHA'} (
-                        {keyVerificationResult.hmacKeyId})
+                        HMAC-SHA256: {keyVerificationResult.checks?.hmacSha256SelfTest ? 'OK' : 'FALHA'} (
+                        {keyVerificationResult.hmacKeyId || 'N/A'})
                       </div>
                       <div>
-                        Ed25519: {keyVerificationResult.checks.ed25519AsymmetricSelfTest ? 'OK' : 'FALHA'} (
+                        Ed25519: {keyVerificationResult.checks?.ed25519AsymmetricSelfTest ? 'OK' : 'FALHA'} (
                         {keyVerificationResult.ed25519KeyId || 'N/A'})
                       </div>
                       <div>
-                        AES-256-GCM: {keyVerificationResult.checks.aes256GcmVaultRoundTrip ? 'OK' : 'FALHA'} (
-                        {keyVerificationResult.aesVaultKeyId})
+                        AES-256-GCM: {keyVerificationResult.checks?.aes256GcmVaultRoundTrip ? 'OK' : 'FALHA'} (
+                        {keyVerificationResult.aesVaultKeyId || 'N/A'})
                       </div>
                     </div>
                     <div className="text-[10px] opacity-80 truncate">

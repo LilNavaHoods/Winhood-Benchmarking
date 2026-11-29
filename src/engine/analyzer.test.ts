@@ -27,14 +27,10 @@ import {
   buildPreAnalysisSummary,
   determineSourceAvailability,
   determineSourceIngestionState,
-  evaluateCriteriaForSoftware,
   evaluateSoftwareComparability,
-  inferSoftwareDomainKey,
 } from './methodologyCatalogEngine';
 import {
   GENESIS_EVIDENCE_HASH,
-  buildVerifiableEvidenceChain,
-  signEvidenceManifestHmacSha256,
   verifyEvidenceChainAndManifest,
 } from './evidenceProvenanceEngine';
 import {
@@ -44,7 +40,6 @@ import {
   VAULTCORE_INTERNAL_FILES,
 } from './realSampleRepositories';
 import {
-  createInitialRunningBenchmark,
   executeBenchmarkRunOrchestration,
   recalculateBenchmarkRunScoreCards,
 } from './benchmarkOrchestrator';
@@ -1564,7 +1559,7 @@ test('Refined execSync detection flags interpolated/concatenated variables as CR
       '}',
       'export function runShellFalse(userArg: string): string {',
       '  // Comment mentioning execSync(`tar -czf ${userArg}`) must never trigger',
-      '  const doc = "Example unsafe: execSync(\`${input}\`)";',
+      '  const doc = "Example unsafe: execSync(`${input}`)";',
       '  const res = spawnSync("git", ["status", userArg], { shell: false, encoding: "utf8" });',
       '  return doc + (res.stdout || "");',
       '}',

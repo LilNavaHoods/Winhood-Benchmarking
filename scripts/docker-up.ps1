@@ -2,7 +2,8 @@
 [CmdletBinding()]
 param(
     [switch]$WithSonar,
-    [switch]$NoBuild
+    [switch]$NoBuild,
+    [switch]$SkipDbUpdate
 )
 
 $ErrorActionPreference = 'Stop'
@@ -28,7 +29,7 @@ function Set-EnvKeyInFile {
         [string]$Key,
         [string]$Value
     )
-    $lines = if (Test-Path $Path) { @(Get-Content $Path) } else { @() }
+    $lines = if (Test-Path -LiteralPath $Path) { @(Get-Content -LiteralPath $Path) } else { @() }
     $replaced = $false
     $updated = New-Object System.Collections.Generic.List[string]
     foreach ($line in $lines) {
@@ -46,26 +47,44 @@ function Set-EnvKeyInFile {
     [System.IO.File]::WriteAllText($Path, $content, [System.Text.UTF8Encoding]::new($false))
 }
 
-# 1. Pré-requisitos Docker
+function Test-LocalPortAvailable {
+    param([int]$Port)
+    $running = & docker ps --filter 'name=^/winhood-benchmarking$' --filter 'status=running' --format '{{.Names}}' 2>$null
+    if ($running -and ($running -contains 'winhood-benchmarking')) {
+        return
+    }
+    $listener = $null
+    try {
+        $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, $Port)
+        $listener.Start()
+    } catch {
+        Write-Error "[WinHood Docker] Erro [PORT_OCCUPIED]: a porta 127.0.0.1:$Port ja esta ocupada por outro processo. Altere WINHOOD_PORT em .env.docker ou libere a porta."
+        exit 1
+    } finally {
+        if ($listener) { $listener.Stop() }
+    }
+}
+
+# 1. Pré-requisitos Docker com diagnósticos específicos
 if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
-    Write-Error '[WinHood Docker] Comando "docker" nao encontrado no PATH. Instale o Docker Desktop: https://docs.docker.com/get-docker/'
+    Write-Error '[WinHood Docker] Erro [DOCKER_CLI_MISSING]: comando "docker" nao encontrado no PATH. Instale o Docker Desktop: https://docs.docker.com/get-docker/'
     exit 1
 }
 
 & docker info *> $null
 if ($LASTEXITCODE -ne 0) {
-    Write-Error '[WinHood Docker] O Docker Engine/Desktop nao esta em execucao. Inicie o Docker Desktop e tente novamente.'
+    Write-Error '[WinHood Docker] Erro [DOCKER_ENGINE_UNAVAILABLE]: o Docker Desktop/Engine nao esta em execucao. Inicie o Docker Desktop e aguarde ficar pronto.'
     exit 1
 }
 
 & docker compose version *> $null
 if ($LASTEXITCODE -ne 0) {
-    Write-Error '[WinHood Docker] Docker Compose v2 ("docker compose") nao encontrado. Atualize o Docker Desktop.'
+    Write-Error '[WinHood Docker] Erro [DOCKER_COMPOSE_MISSING]: Docker Compose v2 ("docker compose") nao encontrado. Atualize o Docker Desktop.'
     exit 1
 }
 
 # 2. Preparação segura e não-destrutiva do .env.docker
-if (-not (Test-Path $EnvFile)) {
+if (-not (Test-Path -LiteralPath $EnvFile)) {
     Write-Host '[WinHood Docker] Criando .env.docker com segredos criptograficos aleatorios (32 bytes)...' -ForegroundColor Cyan
     $secret = New-CryptographicHexSecret
     $workerToken = New-CryptographicHexSecret
@@ -74,13 +93,15 @@ if (-not (Test-Path $EnvFile)) {
         'WINHOOD_PORT=3000'
         "WINHOOD_KEYSTORE_MASTER_SECRET=$secret"
         "WINHOOD_SCANNER_WORKER_TOKEN=$workerToken"
+        'WINHOOD_AUTO_UPDATE_SCANNER_DATABASES=true'
+        'WINHOOD_SCANNER_DB_MAX_AGE_DAYS=30'
         'WINHOOD_SONAR_DOCKER_IMAGE=sonarqube:25.1.0.102122-community'
     ) -join "`n"
     [System.IO.File]::WriteAllText($EnvFile, "$content`n", [System.Text.UTF8Encoding]::new($false))
 }
 
 $envMap = @{}
-foreach ($line in Get-Content $EnvFile) {
+foreach ($line in Get-Content -LiteralPath $EnvFile) {
     $trimmed = $line.Trim()
     if (-not $trimmed -or $trimmed.StartsWith('#')) { continue }
     $idx = $trimmed.IndexOf('=')
@@ -95,7 +116,7 @@ foreach ($line in Get-Content $EnvFile) {
 $portRaw = if ($envMap.ContainsKey('WINHOOD_PORT') -and $envMap['WINHOOD_PORT']) { $envMap['WINHOOD_PORT'] } else { '3000' }
 $portInt = 0
 if (-not [int]::TryParse($portRaw, [ref]$portInt) -or $portInt -lt 1024 -or $portInt -gt 65535) {
-    Write-Error "[WinHood Docker] WINHOOD_PORT invalido ('$portRaw'). Utilize uma porta entre 1024 e 65535."
+    Write-Error "[WinHood Docker] Erro [INVALID_CONFIG]: WINHOOD_PORT invalido ('$portRaw'). Utilize uma porta entre 1024 e 65535."
     exit 1
 }
 
@@ -106,7 +127,7 @@ if ([string]::IsNullOrWhiteSpace($masterSecret) -or $masterSecret.StartsWith('re
     Set-EnvKeyInFile -Path $EnvFile -Key 'WINHOOD_KEYSTORE_MASTER_SECRET' -Value $masterSecret
 }
 if ($masterSecret.Length -lt 32) {
-    Write-Error '[WinHood Docker] WINHOOD_KEYSTORE_MASTER_SECRET em .env.docker deve ter no minimo 32 caracteres.'
+    Write-Error '[WinHood Docker] Erro [INVALID_CONFIG]: WINHOOD_KEYSTORE_MASTER_SECRET em .env.docker deve ter no minimo 32 caracteres.'
     exit 1
 }
 
@@ -117,37 +138,85 @@ if ([string]::IsNullOrWhiteSpace($workerTokenVal) -or $workerTokenVal.StartsWith
     Set-EnvKeyInFile -Path $EnvFile -Key 'WINHOOD_SCANNER_WORKER_TOKEN' -Value $workerTokenVal
 }
 if ($workerTokenVal.Length -lt 32) {
-    Write-Error '[WinHood Docker] WINHOOD_SCANNER_WORKER_TOKEN em .env.docker deve ter no minimo 32 caracteres.'
+    Write-Error '[WinHood Docker] Erro [INVALID_CONFIG]: WINHOOD_SCANNER_WORKER_TOKEN em .env.docker deve ter no minimo 32 caracteres.'
     exit 1
 }
 
-# 4. Validação do manifesto Compose e inicialização dos serviços
+$autoUpdateDbs = if ($env:WINHOOD_AUTO_UPDATE_SCANNER_DATABASES) {
+    $env:WINHOOD_AUTO_UPDATE_SCANNER_DATABASES
+} elseif ($envMap.ContainsKey('WINHOOD_AUTO_UPDATE_SCANNER_DATABASES') -and $envMap['WINHOOD_AUTO_UPDATE_SCANNER_DATABASES']) {
+    $envMap['WINHOOD_AUTO_UPDATE_SCANNER_DATABASES']
+} else {
+    'true'
+}
+
+Test-LocalPortAvailable -Port $portInt
+
+# 4. Validação do manifesto Compose e build
 $baseComposeArgs = @('compose', '--env-file', $EnvFile)
 if ($WithSonar) {
     $baseComposeArgs += @('--profile', 'sonar')
 }
 
-$upArgs = $baseComposeArgs + @('up', '-d')
-if (-not $NoBuild) {
-    $upArgs += '--build'
-}
-
-Write-Host "[WinHood Docker] Validando docker-compose.yml e iniciando containers (127.0.0.1:$portInt)..." -ForegroundColor Cyan
-Push-Location $RootDir
+Write-Host '[WinHood Docker] Validando configuracao do docker-compose.yml...' -ForegroundColor Cyan
+Push-Location -LiteralPath $RootDir
 try {
     & docker @($baseComposeArgs + @('config', '-q'))
     if ($LASTEXITCODE -ne 0) {
-        throw "Validacao de docker-compose.yml falhou com codigo $LASTEXITCODE"
+        throw "[INVALID_COMPOSE_CONFIG] Validacao de docker-compose.yml falhou com codigo $LASTEXITCODE"
     }
-    & docker @upArgs
-    if ($LASTEXITCODE -ne 0) {
-        throw "docker compose up falhou com codigo $LASTEXITCODE"
+
+    if (-not $NoBuild) {
+        Write-Host '[WinHood Docker] Construindo imagens winhood e winhood-scanner-worker (verificando SHA-256 de todos os binarios)...' -ForegroundColor Cyan
+        & docker @($baseComposeArgs + @('build'))
+        if ($LASTEXITCODE -ne 0) {
+            throw "[IMAGE_BUILD_FAILED] Falha ao construir imagens Docker (codigo $LASTEXITCODE). Verifique conectividade HTTPS, integridade SHA-256 e espaco em disco."
+        }
     }
 } finally {
     Pop-Location
 }
 
-# 5. Aguarda healthchecks reais do backend e integração com o scanner worker
+# 5. Bootstrap automático controlado das bases offline SCA (container efêmero separado)
+$dbBootstrapStatus = 'ignorado'
+$dbUpdaterScript = Join-Path $ScriptDir 'docker-update-scanner-dbs.ps1'
+if ($SkipDbUpdate -or $autoUpdateDbs -eq 'false' -or $autoUpdateDbs -eq '0') {
+    $dbBootstrapStatus = 'desativado (modo offline / -SkipDbUpdate)'
+} else {
+    & $dbUpdaterScript -CheckOnly -Quiet
+    if ($LASTEXITCODE -eq 0) {
+        $dbBootstrapStatus = 'bases offline validas e atualizadas (cache existente preservado)'
+    } else {
+        Write-Host '[WinHood Docker] Bases offline SCA (Grype + OSV-Scanner) ausentes ou expiradas.' -ForegroundColor Yellow
+        Write-Host '[WinHood Docker] Iniciando atualizacao controlada em container efemero isolado...' -ForegroundColor Cyan
+        try {
+            & $dbUpdaterScript
+            if ($LASTEXITCODE -eq 0) {
+                $dbBootstrapStatus = 'atualizadas e validadas (SHA-256 + autoteste offline)'
+            } else {
+                $dbBootstrapStatus = 'indisponivel (falha de rede/download - Grype e OSV-Scanner operarao em DATABASE_UNAVAILABLE)'
+                Write-Warning '[WinHood Docker] Nao foi possivel baixar as bases offline do Grype/OSV-Scanner agora. A aplicacao iniciara normalmente e reportara DATABASE_UNAVAILABLE ate executar .\scripts\docker-update-scanner-dbs.ps1.'
+            }
+        } catch {
+            $dbBootstrapStatus = 'indisponivel (falha de rede/download - Grype e OSV-Scanner operarao em DATABASE_UNAVAILABLE)'
+            Write-Warning "[WinHood Docker] Falha ao atualizar bases offline: $($_.Exception.Message)"
+        }
+    }
+}
+
+# 6. Inicialização dos serviços
+Write-Host "[WinHood Docker] Iniciando servicos WinHood (127.0.0.1:$portInt)..." -ForegroundColor Cyan
+Push-Location -LiteralPath $RootDir
+try {
+    & docker @($baseComposeArgs + @('up', '-d', '--no-build'))
+    if ($LASTEXITCODE -ne 0) {
+        throw "[COMPOSE_UP_FAILED] docker compose up falhou com codigo $LASTEXITCODE"
+    }
+} finally {
+    Pop-Location
+}
+
+# 7. Aguarda healthchecks reais do backend e integração com o scanner worker
 $healthUrl = "http://127.0.0.1:$portInt/api/health"
 $capsUrl = "http://127.0.0.1:$portInt/api/scanner-worker/capabilities"
 Write-Host "[WinHood Docker] Aguardando healthcheck em $healthUrl..." -ForegroundColor Cyan
@@ -155,7 +224,7 @@ Write-Host "[WinHood Docker] Aguardando healthcheck em $healthUrl..." -Foregroun
 $healthy = $false
 for ($attempt = 1; $attempt -le 60; $attempt++) {
     try {
-        $resp = Invoke-WebRequest -Uri $healthUrl -UseBasicParsing -TimeoutSec 4
+        $resp = Invoke-WebRequest -Uri $healthUrl -UseBasicParsing -TimeoutSec 6
         if ($resp.StatusCode -ge 200 -and $resp.StatusCode -lt 300) {
             $healthy = $true
             break
@@ -166,15 +235,24 @@ for ($attempt = 1; $attempt -le 60; $attempt++) {
 }
 
 if (-not $healthy) {
-    Write-Error '[WinHood Docker] Healthcheck nao respondeu no tempo limite. Execute: docker compose logs -f winhood winhood-scanner-worker'
+    Write-Error '[WinHood Docker] Erro [HEALTHCHECK_TIMEOUT]: healthcheck nao respondeu no tempo limite. Execute: docker compose logs -f winhood winhood-scanner-worker'
     exit 1
 }
 
 $workerStatus = 'nao verificado'
+$scannerSummary = ''
 try {
-    $capsResp = Invoke-WebRequest -Uri $capsUrl -UseBasicParsing -TimeoutSec 10
-    if ($capsResp.Content -match '"workerReachable"\s*:\s*true') {
+    $capsResp = Invoke-WebRequest -Uri $capsUrl -UseBasicParsing -TimeoutSec 15
+    $capsObj = $capsResp.Content | ConvertFrom-Json
+    if ($capsObj.workerReachable -eq $true) {
         $workerStatus = 'conectado e autenticado'
+        if ($capsObj.capabilities) {
+            $op = @($capsObj.capabilities | Where-Object { $_.finalState -eq 'OPERATIONAL' } | ForEach-Object { $_.toolId })
+            $dbMiss = @($capsObj.capabilities | Where-Object { $_.finalState -eq 'DATABASE_UNAVAILABLE' } | ForEach-Object { $_.toolId })
+            $parts = @("operacionais=$(if ($op.Count -gt 0) { $op -join ', ' } else { 'nenhum' })")
+            if ($dbMiss.Count -gt 0) { $parts += "base_offline_pendente=$($dbMiss -join ', ')" }
+            $scannerSummary = $parts -join ' | '
+        }
     } else {
         $workerStatus = 'indisponivel (verifique logs do winhood-scanner-worker)'
     }
@@ -188,6 +266,10 @@ Write-Host '  WinHood Benchmarking Local-Web esta pronto!' -ForegroundColor Gree
 Write-Host '========================================================================' -ForegroundColor Green
 Write-Host "  Endereco Web:     http://localhost:$portInt" -ForegroundColor Green
 Write-Host "  Scanner Worker:   $workerStatus" -ForegroundColor Cyan
+if ($scannerSummary) {
+    Write-Host "  Scanners:         $scannerSummary" -ForegroundColor Cyan
+}
+Write-Host "  Bases SCA:        $dbBootstrapStatus" -ForegroundColor Cyan
 if ($WithSonar) {
     Write-Host '  SonarQube Local:  http://localhost:9000' -ForegroundColor Green
 }
@@ -197,5 +279,5 @@ Write-Host '    Status:         docker compose ps'
 Write-Host '    Logs:           docker compose logs -f'
 Write-Host '    Reiniciar:      docker compose restart'
 Write-Host '    Encerrar:       .\scripts\docker-down.ps1'
-Write-Host '    Bases offline:  .\scripts\docker-update-scanner-dbs.ps1 (opcional: Grype)'
+Write-Host '    Bases offline:  .\scripts\docker-update-scanner-dbs.ps1'
 Write-Host '========================================================================' -ForegroundColor Green

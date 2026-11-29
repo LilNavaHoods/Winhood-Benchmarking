@@ -1,17 +1,13 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { csrfFetch as fetch } from '../utils/csrfFetch';
 import {
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
-  Award,
   CheckCircle2,
   Cpu,
   FileCheck2,
   GitCompare,
-  Globe2,
-  Layers,
-  Lock,
   Play,
   Scale,
   Search,
@@ -20,7 +16,6 @@ import {
   ShieldCheck,
   Sliders,
   Sparkles,
-  UserCheck,
 } from 'lucide-react';
 import type {
   AssessmentMode,
@@ -129,22 +124,26 @@ export const BenchmarkWizardModule: React.FC<BenchmarkWizardModuleProps> = ({
   }, [selectedProjectId, projectSoftwares, primarySoftwareId]);
 
   // Keep comparison selection strictly distinct from primarySoftwareId and existing softwares
-  const effectiveComparisonIds = comparisonSoftwareIds.filter(
-    (id) => id !== primarySoftwareId && softwares.some((s) => s.id === id)
+  const effectiveComparisonIds = useMemo(
+    () =>
+      comparisonSoftwareIds.filter(
+        (id) => id !== primarySoftwareId && softwares.some((s) => s.id === id)
+      ),
+    [comparisonSoftwareIds, primarySoftwareId, softwares]
   );
 
   useEffect(() => {
     if (effectiveComparisonIds.length !== comparisonSoftwareIds.length) {
       setComparisonSoftwareIds(effectiveComparisonIds);
     }
-  }, [primarySoftwareId, softwares]);
+  }, [effectiveComparisonIds, comparisonSoftwareIds.length]);
 
   const activePrimarySoftware = softwares.find((s) => s.id === primarySoftwareId);
   const activeProject = projects.find((p) => p.id === (selectedProjectId || activePrimarySoftware?.projectId));
 
-  useEffect(() => {
-    if (activePrimarySoftware || activeProject) {
-      const autoIdea = [
+  const autoIdeaPreview = useMemo(
+    () =>
+      [
         activeProject?.objective,
         activeProject?.description,
         activePrimarySoftware?.description,
@@ -152,19 +151,25 @@ export const BenchmarkWizardModule: React.FC<BenchmarkWizardModuleProps> = ({
         (activePrimarySoftware?.domainTags || []).join(', '),
       ]
         .filter(Boolean)
-        .join(' — ');
-      if (autoIdea) {
-        setIdeaSearchQuery(autoIdea);
-      }
+        .join(' — '),
+    [activeProject, activePrimarySoftware]
+  );
+
+  useEffect(() => {
+    if (autoIdeaPreview) {
+      setIdeaSearchQuery(autoIdeaPreview);
     }
-  }, [activePrimarySoftware?.id, activeProject?.id]);
+  }, [autoIdeaPreview]);
+
+  const discoverCompetitorsRef = useRef<() => Promise<void>>(async () => {});
 
   // Trigger Competitor Discovery when entering step 3 in Mode C
+  const activePrimarySoftwareId = activePrimarySoftware?.id;
   useEffect(() => {
-    if (step === 3 && assessmentMode === 'MARKET_COMPETITOR' && activePrimarySoftware) {
-      void handleDiscoverCompetitors();
+    if (step === 3 && assessmentMode === 'MARKET_COMPETITOR' && activePrimarySoftwareId) {
+      void discoverCompetitorsRef.current();
     }
-  }, [step, assessmentMode, activePrimarySoftware?.id]);
+  }, [step, assessmentMode, activePrimarySoftwareId]);
 
   const handleDiscoverCompetitors = async () => {
     setDiscovering(true);
@@ -210,6 +215,7 @@ export const BenchmarkWizardModule: React.FC<BenchmarkWizardModuleProps> = ({
       setDiscovering(false);
     }
   };
+  discoverCompetitorsRef.current = handleDiscoverCompetitors;
 
   const handleApproveCompetitor = async (candidate: MarketCompetitorCandidate) => {
     if (!selectedProjectId || !activePrimarySoftware) {
