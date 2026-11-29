@@ -8,7 +8,6 @@
 [![Security Rating](https://sonarcloud.io/api/project_badges/measure?project=LilNavaHoods_Winhood-Benchmarking&metric=security_rating)](https://sonarcloud.io/summary/new_code?id=LilNavaHoods_Winhood-Benchmarking)
 [![Reliability Rating](https://sonarcloud.io/api/project_badges/measure?project=LilNavaHoods_Winhood-Benchmarking&metric=reliability_rating)](https://sonarcloud.io/summary/new_code?id=LilNavaHoods_Winhood-Benchmarking)
 [![Maintainability Rating](https://sonarcloud.io/api/project_badges/measure?project=LilNavaHoods_Winhood-Benchmarking&metric=sqale_rating)](https://sonarcloud.io/summary/new_code?id=LilNavaHoods_Winhood-Benchmarking)
-[![Coverage](https://sonarcloud.io/api/project_badges/measure?project=LilNavaHoods_Winhood-Benchmarking&metric=coverage)](https://sonarcloud.io/summary/new_code?id=LilNavaHoods_Winhood-Benchmarking)
 [![Duplicated Lines (%)](https://sonarcloud.io/api/project_badges/measure?project=LilNavaHoods_Winhood-Benchmarking&metric=duplicated_lines_density)](https://sonarcloud.io/summary/new_code?id=LilNavaHoods_Winhood-Benchmarking)
 
 ![Versão](https://img.shields.io/badge/vers%C3%A3o-4.4.0-0ea5e9?style=for-the-badge)
