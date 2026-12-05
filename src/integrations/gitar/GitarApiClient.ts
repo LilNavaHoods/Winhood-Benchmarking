@@ -71,8 +71,8 @@ export class GitarApiClient {
     });
     return this.getJson<{
       status?: string;
-      reviews?: Array<any>;
-      ciFailures?: Array<any>;
+      reviews?: Array<Record<string, unknown>>;
+      ciFailures?: Array<Record<string, unknown>>;
     }>(`/merge-requests/status?${params.toString()}`);
   }
 }

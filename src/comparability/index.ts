@@ -140,6 +140,168 @@ function validateManifestPresenceAndIntegrity(
   return true;
 }
 
+function validateSameEngineComparability(
+  candidateA: CandidateScopeDescriptor,
+  candidateB: CandidateScopeDescriptor,
+  hasBothManifests: boolean,
+  options: ComparabilityValidationOptions | undefined,
+  reasons: string[],
+  qualifications: string[]
+): void {
+  if (candidateA.engineVersion !== candidateB.engineVersion) {
+    reasons.push(
+      `Engine version mismatch: ${candidateA.engineVersion} vs ${candidateB.engineVersion}`
+    );
+  }
+  if (candidateA.ruleCatalogSha256 !== candidateB.ruleCatalogSha256) {
+    reasons.push('Rule catalog SHA-256 digest mismatch between candidates.');
+  }
+  const mA = candidateA.manifest;
+  const mB = candidateB.manifest;
+  if (!hasBothManifests || !mA || !mB) return;
+
+  if (mA.projectId !== mB.projectId) {
+    reasons.push(`Manifest projectId mismatch: ${mA.projectId} vs ${mB.projectId}.`);
+  }
+  if (mA.analyticalProfile !== mB.analyticalProfile) {
+    reasons.push(`Analytical profile mismatch: ${mA.analyticalProfile} vs ${mB.analyticalProfile}.`);
+  }
+  if (mA.weightsHashSha256 !== mB.weightsHashSha256) {
+    reasons.push('Weights SHA-256 hash mismatch between candidates.');
+  }
+  if (mA.configHashSha256 !== mB.configHashSha256) {
+    reasons.push('Configuration SHA-256 hash mismatch between candidates.');
+  }
+  if (!mA.workingTreeClean || !mB.workingTreeClean) {
+    qualifications.push('Árvore de trabalho não limpa (workingTreeClean=false) em ao menos um candidato.');
+  }
+  if (mA.osPlatform !== mB.osPlatform || mA.cpuArch !== mB.cpuArch || mA.runtimeVersion !== mB.runtimeVersion) {
+    qualifications.push('Ambiente/runtime distinto entre execuções SAME_ENGINE.');
+  }
+  if (mA.analyticalDepth !== mB.analyticalDepth) {
+    qualifications.push(`Profundidade analítica distinta (${mA.analyticalDepth} vs ${mB.analyticalDepth}).`);
+  }
+  if (!options?.allowDistinctRepositoriesInSameProject) {
+    if (mA.commitSha !== mB.commitSha) {
+      qualifications.push(`Commit SHA distinto (${mA.commitSha} vs ${mB.commitSha}).`);
+    }
+    if (mA.eligibleFilesScopeHash !== mB.eligibleFilesScopeHash) {
+      qualifications.push('Escopo de arquivos elegíveis distinto (eligibleFilesScopeHash).');
+    }
+  }
+}
+
+function validateCrossToolComparability(
+  candidateA: CandidateScopeDescriptor,
+  candidateB: CandidateScopeDescriptor,
+  hasBothManifests: boolean,
+  options: ComparabilityValidationOptions | undefined,
+  reasons: string[],
+  qualifications: string[]
+): void {
+  const mA = candidateA.manifest;
+  const mB = candidateB.manifest;
+  if (hasBothManifests && mA && mB) {
+    if (mA.projectId !== mB.projectId) {
+      reasons.push(`Cross-tool comparison requires matching projectId (${mA.projectId} vs ${mB.projectId}).`);
+    }
+    if (mA.commitSha !== mB.commitSha) {
+      reasons.push(
+        `Cross-tool comparison requires identical verified commitSha in manifests (${mA.commitSha} vs ${mB.commitSha}).`
+      );
+    }
+    if (!isValidSha256Hex(mA.taxonomyMappingSha256) || !isValidSha256Hex(mB.taxonomyMappingSha256)) {
+      reasons.push('Cross-tool comparison requires valid taxonomyMappingSha256 digest in both manifests.');
+    } else if (mA.taxonomyMappingSha256 !== mB.taxonomyMappingSha256) {
+      reasons.push('Taxonomy mapping SHA-256 mismatch between tools.');
+    }
+    if (mA.eligibleFilesScopeHash !== mB.eligibleFilesScopeHash) {
+      qualifications.push('Escopo de arquivos elegíveis distinto entre ferramentas; manter ressalva qualificada.');
+    }
+  }
+  if (options?.normalizedTaxonomyApplied === false) {
+    reasons.push(
+      'Cross-tool comparison requires normalized CWE/MQR category taxonomy mapping.'
+    );
+  }
+  if (candidateA.engineVersion !== candidateB.engineVersion) {
+    qualifications.push(
+      `Comparação Cross-Tool qualificada entre motores distintos (${candidateA.engineVersion} vs ${candidateB.engineVersion}) sobre manifesto verificado.`
+    );
+  }
+}
+
+function validateExplicitComparabilityPremises(
+  candidateA: CandidateScopeDescriptor,
+  candidateB: CandidateScopeDescriptor,
+  coverageDeltaPercent: number,
+  options: ComparabilityValidationOptions | undefined,
+  reasons: string[],
+  qualifications: string[]
+): void {
+  const mA = candidateA.manifest;
+  const mB = candidateB.manifest;
+
+  if (candidateA.toolExecuted === false || candidateB.toolExecuted === false) {
+    reasons.push('Execução real de uma ou mais ferramentas ausente (toolExecuted=false).');
+  }
+  if (
+    options?.sameCommitVerified === true &&
+    (!mA?.commitSha || !mB?.commitSha || mA.commitSha !== mB.commitSha)
+  ) {
+    reasons.push(
+      'Flag booleana sameCommitVerified=true rejeitada: commitSha ausente ou divergente no manifesto.'
+    );
+  }
+  if (
+    options?.normalizedTaxonomyApplied === true &&
+    (!isValidSha256Hex(mA?.taxonomyMappingSha256) || !isValidSha256Hex(mB?.taxonomyMappingSha256))
+  ) {
+    reasons.push(
+      'Flag booleana normalizedTaxonomyApplied=true rejeitada: taxonomyMappingSha256 ausente ou inválido no manifesto.'
+    );
+  }
+  if (candidateA.functionalCategory !== candidateB.functionalCategory) {
+    reasons.push(
+      `Functional category mismatch: ${candidateA.functionalCategory} vs ${candidateB.functionalCategory}`
+    );
+  }
+  if (coverageDeltaPercent > 30) {
+    reasons.push(
+      `Scope coverage disparity (${coverageDeltaPercent}%) exceeds maximum 30% threshold.`
+    );
+  } else if (coverageDeltaPercent > 10) {
+    qualifications.push(
+      `Diferença moderada de cobertura de escopo (${coverageDeltaPercent}%) dentro da tolerância máxima de 30%.`
+    );
+  }
+}
+
+function buildNonComparableResult(params: {
+  status: 'INCONCLUSIVE' | 'INCOMPATIBLE_SCOPE';
+  modality: ComparisonModality;
+  reasons: string[];
+  qualifications: string[];
+  coverageDeltaPercent: number;
+  mA?: ComparabilityManifest;
+  mB?: ComparabilityManifest;
+}): ComparabilityValidationResult {
+  return {
+    comparable: false,
+    status: params.status,
+    comparisonModality: params.modality,
+    comparabilityClassification: 'NOT_COMPARABLE',
+    reasons: params.reasons,
+    qualifications: params.qualifications,
+    coverageDeltaPercent: params.coverageDeltaPercent,
+    manifestsVerified: false,
+    comparabilityManifests: {
+      candidateA: params.mA || null,
+      candidateB: params.mB || null,
+    },
+  };
+}
+
 /**
  * Validates A/B comparability premises across SAME_ENGINE and CROSS_TOOL modalities.
  * Strictly requires verifiable ComparabilityManifest records and cryptographic digests;
@@ -162,151 +324,47 @@ export function validatePairComparability(
   const hasA = validateManifestPresenceAndIntegrity('Candidato A', mA, reasons);
   const hasB = validateManifestPresenceAndIntegrity('Candidato B', mB, reasons);
 
-  if (candidateA.toolExecuted === false || candidateB.toolExecuted === false) {
-    reasons.push('Execução real de uma ou mais ferramentas ausente (toolExecuted=false).');
-  }
-
-  if (options?.sameCommitVerified === true && (!mA?.commitSha || !mB?.commitSha || mA.commitSha !== mB.commitSha)) {
-    reasons.push('Flag booleana sameCommitVerified=true rejeitada: commitSha ausente ou divergente no manifesto.');
-  }
-  if (
-    options?.normalizedTaxonomyApplied === true &&
-    (!isValidSha256Hex(mA?.taxonomyMappingSha256) || !isValidSha256Hex(mB?.taxonomyMappingSha256))
-  ) {
-    reasons.push('Flag booleana normalizedTaxonomyApplied=true rejeitada: taxonomyMappingSha256 ausente ou inválido no manifesto.');
-  }
+  validateExplicitComparabilityPremises(
+    candidateA,
+    candidateB,
+    coverageDeltaPercent,
+    options,
+    reasons,
+    qualifications
+  );
 
   if (modality === 'SAME_ENGINE') {
-    if (candidateA.engineVersion !== candidateB.engineVersion) {
-      reasons.push(
-        `Engine version mismatch: ${candidateA.engineVersion} vs ${candidateB.engineVersion}`
-      );
-    }
-    if (candidateA.ruleCatalogSha256 !== candidateB.ruleCatalogSha256) {
-      reasons.push('Rule catalog SHA-256 digest mismatch between candidates.');
-    }
-    if (hasA && hasB && mA && mB) {
-      if (mA.projectId !== mB.projectId) {
-        reasons.push(`Manifest projectId mismatch: ${mA.projectId} vs ${mB.projectId}.`);
-      }
-      if (mA.analyticalProfile !== mB.analyticalProfile) {
-        reasons.push(`Analytical profile mismatch: ${mA.analyticalProfile} vs ${mB.analyticalProfile}.`);
-      }
-      if (mA.weightsHashSha256 !== mB.weightsHashSha256) {
-        reasons.push('Weights SHA-256 hash mismatch between candidates.');
-      }
-      if (mA.configHashSha256 !== mB.configHashSha256) {
-        reasons.push('Configuration SHA-256 hash mismatch between candidates.');
-      }
-      if (!mA.workingTreeClean || !mB.workingTreeClean) {
-        qualifications.push('Árvore de trabalho não limpa (workingTreeClean=false) em ao menos um candidato.');
-      }
-      if (mA.osPlatform !== mB.osPlatform || mA.cpuArch !== mB.cpuArch || mA.runtimeVersion !== mB.runtimeVersion) {
-        qualifications.push('Ambiente/runtime distinto entre execuções SAME_ENGINE.');
-      }
-      if (mA.analyticalDepth !== mB.analyticalDepth) {
-        qualifications.push(`Profundidade analítica distinta (${mA.analyticalDepth} vs ${mB.analyticalDepth}).`);
-      }
-      if (!options?.allowDistinctRepositoriesInSameProject) {
-        if (mA.commitSha !== mB.commitSha) {
-          qualifications.push(`Commit SHA distinto (${mA.commitSha} vs ${mB.commitSha}).`);
-        }
-        if (mA.eligibleFilesScopeHash !== mB.eligibleFilesScopeHash) {
-          qualifications.push('Escopo de arquivos elegíveis distinto (eligibleFilesScopeHash).');
-        }
-      }
-    }
+    validateSameEngineComparability(candidateA, candidateB, hasA && hasB, options, reasons, qualifications);
   } else {
-    if (hasA && hasB && mA && mB) {
-      if (mA.projectId !== mB.projectId) {
-        reasons.push(`Cross-tool comparison requires matching projectId (${mA.projectId} vs ${mB.projectId}).`);
-      }
-      if (mA.commitSha !== mB.commitSha) {
-        reasons.push(
-          `Cross-tool comparison requires identical verified commitSha in manifests (${mA.commitSha} vs ${mB.commitSha}).`
-        );
-      }
-      if (!isValidSha256Hex(mA.taxonomyMappingSha256) || !isValidSha256Hex(mB.taxonomyMappingSha256)) {
-        reasons.push('Cross-tool comparison requires valid taxonomyMappingSha256 digest in both manifests.');
-      } else if (mA.taxonomyMappingSha256 !== mB.taxonomyMappingSha256) {
-        reasons.push('Taxonomy mapping SHA-256 mismatch between tools.');
-      }
-      if (mA.eligibleFilesScopeHash !== mB.eligibleFilesScopeHash) {
-        qualifications.push('Escopo de arquivos elegíveis distinto entre ferramentas; manter ressalva qualificada.');
-      }
-    }
-    if (options?.normalizedTaxonomyApplied === false) {
-      reasons.push(
-        'Cross-tool comparison requires normalized CWE/MQR category taxonomy mapping.'
-      );
-    }
-    if (candidateA.engineVersion !== candidateB.engineVersion) {
-      qualifications.push(
-        `Comparação Cross-Tool qualificada entre motores distintos (${candidateA.engineVersion} vs ${candidateB.engineVersion}) sobre manifesto verificado.`
-      );
-    }
+    validateCrossToolComparability(candidateA, candidateB, hasA && hasB, options, reasons, qualifications);
   }
 
-  if (candidateA.functionalCategory !== candidateB.functionalCategory) {
-    reasons.push(
-      `Functional category mismatch: ${candidateA.functionalCategory} vs ${candidateB.functionalCategory}`
-    );
-  }
-  if (coverageDeltaPercent > 30) {
-    reasons.push(
-      `Scope coverage disparity (${coverageDeltaPercent}%) exceeds maximum 30% threshold.`
-    );
-  } else if (coverageDeltaPercent > 10) {
-    qualifications.push(
-      `Diferença moderada de cobertura de escopo (${coverageDeltaPercent}%) dentro da tolerância máxima de 30%.`
-    );
-  }
-
-  if (
-    candidateA.evidenceConfidence === 'LOW' ||
-    candidateB.evidenceConfidence === 'LOW'
-  ) {
-    return {
-      comparable: false,
+  if (candidateA.evidenceConfidence === 'LOW' || candidateB.evidenceConfidence === 'LOW') {
+    return buildNonComparableResult({
       status: 'INCONCLUSIVE',
-      comparisonModality: modality,
-      comparabilityClassification: 'NOT_COMPARABLE',
-      reasons: [
-        ...reasons,
-        'At least one candidate has LOW evidence confidence.',
-      ],
+      modality,
+      reasons: [...reasons, 'At least one candidate has LOW evidence confidence.'],
       qualifications,
       coverageDeltaPercent,
-      manifestsVerified: false,
-      comparabilityManifests: {
-        candidateA: mA || null,
-        candidateB: mB || null,
-      },
-    };
+      mA,
+      mB,
+    });
   }
 
-  if (
-    candidateA.evidenceConfidence === 'MEDIUM' ||
-    candidateB.evidenceConfidence === 'MEDIUM'
-  ) {
+  if (candidateA.evidenceConfidence === 'MEDIUM' || candidateB.evidenceConfidence === 'MEDIUM') {
     qualifications.push('Pelo menos um candidato possui confiança de evidência MEDIUM.');
   }
 
   if (reasons.length > 0) {
-    return {
-      comparable: false,
+    return buildNonComparableResult({
       status: 'INCOMPATIBLE_SCOPE',
-      comparisonModality: modality,
-      comparabilityClassification: 'NOT_COMPARABLE',
+      modality,
       reasons,
       qualifications,
       coverageDeltaPercent,
-      manifestsVerified: false,
-      comparabilityManifests: {
-        candidateA: mA || null,
-        candidateB: mB || null,
-      },
-    };
+      mA,
+      mB,
+    });
   }
 
   const comparabilityClassification: ComparabilityClassification =

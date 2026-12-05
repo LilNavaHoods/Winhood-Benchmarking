@@ -142,7 +142,8 @@ export class MqrBridgeInstallationManager {
           ? `Distribuição oficial MqrBridge Community Build v${sq.version} verificada em binaries.sonarsource.com (HTTP ${headRes.status}, ${(contentLength / (1024 * 1024)).toFixed(1)} MB, SHA-256 oficial: ${sq.officialSha256?.slice(0, 16)}...).`
           : `Servidor oficial respondeu com HTTP ${headRes.status}.`,
       };
-    } catch (err: any) {
+    } catch (err: unknown) {
+      const errMsg = err instanceof Error ? err.message : 'Timeout';
       return {
         reachable: false,
         version: sq.version,
@@ -151,7 +152,7 @@ export class MqrBridgeInstallationManager {
         contentLengthBytes: sq.sizeBytes,
         officialSha256: sq.officialSha256,
         checksumValidated: false,
-        message: `Falha de rede ao consultar binaries.sonarsource.com: ${err?.message || 'Timeout'}`,
+        message: `Falha de rede ao consultar binaries.sonarsource.com: ${errMsg}`,
       };
     } finally {
       clearTimeout(timeout);

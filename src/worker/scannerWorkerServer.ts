@@ -292,6 +292,75 @@ function validateSingleManifestArtifact(
   return null;
 }
 
+function inspectAndParseManifestFile(
+  resolvedDbDir: string,
+  manifestPath: string,
+  expectedTool: 'grype' | 'osv-scanner'
+):
+  | { ok: true; realDbDir: string; parsed: OfflineDbManifest }
+  | { ok: false; result: OfflineDbManifestValidationResult } {
+  let realDbDir: string;
+  try {
+    const manifestStat = fs.lstatSync(manifestPath);
+    if (manifestStat.isSymbolicLink() || !manifestStat.isFile()) {
+      return {
+        ok: false,
+        result: {
+          valid: false,
+          errorCode: 'SYMLINK_FORBIDDEN',
+          reason: `Manifesto offline inválido (symlink ou não-arquivo) em ${resolvedDbDir}.`,
+        },
+      };
+    }
+    realDbDir = fs.realpathSync(resolvedDbDir);
+    const realManifestPath = fs.realpathSync(manifestPath);
+    if (!realManifestPath.startsWith(realDbDir + path.sep)) {
+      return {
+        ok: false,
+        result: {
+          valid: false,
+          errorCode: 'PATH_ESCAPE_FORBIDDEN',
+          reason: `Manifesto offline fora do diretório autorizado em ${resolvedDbDir}.`,
+        },
+      };
+    }
+  } catch {
+    return {
+      ok: false,
+      result: {
+        valid: false,
+        errorCode: 'MISSING_MANIFEST',
+        reason: `Falha ao inspecionar manifesto offline de ${expectedTool} em ${resolvedDbDir}.`,
+      },
+    };
+  }
+
+  try {
+    const raw = fs.readFileSync(manifestPath, 'utf8');
+    const json: unknown = JSON.parse(raw);
+    if (!json || typeof json !== 'object' || Array.isArray(json)) {
+      return {
+        ok: false,
+        result: {
+          valid: false,
+          errorCode: 'INVALID_JSON',
+          reason: `Manifesto offline inválido (objeto JSON esperado) em ${resolvedDbDir}.`,
+        },
+      };
+    }
+    return { ok: true, realDbDir, parsed: json as OfflineDbManifest };
+  } catch {
+    return {
+      ok: false,
+      result: {
+        valid: false,
+        errorCode: 'INVALID_JSON',
+        reason: `Manifesto offline corrompido (JSON inválido) em ${resolvedDbDir}.`,
+      },
+    };
+  }
+}
+
 export function validateOfflineDbManifest(
   dbDir: string,
   expectedTool: 'grype' | 'osv-scanner'
@@ -306,52 +375,9 @@ export function validateOfflineDbManifest(
     };
   }
 
-  let realDbDir: string;
-  try {
-    const manifestStat = fs.lstatSync(manifestPath);
-    if (manifestStat.isSymbolicLink() || !manifestStat.isFile()) {
-      return {
-        valid: false,
-        errorCode: 'SYMLINK_FORBIDDEN',
-        reason: `Manifesto offline inválido (symlink ou não-arquivo) em ${resolvedDbDir}.`,
-      };
-    }
-    realDbDir = fs.realpathSync(resolvedDbDir);
-    const realManifestPath = fs.realpathSync(manifestPath);
-    if (!realManifestPath.startsWith(realDbDir + path.sep)) {
-      return {
-        valid: false,
-        errorCode: 'PATH_ESCAPE_FORBIDDEN',
-        reason: `Manifesto offline fora do diretório autorizado em ${resolvedDbDir}.`,
-      };
-    }
-  } catch {
-    return {
-      valid: false,
-      errorCode: 'MISSING_MANIFEST',
-      reason: `Falha ao inspecionar manifesto offline de ${expectedTool} em ${resolvedDbDir}.`,
-    };
-  }
-
-  let parsed: OfflineDbManifest;
-  try {
-    const raw = fs.readFileSync(manifestPath, 'utf8');
-    const json: unknown = JSON.parse(raw);
-    if (!json || typeof json !== 'object' || Array.isArray(json)) {
-      return {
-        valid: false,
-        errorCode: 'INVALID_JSON',
-        reason: `Manifesto offline inválido (objeto JSON esperado) em ${resolvedDbDir}.`,
-      };
-    }
-    parsed = json as OfflineDbManifest;
-  } catch {
-    return {
-      valid: false,
-      errorCode: 'INVALID_JSON',
-      reason: `Manifesto offline corrompido (JSON inválido) em ${resolvedDbDir}.`,
-    };
-  }
+  const inspected = inspectAndParseManifestFile(resolvedDbDir, manifestPath, expectedTool);
+  if (!inspected.ok) return inspected.result;
+  const { realDbDir, parsed } = inspected;
 
   if (typeof parsed.schemaVersion !== 'string' || !SUPPORTED_OFFLINE_DB_MANIFEST_SCHEMAS.has(parsed.schemaVersion)) {
     return {

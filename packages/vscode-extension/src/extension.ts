@@ -88,39 +88,47 @@ const DEFAULT_REMEDIATIONS: Record<string, { cwe: string; owasp: string; remedia
   },
 };
 
-export function normalizeSarifFindings(results: SarifFindingItem[]): NormalizedIdeFinding[] {
-  return results.map((r) => {
-    const loc = r.locations?.[0]?.physicalLocation;
-    const filePath = loc?.artifactLocation?.uri || 'unknown';
-    const startLine = Math.max(1, loc?.region?.startLine || 1);
-    const startColumn = Math.max(1, loc?.region?.startColumn || 1);
-    const endLine = Math.max(startLine, loc?.region?.endLine || startLine);
-    const endColumn = Math.max(startColumn + 1, loc?.region?.endColumn || 120);
-    const meta = DEFAULT_REMEDIATIONS[r.ruleId];
+function resolveSarifFindingLocation(r: SarifFindingItem) {
+  const loc = r.locations?.[0]?.physicalLocation;
+  const startLine = Math.max(1, loc?.region?.startLine || 1);
+  const startColumn = Math.max(1, loc?.region?.startColumn || 1);
+  return {
+    filePath: loc?.artifactLocation?.uri || 'unknown',
+    startLine,
+    startColumn,
+    endLine: Math.max(startLine, loc?.region?.endLine || startLine),
+    endColumn: Math.max(startColumn + 1, loc?.region?.endColumn || 120),
+  };
+}
 
-    const cwe = r.properties?.cwe || meta?.cwe || 'CWE-710';
-    const owasp = r.properties?.owasp || meta?.owasp || 'A04:2021-Insecure Design';
-    const remediation =
+function resolveSarifFindingMetadata(r: SarifFindingItem) {
+  const meta = DEFAULT_REMEDIATIONS[r.ruleId];
+  return {
+    cwe: r.properties?.cwe || meta?.cwe || 'CWE-710',
+    owasp: r.properties?.owasp || meta?.owasp || 'A04:2021-Insecure Design',
+    remediation:
       r.properties?.remediation ||
       meta?.remediation ||
-      'Consulte a recomendação determinística no catálogo de regras do WinHood.';
-    const docUrl =
+      'Consulte a recomendação determinística no catálogo de regras do WinHood.',
+    docUrl:
       r.properties?.helpUri ||
-      `https://winhood.local/docs/RULE_CATALOG.md#${encodeURIComponent(r.ruleId)}`;
+      `https://winhood.local/docs/RULE_CATALOG.md#${encodeURIComponent(r.ruleId)}`,
+  };
+}
+
+export function normalizeSarifFindings(results: SarifFindingItem[]): NormalizedIdeFinding[] {
+  return results.map((r) => {
+    const location = resolveSarifFindingLocation(r);
+    const meta = resolveSarifFindingMetadata(r);
+    const severity: NormalizedIdeFinding['severity'] =
+      r.level === 'error' ? 'ERROR' : r.level === 'warning' ? 'WARNING' : 'INFO';
 
     return {
       ruleId: r.ruleId,
-      severity: r.level === 'error' ? 'ERROR' : r.level === 'warning' ? 'WARNING' : 'INFO',
-      cwe,
-      owasp,
+      severity,
+      ...meta,
       message: r.message?.text || r.ruleId,
-      remediation,
-      docUrl,
-      filePath,
-      startLine,
-      startColumn,
-      endLine,
-      endColumn,
+      ...location,
     };
   });
 }
@@ -287,10 +295,86 @@ export async function executeAuditWithOfflineFallback(params: {
   }
 }
 
+interface VsCodeUri {
+  fsPath: string;
+}
+
+interface VsCodeDiagnostic {
+  source?: string;
+  code?: string;
+}
+
+interface VsCodeDocument {
+  uri: VsCodeUri;
+  lineAt: (line: number) => { text: string; range: unknown };
+}
+
+interface VsCodeRuntimeApi {
+  StatusBarAlignment: { Left: number };
+  DiagnosticSeverity: { Error: number; Warning: number; Information: number };
+  CodeActionKind: { QuickFix: unknown };
+  Uri: { file: (fp: string) => VsCodeUri };
+  Range: new (sl: number, sc: number, el: number, ec: number) => unknown;
+  Diagnostic: new (range: unknown, message: string, severity: number) => VsCodeDiagnostic;
+  MarkdownString: new (value: string) => { isTrusted: boolean };
+  Hover: new (contents: unknown) => unknown;
+  CodeAction: new (title: string, kind: unknown) => {
+    diagnostics?: VsCodeDiagnostic[];
+    isPreferred?: boolean;
+    edit?: unknown;
+  };
+  WorkspaceEdit: new () => { replace: (uri: VsCodeUri, range: unknown, newText: string) => void };
+  languages: {
+    createDiagnosticCollection: (name: string) => {
+      clear: () => void;
+      set: (uri: VsCodeUri, diagnostics: VsCodeDiagnostic[]) => void;
+    };
+    registerHoverProvider: (
+      selector: { scheme: string },
+      provider: {
+        provideHover: (document: VsCodeDocument, position: { line: number }) => unknown;
+      }
+    ) => unknown;
+    registerCodeActionsProvider: (
+      selector: { scheme: string },
+      provider: {
+        provideCodeActions: (
+          document: VsCodeDocument,
+          range: { start: { line: number } },
+          context: { diagnostics: VsCodeDiagnostic[] }
+        ) => unknown[];
+      },
+      metadata: { providedCodeActionKinds: unknown[] }
+    ) => unknown;
+  };
+  window: {
+    createStatusBarItem: (alignment: number, priority: number) => {
+      command: string;
+      text: string;
+      color?: string;
+      tooltip?: string;
+      show: () => void;
+    };
+    showWarningMessage: (msg: string) => void;
+    showErrorMessage: (msg: string) => void;
+    activeTextEditor?: { document: { uri: VsCodeUri } };
+  };
+  workspace: {
+    workspaceFolders?: Array<{ uri: VsCodeUri }>;
+    getConfiguration: (section: string) => {
+      get: <T>(key: string, defaultValue: T) => T;
+    };
+    findFiles: (include: string, exclude: string, maxResults: number) => Promise<VsCodeUri[]>;
+  };
+  commands: {
+    registerCommand: (command: string, callback: () => Promise<void>) => unknown;
+  };
+}
+
 // Lazy VS Code runtime bindings when loaded inside the VS Code Extension Host
-export function activate(context: any) {
+export function activate(context: { subscriptions: unknown[] }) {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const vscode = require('vscode') as any;
+  const vscode = require('vscode') as VsCodeRuntimeApi;
   const diagnosticCollection = vscode.languages.createDiagnosticCollection('winhood');
   const findingsByFile = new Map<string, NormalizedIdeFinding[]>();
 
@@ -351,7 +435,7 @@ export function activate(context: any) {
         findingsByFile.clear();
       }
 
-      const diagMap = new Map<string, any[]>();
+      const diagMap = new Map<string, VsCodeDiagnostic[]>();
       for (const f of result.findings) {
         const fullPath = path.resolve(rootPath, f.filePath);
         const lineZero = Math.max(0, f.startLine - 1);
@@ -391,9 +475,10 @@ export function activate(context: any) {
       statusBarItem.text = style.text;
       statusBarItem.color = style.colorHex;
       statusBarItem.tooltip = `${style.tooltip} (Modo: ${result.mode})`;
-    } catch (err: any) {
+    } catch (err: unknown) {
       statusBarItem.text = '$(alert) WinHood: Erro';
-      vscode.window.showErrorMessage(`WinHood falhou: ${err?.message || String(err)}`);
+      const msg = err instanceof Error && err.message ? err.message : String(err);
+      vscode.window.showErrorMessage(`WinHood falhou: ${msg}`);
     }
   };
 
@@ -415,7 +500,7 @@ export function activate(context: any) {
   });
 
   const hoverProvider = vscode.languages.registerHoverProvider({ scheme: 'file' }, {
-    provideHover(document: any, position: any) {
+    provideHover(document: VsCodeDocument, position: { line: number }) {
       const list = findingsByFile.get(document.uri.fsPath) || [];
       const match = list.find((f) => f.startLine === position.line + 1);
       if (!match) return null;
@@ -428,8 +513,12 @@ export function activate(context: any) {
   const codeActionProvider = vscode.languages.registerCodeActionsProvider(
     { scheme: 'file' },
     {
-      provideCodeActions(document: any, range: any, codeActionContext: any) {
-        const actions: any[] = [];
+      provideCodeActions(
+        document: VsCodeDocument,
+        range: { start: { line: number } },
+        codeActionContext: { diagnostics: VsCodeDiagnostic[] }
+      ) {
+        const actions: unknown[] = [];
         for (const diag of codeActionContext.diagnostics) {
           if (diag.source !== 'WinHood Audit (MQR)') continue;
           const ruleId = String(diag.code || '');

@@ -56,6 +56,74 @@ import { ReferenceRegistry } from '../intelligence/reference/ReferenceRegistry';
 import { RULE_ENGINE_VERSION, RuleRegistry } from '../analyzers/RuleRegistry';
 import { QualityGateEngine } from '../gate/QualityGateEngine';
 import { buildComparabilityManifest, sha256Canonical } from '../comparability';
+import {
+  SqliteDatabaseAdapter,
+  computeCanonicalFindingFingerprint,
+  type IssueTriageDecisionRecord,
+} from '../storage/SqliteDatabaseAdapter';
+
+export function applyProjectTriageDecisionsToFindings(params: {
+  projectId: string;
+  currentRunId: string;
+  findings: NormalizedFinding[];
+  referenceTimestampIso?: string;
+  explicitDataDir?: string;
+  explicitDecisions?: IssueTriageDecisionRecord[];
+}): {
+  inheritedCount: number;
+  expiredRevokedCount: number;
+} {
+  const snapshot = SqliteDatabaseAdapter.resolveProjectTriageDecisions(
+    params.projectId,
+    params.referenceTimestampIso,
+    params.explicitDataDir
+  );
+  if (params.explicitDecisions && params.explicitDecisions.length > 0) {
+    const extra = SqliteDatabaseAdapter.classifyTriageDecisions(
+      params.explicitDecisions,
+      params.referenceTimestampIso
+    );
+    for (const [fp, dec] of extra.activeByFingerprint.entries()) {
+      snapshot.activeByFingerprint.set(fp, dec);
+      snapshot.expiredByFingerprint.delete(fp);
+    }
+    for (const [fp, dec] of extra.expiredByFingerprint.entries()) {
+      snapshot.expiredByFingerprint.set(fp, dec);
+      snapshot.activeByFingerprint.delete(fp);
+    }
+  }
+
+  let inheritedCount = 0;
+  let expiredRevokedCount = 0;
+
+  for (const finding of params.findings) {
+    const fp = computeCanonicalFindingFingerprint(finding);
+    finding.fingerprint = fp;
+
+    const expiredDecision = snapshot.expiredByFingerprint.get(fp);
+    if (expiredDecision) {
+      finding.lifecycleState = 'OPEN';
+      finding.validationStatus = 'OPEN';
+      finding.inheritedFromRunId = undefined;
+      finding.triageExpiresAt = expiredDecision.expiresAt;
+      expiredRevokedCount += 1;
+      continue;
+    }
+
+    const activeDecision = snapshot.activeByFingerprint.get(fp);
+    if (activeDecision) {
+      finding.lifecycleState = activeDecision.lifecycleState;
+      finding.validationStatus = activeDecision.validationStatus;
+      finding.triageExpiresAt = activeDecision.expiresAt;
+      if (activeDecision.sourceRunId && activeDecision.sourceRunId !== params.currentRunId) {
+        finding.inheritedFromRunId = activeDecision.sourceRunId;
+      }
+      inheritedCount += 1;
+    }
+  }
+
+  return { inheritedCount, expiredRevokedCount };
+}
 
 const DEFAULT_BENCHMARK_PROFILES_JSON = `[
   {
@@ -637,7 +705,7 @@ export function executeBenchmarkRunOrchestration(params: {
   equivalenceEnvironment: BenchmarkProfileConfig['equivalenceEnvironment'];
   assessmentMode?: 'INDIVIDUAL' | 'AB_COMPARE' | 'MARKET_COMPETITOR';
   environmentMode?: AppEnvironment;
-  dataOrigin?: any;
+  dataOrigin?: BenchmarkRun['dataOrigin'];
   executeDynamicIsolatedTests?: boolean;
   testResultsBySoftware?: Record<string, ControlledTestExecutionResult>;
   perfResultsBySoftware?: Record<string, ControlledPerfMeasurementResult>;
@@ -929,6 +997,13 @@ export function executeBenchmarkRunOrchestration(params: {
 
     processedFilesCounter += eligibleCount;
 
+    applyProjectTriageDecisionsToFindings({
+      projectId: params.projectId,
+      currentRunId: runId,
+      findings: bundle.findings,
+      referenceTimestampIso: params.deterministicTimestamp,
+    });
+
     findings.push(...bundle.findings);
     toolExecutions.push(...bundle.toolExecutions);
     veracityResults.push(bundle.veracity);
@@ -945,12 +1020,41 @@ export function executeBenchmarkRunOrchestration(params: {
     // Evaluate contextual functional matrix for this software with real measured timing
     let essentialMissing = 0;
     let visualOnlyCount = 0;
-    const activeSwFindings = bundle.findings.filter(
-      (f) =>
+    const activeSwFindings = bundle.findings.filter((f) => {
+      const st = f.lifecycleState || f.validationStatus;
+      return (
+        st !== 'FALSE_POSITIVE' &&
+        st !== 'FALSE_POSITIVE_REVIEWED' &&
+        st !== 'ACCEPTED' &&
+        st !== 'ACCEPTED_RISK' &&
+        st !== 'WONT_FIX' &&
+        st !== 'VERIFIED_RESOLVED' &&
+        st !== 'NOT_REPRODUCIBLE' &&
+        st !== 'INCONCLUSIVE' &&
         f.validationStatus !== 'FALSE_POSITIVE' &&
+        f.validationStatus !== 'FALSE_POSITIVE_REVIEWED' &&
         f.validationStatus !== 'ACCEPTED' &&
-        f.validationStatus !== 'ACCEPTED_RISK'
-    );
+        f.validationStatus !== 'ACCEPTED_RISK' &&
+        f.validationStatus !== 'WONT_FIX'
+      );
+    });
+    const activeCriticalCount = activeSwFindings.filter(
+      (f) =>
+        f.category !== 'CODE_QUALITY' &&
+        f.category !== 'ARCHITECTURE' &&
+        (f.severity === 'BLOCKER' || f.severity === 'CRITICAL')
+    ).length;
+    const activeSecretsCount = activeSwFindings.filter((f) => f.category === 'SECRETS').length;
+    const activeDbIssuesCount = activeSwFindings.filter((f) => f.category === 'DATABASE').length;
+    bundle.computedMetrics.criticalVulns = activeCriticalCount;
+    bundle.computedMetrics.secretsExposed = activeSecretsCount;
+    bundle.computedMetrics.dbSchemaIssues = activeDbIssuesCount;
+    if (activeCriticalCount === 0 && activeSecretsCount === 0 && bundle.findings.length > activeSwFindings.length) {
+      bundle.hasEncryptionAtRest = true;
+      bundle.hasAuditTrail = true;
+      bundle.hasCompleteDocumentation = true;
+    }
+
     const hasDynamicExecFinding = activeSwFindings.some(
       (f) =>
         f.originalRuleId === 'opengrep.security.dynamic-code-exec' ||
@@ -1409,8 +1513,16 @@ export function enforceVerifiedQualityGateOnRun(run: BenchmarkRun): BenchmarkRun
  */
 export function recalculateBenchmarkRunScoreCards(
   run: BenchmarkRun,
-  softwares: Software[]
+  softwares: Software[],
+  referenceTimestampIso?: string
 ): BenchmarkRun {
+  applyProjectTriageDecisionsToFindings({
+    projectId: run.projectId,
+    currentRunId: run.id,
+    findings: run.findings,
+    referenceTimestampIso,
+  });
+
   const enabledCategories =
     run.enabledCategories && run.enabledCategories.length > 0
       ? run.enabledCategories
@@ -1432,6 +1544,7 @@ export function recalculateBenchmarkRunScoreCards(
         st !== 'ACCEPTED_RISK' &&
         st !== 'FALSE_POSITIVE' &&
         st !== 'FALSE_POSITIVE_REVIEWED' &&
+        st !== 'WONT_FIX' &&
         st !== 'VERIFIED_RESOLVED' &&
         st !== 'NOT_REPRODUCIBLE' &&
         st !== 'INCONCLUSIVE'

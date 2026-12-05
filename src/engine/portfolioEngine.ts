@@ -1,4 +1,4 @@
-import type { BenchmarkRun, Software } from '../types/benchmark';
+import type { BenchmarkRun, NormalizedFinding, Software } from '../types/benchmark';
 
 export interface PortfolioReleasePoint {
   runId: string;
@@ -54,6 +54,99 @@ export interface PortfolioSummary {
 }
 
 export class PortfolioEngine {
+  private static resolveCardScoreAndDeltas(
+    card: NonNullable<BenchmarkRun['scoreCards']>[number],
+    swFindingsCount: number,
+    previousBySoftwareName: Map<string, { findings: number; score: number | null }>
+  ) {
+    const techScore = card.separatedIndicators?.technicalScore ?? card.groupedScores?.overallScore ?? null;
+    const prevKey = card.softwareName.toLowerCase();
+    const prev = previousBySoftwareName.get(prevKey);
+    const deltaFindingsFromPrevious = prev ? swFindingsCount - prev.findings : null;
+    const deltaScoreFromPrevious =
+      prev && techScore !== null && prev.score !== null
+        ? Number((techScore - prev.score).toFixed(2))
+        : null;
+
+    previousBySoftwareName.set(prevKey, { findings: swFindingsCount, score: techScore });
+
+    const gateDecision =
+      card.separatedIndicators?.qualityGateDecision ||
+      card.qualityGate?.executiveDecision ||
+      card.qualityGate?.status ||
+      'NOT_EVALUATED';
+
+    return { techScore, deltaFindingsFromPrevious, deltaScoreFromPrevious, gateDecision };
+  }
+
+  private static buildReleasePointForCard(params: {
+    run: BenchmarkRun;
+    card: NonNullable<BenchmarkRun['scoreCards']>[number];
+    runActiveFindings: NormalizedFinding[];
+    verified: boolean;
+    previousBySoftwareName: Map<string, { findings: number; score: number | null }>;
+    confidenceDist: { HIGH: number; MEDIUM: number; LOW: number };
+    unmeasuredCountMap: Map<string, number>;
+    coverageValues: number[];
+  }): { point: PortfolioReleasePoint; debtMin: number } {
+    const {
+      run,
+      card,
+      runActiveFindings,
+      verified,
+      previousBySoftwareName,
+      confidenceDist,
+      unmeasuredCountMap,
+      coverageValues,
+    } = params;
+    const swFindings = runActiveFindings.filter((f) => f.softwareId === card.softwareId);
+    const blockCrit = swFindings.filter(
+      (f) => f.severity === 'BLOCKER' || f.severity === 'CRITICAL'
+    ).length;
+    const high = swFindings.filter((f) => f.severity === 'HIGH').length;
+    const debtMin =
+      card.metricsSummary?.technicalDebtMinutes ??
+      swFindings.reduce((acc, f) => acc + (f.remediationEffortMinutes || 0), 0);
+
+    const cov = card.separatedIndicators?.scopeCoveragePercent ?? 0;
+    coverageValues.push(cov);
+
+    const conf = card.separatedIndicators?.evidenceConfidence ?? 'LOW';
+    confidenceDist[conf] += 1;
+
+    for (const cat of card.unmeasuredCategories || []) {
+      unmeasuredCountMap.set(cat, (unmeasuredCountMap.get(cat) || 0) + 1);
+    }
+
+    const { techScore, deltaFindingsFromPrevious, deltaScoreFromPrevious, gateDecision } =
+      PortfolioEngine.resolveCardScoreAndDeltas(card, swFindings.length, previousBySoftwareName);
+
+    return {
+      debtMin,
+      point: {
+        runId: run.id,
+        projectId: run.projectId,
+        projectName: run.projectName,
+        softwareId: card.softwareId,
+        softwareName: card.softwareName,
+        softwareVersion: card.softwareVersion,
+        completedAt: run.completedAt || run.startedAt,
+        overallScore: techScore,
+        totalFindings: swFindings.length,
+        criticalOrBlockerFindings: blockCrit,
+        highFindings: high,
+        technicalDebtMinutes: debtMin,
+        scopeCoveragePercent: cov,
+        uncoveredCategoriesCount: (card.unmeasuredCategories || []).length,
+        evidenceConfidence: conf,
+        gateDecision,
+        evidenceVerified: verified,
+        deltaFindingsFromPrevious,
+        deltaScoreFromPrevious,
+      },
+    };
+  }
+
   public static buildSummary(params: {
     runs: BenchmarkRun[];
     softwares: Software[];
@@ -93,11 +186,12 @@ export class PortfolioEngine {
       const runHigh = runActiveFindings.filter((f) => f.severity === 'HIGH').length;
       const runMedLow = runActiveFindings.length - runBlockCrit - runHigh;
       const runTechDebt = runActiveFindings.reduce((acc, f) => acc + (f.remediationEffortMinutes || 0), 0);
+      const completedAt = run.completedAt || run.startedAt;
 
       findingTrends.push({
         runId: run.id,
-        label: `${run.projectName} (${(run.completedAt || run.startedAt).slice(0, 10)})`,
-        completedAt: run.completedAt || run.startedAt,
+        label: `${run.projectName} (${completedAt.slice(0, 10)})`,
+        completedAt,
         blockerOrCritical: runBlockCrit,
         high: runHigh,
         mediumOrLow: runMedLow,
@@ -106,63 +200,18 @@ export class PortfolioEngine {
       });
 
       for (const card of run.scoreCards || []) {
-        const swFindings = runActiveFindings.filter((f) => f.softwareId === card.softwareId);
-        const blockCrit = swFindings.filter(
-          (f) => f.severity === 'BLOCKER' || f.severity === 'CRITICAL'
-        ).length;
-        const high = swFindings.filter((f) => f.severity === 'HIGH').length;
-        const debtMin =
-          card.metricsSummary?.technicalDebtMinutes ??
-          swFindings.reduce((acc, f) => acc + (f.remediationEffortMinutes || 0), 0);
-        totalTechDebtMinutes += debtMin;
-
-        const cov = card.separatedIndicators?.scopeCoveragePercent ?? 0;
-        coverageValues.push(cov);
-
-        const conf = card.separatedIndicators?.evidenceConfidence ?? 'LOW';
-        confidenceDist[conf] += 1;
-
-        for (const cat of card.unmeasuredCategories || []) {
-          unmeasuredCountMap.set(cat, (unmeasuredCountMap.get(cat) || 0) + 1);
-        }
-
-        const techScore = card.separatedIndicators?.technicalScore ?? card.groupedScores?.overallScore ?? null;
-        const prevKey = card.softwareName.toLowerCase();
-        const prev = previousBySoftwareName.get(prevKey);
-
-        const deltaFindingsFromPrevious = prev ? swFindings.length - prev.findings : null;
-        const deltaScoreFromPrevious =
-          prev && techScore !== null && prev.score !== null
-            ? Number((techScore - prev.score).toFixed(2))
-            : null;
-
-        previousBySoftwareName.set(prevKey, { findings: swFindings.length, score: techScore });
-
-        releaseProgression.push({
-          runId: run.id,
-          projectId: run.projectId,
-          projectName: run.projectName,
-          softwareId: card.softwareId,
-          softwareName: card.softwareName,
-          softwareVersion: card.softwareVersion,
-          completedAt: run.completedAt || run.startedAt,
-          overallScore: techScore,
-          totalFindings: swFindings.length,
-          criticalOrBlockerFindings: blockCrit,
-          highFindings: high,
-          technicalDebtMinutes: debtMin,
-          scopeCoveragePercent: cov,
-          uncoveredCategoriesCount: (card.unmeasuredCategories || []).length,
-          evidenceConfidence: conf,
-          gateDecision:
-            card.separatedIndicators?.qualityGateDecision ||
-            card.qualityGate?.executiveDecision ||
-            card.qualityGate?.status ||
-            'NOT_EVALUATED',
-          evidenceVerified: verified,
-          deltaFindingsFromPrevious,
-          deltaScoreFromPrevious,
+        const { point, debtMin } = PortfolioEngine.buildReleasePointForCard({
+          run,
+          card,
+          runActiveFindings,
+          verified,
+          previousBySoftwareName,
+          confidenceDist,
+          unmeasuredCountMap,
+          coverageValues,
         });
+        totalTechDebtMinutes += debtMin;
+        releaseProgression.push(point);
       }
     }
 

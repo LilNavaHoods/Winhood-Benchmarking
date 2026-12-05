@@ -29,6 +29,18 @@ inputs:
     description: "Fail workflow when Quality Gate blocks or matches fail-on"
     required: false
     default: "true"
+  coverage-path:
+    description: "Optional path to LCOV/JaCoCo/Cobertura/Istanbul coverage report(s) of the target repository"
+    required: false
+    default: ""
+  new-code-base:
+    description: "Optional Git base ref/branch for Clean as You Code differential gate (e.g., origin/main)"
+    required: false
+    default: ""
+  worker-url:
+    description: "Optional URL of winhood-scanner-worker (or local WinHood /api/scanner-worker/analyze) when available in CI"
+    required: false
+    default: ""
 outputs:
   decision:
     description: "Resulting Quality Gate decision (APPROVED, APPROVED_WITH_RESERVATIONS, BLOCKED, INCONCLUSIVE, REJECTED)"

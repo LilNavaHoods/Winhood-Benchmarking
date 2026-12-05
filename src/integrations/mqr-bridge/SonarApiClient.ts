@@ -312,6 +312,110 @@ export class MqrBridgeApiClient {
     }>(`/api/issues/search?${params.toString()}`);
   }
 
+  private async fetchAllPaginatedSonarItems<TItem>(params: {
+    endpoint: '/api/issues/search' | '/api/hotspots/search';
+    pageSize: number;
+    maxPages: number;
+    fetchPage: (page: number) => Promise<{
+      ok: boolean;
+      status: number;
+      rawHash: string;
+      error?: string;
+      items: TItem[];
+      totalExpected: number;
+    }>;
+    formatIncompleteMessage: (pagesFetched: number, totalReceived: number, totalExpected: number) => string;
+  }): Promise<{
+    ok: boolean;
+    status: number;
+    items: TItem[];
+    pagination: SonarPaginationSummary;
+    rawHash: string;
+    error?: string;
+  }> {
+    const { endpoint, pageSize, maxPages, fetchPage, formatIncompleteMessage } = params;
+    const allItems: TItem[] = [];
+    const pageHashes: string[] = [];
+
+    const firstRes = await fetchPage(1);
+    pageHashes.push(firstRes.rawHash);
+
+    if (!firstRes.ok) {
+      return {
+        ok: false,
+        status: firstRes.status,
+        items: [],
+        rawHash: firstRes.rawHash,
+        error: firstRes.error || `Falha ao consultar primeira página de ${endpoint}.`,
+        pagination: {
+          endpoint,
+          pageSize,
+          pagesFetched: 0,
+          totalExpected: null,
+          totalReceived: 0,
+          pendingCount: null,
+          completeness: 'FAILED',
+          errorMessage: firstRes.error || `HTTP ${firstRes.status}`,
+        },
+      };
+    }
+
+    allItems.push(...firstRes.items);
+    const totalExpected = firstRes.totalExpected;
+    let pagesFetched = 1;
+    let partialError: string | null = null;
+    const totalPagesNeeded = Math.ceil(Math.min(totalExpected, 10_000) / pageSize);
+
+    while (
+      pagesFetched < totalPagesNeeded &&
+      pagesFetched < maxPages &&
+      allItems.length < totalExpected &&
+      firstRes.items.length > 0
+    ) {
+      const nextPage = pagesFetched + 1;
+      const pageRes = await fetchPage(nextPage);
+      pageHashes.push(pageRes.rawHash);
+
+      if (!pageRes.ok) {
+        partialError =
+          pageRes.error || `Falha na página ${nextPage} de ${endpoint} (HTTP ${pageRes.status}).`;
+        break;
+      }
+
+      pagesFetched += 1;
+      if (pageRes.items.length === 0) break;
+      allItems.push(...pageRes.items);
+    }
+
+    const totalReceived = allItems.length;
+    const pendingCount = Math.max(0, totalExpected - totalReceived);
+    const isComplete = pendingCount === 0 && !partialError;
+
+    if (!isComplete && !partialError) {
+      partialError =
+        endpoint === '/api/issues/search' && totalExpected > 10_000 && totalReceived >= 10_000
+          ? 'Limite de janela de busca da Web API do MqrBridge/SonarCloud (10.000 registros) atingido; consulta classificada como PARTIAL.'
+          : formatIncompleteMessage(pagesFetched, totalReceived, totalExpected);
+    }
+
+    return {
+      ok: true,
+      status: firstRes.status,
+      items: allItems,
+      rawHash: computeSha256(pageHashes.join('|')),
+      pagination: {
+        endpoint,
+        pageSize,
+        pagesFetched,
+        totalExpected,
+        totalReceived,
+        pendingCount,
+        completeness: isComplete ? 'COMPLETE' : 'PARTIAL',
+        errorMessage: partialError,
+      },
+    };
+  }
+
   /**
    * Busca paginada completa de issues (/api/issues/search) (Seção 12).
    * - Não apresenta 100 itens como se fossem a totalidade quando `total > 100`.
@@ -329,100 +433,41 @@ export class MqrBridgeApiClient {
     error?: string;
   }> {
     const pageSize = Math.min(500, Math.max(1, options?.pageSize ?? 100));
-    const maxPages = Math.max(1, options?.maxPages ?? 50); // até 25.000 itens ou limite de 10.000 da API
-    const allIssues: RawSonarIssueApiItem[] = [];
-    const pageHashes: string[] = [];
+    const maxPages = Math.max(1, options?.maxPages ?? 50);
 
-    const firstRes = await this.searchProjectIssues(projectKey, pageSize, 1);
-    pageHashes.push(firstRes.rawHash);
-
-    if (!firstRes.ok || !firstRes.data) {
-      return {
-        ok: false,
-        status: firstRes.status,
-        issues: [],
-        rawHash: firstRes.rawHash,
-        error: firstRes.error || 'Falha ao consultar primeira página de /api/issues/search.',
-        pagination: {
-          endpoint: '/api/issues/search',
-          pageSize,
-          pagesFetched: 0,
-          totalExpected: null,
-          totalReceived: 0,
-          pendingCount: null,
-          completeness: 'FAILED',
-          errorMessage: firstRes.error || `HTTP ${firstRes.status}`,
-        },
-      };
-    }
-
-    const firstPageIssues = firstRes.data.issues || [];
-    allIssues.push(...firstPageIssues);
-
-    const totalExpected =
-      typeof firstRes.data.paging?.total === 'number'
-        ? firstRes.data.paging.total
-        : typeof firstRes.data.total === 'number'
-          ? firstRes.data.total
-          : firstPageIssues.length;
-
-    let pagesFetched = 1;
-    let partialError: string | null = null;
-
-    // A API de busca do MqrBridge/SonarCloud limita paginação direta a 10.000 registros
-    const apiWindowLimit = Math.min(totalExpected, 10_000);
-    const totalPagesNeeded = Math.ceil(apiWindowLimit / pageSize);
-
-    while (
-      pagesFetched < totalPagesNeeded &&
-      pagesFetched < maxPages &&
-      allIssues.length < totalExpected &&
-      firstPageIssues.length > 0
-    ) {
-      const nextPage = pagesFetched + 1;
-      const pageRes = await this.searchProjectIssues(projectKey, pageSize, nextPage);
-      pageHashes.push(pageRes.rawHash);
-
-      if (!pageRes.ok || !pageRes.data) {
-        partialError =
-          pageRes.error || `Falha na página ${nextPage} de /api/issues/search (HTTP ${pageRes.status}).`;
-        break;
-      }
-
-      const items = pageRes.data.issues || [];
-      pagesFetched += 1;
-      if (items.length === 0) {
-        break;
-      }
-      allIssues.push(...items);
-    }
-
-    const totalReceived = allIssues.length;
-    const pendingCount = Math.max(0, totalExpected - totalReceived);
-    const isComplete = pendingCount === 0 && !partialError;
-
-    if (!isComplete && !partialError && totalExpected > 10_000 && totalReceived >= 10_000) {
-      partialError =
-        'Limite de janela de busca da Web API do MqrBridge/SonarCloud (10.000 registros) atingido; consulta classificada como PARTIAL.';
-    } else if (!isComplete && !partialError) {
-      partialError = `Paginação interrompida após ${pagesFetched} página(s): recebidos ${totalReceived} de ${totalExpected} registros esperados.`;
-    }
+    const res = await this.fetchAllPaginatedSonarItems<RawSonarIssueApiItem>({
+      endpoint: '/api/issues/search',
+      pageSize,
+      maxPages,
+      fetchPage: async (page) => {
+        const r = await this.searchProjectIssues(projectKey, pageSize, page);
+        const items = r.data?.issues || [];
+        const totalExpected =
+          typeof r.data?.paging?.total === 'number'
+            ? r.data.paging.total
+            : typeof r.data?.total === 'number'
+              ? r.data.total
+              : items.length;
+        return {
+          ok: Boolean(r.ok && r.data),
+          status: r.status,
+          rawHash: r.rawHash,
+          error: r.error,
+          items,
+          totalExpected,
+        };
+      },
+      formatIncompleteMessage: (pagesFetched, totalReceived, totalExpected) =>
+        `Paginação interrompida após ${pagesFetched} página(s): recebidos ${totalReceived} de ${totalExpected} registros esperados.`,
+    });
 
     return {
-      ok: true,
-      status: firstRes.status,
-      issues: allIssues,
-      rawHash: computeSha256(pageHashes.join('|')),
-      pagination: {
-        endpoint: '/api/issues/search',
-        pageSize,
-        pagesFetched,
-        totalExpected,
-        totalReceived,
-        pendingCount,
-        completeness: isComplete ? 'COMPLETE' : 'PARTIAL',
-        errorMessage: partialError,
-      },
+      ok: res.ok,
+      status: res.status,
+      issues: res.items,
+      pagination: res.pagination,
+      rawHash: res.rawHash,
+      error: res.error,
     };
   }
 
@@ -459,91 +504,36 @@ export class MqrBridgeApiClient {
   }> {
     const pageSize = Math.min(500, Math.max(1, options?.pageSize ?? 100));
     const maxPages = Math.max(1, options?.maxPages ?? 50);
-    const allHotspots: RawSonarHotspotApiItem[] = [];
-    const pageHashes: string[] = [];
 
-    const firstRes = await this.searchSecurityHotspots(projectKey, pageSize, 1);
-    pageHashes.push(firstRes.rawHash);
-
-    if (!firstRes.ok || !firstRes.data) {
-      return {
-        ok: false,
-        status: firstRes.status,
-        hotspots: [],
-        rawHash: firstRes.rawHash,
-        error: firstRes.error || 'Falha ao consultar primeira página de /api/hotspots/search.',
-        pagination: {
-          endpoint: '/api/hotspots/search',
-          pageSize,
-          pagesFetched: 0,
-          totalExpected: null,
-          totalReceived: 0,
-          pendingCount: null,
-          completeness: 'FAILED',
-          errorMessage: firstRes.error || `HTTP ${firstRes.status}`,
-        },
-      };
-    }
-
-    const firstPageItems = firstRes.data.hotspots || [];
-    allHotspots.push(...firstPageItems);
-
-    const totalExpected =
-      typeof firstRes.data.paging?.total === 'number'
-        ? firstRes.data.paging.total
-        : firstPageItems.length;
-
-    let pagesFetched = 1;
-    let partialError: string | null = null;
-    const totalPagesNeeded = Math.ceil(Math.min(totalExpected, 10_000) / pageSize);
-
-    while (
-      pagesFetched < totalPagesNeeded &&
-      pagesFetched < maxPages &&
-      allHotspots.length < totalExpected &&
-      firstPageItems.length > 0
-    ) {
-      const nextPage = pagesFetched + 1;
-      const pageRes = await this.searchSecurityHotspots(projectKey, pageSize, nextPage);
-      pageHashes.push(pageRes.rawHash);
-
-      if (!pageRes.ok || !pageRes.data) {
-        partialError =
-          pageRes.error || `Falha na página ${nextPage} de /api/hotspots/search (HTTP ${pageRes.status}).`;
-        break;
-      }
-
-      const items = pageRes.data.hotspots || [];
-      pagesFetched += 1;
-      if (items.length === 0) {
-        break;
-      }
-      allHotspots.push(...items);
-    }
-
-    const totalReceived = allHotspots.length;
-    const pendingCount = Math.max(0, totalExpected - totalReceived);
-    const isComplete = pendingCount === 0 && !partialError;
-
-    if (!isComplete && !partialError) {
-      partialError = `Paginação de hotspots incompleta: recebidos ${totalReceived} de ${totalExpected} esperados.`;
-    }
+    const res = await this.fetchAllPaginatedSonarItems<RawSonarHotspotApiItem>({
+      endpoint: '/api/hotspots/search',
+      pageSize,
+      maxPages,
+      fetchPage: async (page) => {
+        const r = await this.searchSecurityHotspots(projectKey, pageSize, page);
+        const items = r.data?.hotspots || [];
+        const totalExpected =
+          typeof r.data?.paging?.total === 'number' ? r.data.paging.total : items.length;
+        return {
+          ok: Boolean(r.ok && r.data),
+          status: r.status,
+          rawHash: r.rawHash,
+          error: r.error,
+          items,
+          totalExpected,
+        };
+      },
+      formatIncompleteMessage: (_pagesFetched, totalReceived, totalExpected) =>
+        `Paginação de hotspots incompleta: recebidos ${totalReceived} de ${totalExpected} esperados.`,
+    });
 
     return {
-      ok: true,
-      status: firstRes.status,
-      hotspots: allHotspots,
-      rawHash: computeSha256(pageHashes.join('|')),
-      pagination: {
-        endpoint: '/api/hotspots/search',
-        pageSize,
-        pagesFetched,
-        totalExpected,
-        totalReceived,
-        pendingCount,
-        completeness: isComplete ? 'COMPLETE' : 'PARTIAL',
-        errorMessage: partialError,
-      },
+      ok: res.ok,
+      status: res.status,
+      hotspots: res.items,
+      pagination: res.pagination,
+      rawHash: res.rawHash,
+      error: res.error,
     };
   }
 

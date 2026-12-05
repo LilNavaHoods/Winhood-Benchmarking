@@ -1445,7 +1445,9 @@ export const VeracityAdaptersReportsModule: React.FC<
                     <select
                       aria-label="Filtrar Categoria no Relatório"
                       value={selectedCategoryFilter}
-                      onChange={(e) => setSelectedCategoryFilter(e.target.value as any)}
+                      onChange={(e) =>
+                        setSelectedCategoryFilter(e.target.value as BenchmarkCategoryKey | 'ALL')
+                      }
                       className="rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#080b10] px-3 py-1.5 text-xs font-mono text-slate-900 dark:text-slate-100"
                     >
                       <option value="ALL">Todas as 12 Categorias</option>

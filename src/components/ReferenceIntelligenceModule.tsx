@@ -122,12 +122,30 @@ export const ReferenceIntelligenceModule: React.FC<ReferenceIntelligenceModulePr
 
   // 5. Execution & Key Management
   const [execSwId, setExecSwId] = useState<string>('');
-  const [testExecResult, setTestExecResult] = useState<any>(null);
+  const [testExecResult, setTestExecResult] = useState<{
+    result?: {
+      runnerUsed?: string;
+      provenance?: { state?: string };
+      testsPassed?: number;
+      testsTotal?: number;
+      testsFailed?: number;
+      stderrSnippet?: string;
+    };
+  } | null>(null);
   const [testExecLoading, setTestExecLoading] = useState(false);
   const [perfUrl, setPerfUrl] = useState('http://127.0.0.1:3000/api/health');
   const [perfRequests, setPerfRequests] = useState(20);
   const [perfConcurrency, setPerfConcurrency] = useState(4);
-  const [perfResult, setPerfResult] = useState<any>(null);
+  const [perfResult, setPerfResult] = useState<{
+    status?: string;
+    throughputRps?: number;
+    p50LatencyMs?: number;
+    p95LatencyMs?: number;
+    p99LatencyMs?: number;
+    agentMetrics?: { runnerCpuPercent?: number; runnerMemoryRssMb?: number };
+    targetMetrics?: { cpuPercent?: number | string };
+    provenance?: { evidenceHash?: string };
+  } | null>(null);
   const [perfLoading, setPerfLoading] = useState(false);
   const [targets, setTargets] = useState<AuthorizedPerfTarget[]>([]);
   const [selectedTargetId, setSelectedTargetId] = useState<string>('');

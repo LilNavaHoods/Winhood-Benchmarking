@@ -84,6 +84,7 @@ export function generateCiSummaryReport(input) {
   const windows = input.windows || {};
 
   const linuxJobStatus = normalizeJobState(linux.jobResult);
+  const dockerJobStatus = normalizeJobState(input.dockerJobResult ?? input.docker?.jobResult);
   const windowsJobStatus = normalizeJobState(windows.jobResult);
 
   const linuxSteps = {
@@ -137,6 +138,7 @@ export function generateCiSummaryReport(input) {
 
   const allCriticalStates = [
     linuxJobStatus,
+    dockerJobStatus,
     windowsJobStatus,
     ...Object.values(linuxSteps),
     ...Object.values(windowsSteps),
@@ -145,6 +147,7 @@ export function generateCiSummaryReport(input) {
   let overallStatus = 'PASSED';
   if (
     linuxJobStatus === 'FAILED' ||
+    dockerJobStatus === 'FAILED' ||
     windowsJobStatus === 'FAILED' ||
     Object.values(linuxSteps).includes('FAILED') ||
     Object.values(windowsSteps).includes('FAILED')
@@ -156,8 +159,10 @@ export function generateCiSummaryReport(input) {
     overallStatus = 'BLOCKED';
   } else if (
     linuxJobStatus === 'SKIPPED' ||
+    dockerJobStatus === 'SKIPPED' ||
     windowsJobStatus === 'SKIPPED' ||
     linuxJobStatus === 'NOT_EXECUTED' ||
+    dockerJobStatus === 'NOT_EXECUTED' ||
     windowsJobStatus === 'NOT_EXECUTED' ||
     allCriticalStates.includes('SKIPPED') ||
     allCriticalStates.includes('NOT_EXECUTED') ||
@@ -175,7 +180,14 @@ export function generateCiSummaryReport(input) {
     '',
     `- **Overall Verdict:** \`${overallStatus}\``,
     `- **Linux Validation Job:** \`${linuxJobStatus}\``,
+    `- **Docker-First Validation Job (\`docker-first-validation\`):** \`${dockerJobStatus}\``,
     `- **Windows Desktop & Installer Job:** \`${windowsJobStatus}\``,
+    '',
+    '### Docker-First (`docker-first-validation`) Job Summary',
+    '',
+    '| Job | Status | Evidence / Scope |',
+    '| :--- | :--- | :--- |',
+    `| Docker-First Stack, Isolated Scanner Worker & E2E (\`docker-first-validation\`) | \`${dockerJobStatus}\` | Compose preflight, \`scripts/docker-up.sh\`, E2E persistence & 8 packaged scanners verification |`,
     '',
     '### Linux (`ubuntu-latest`) Stage Breakdown',
     '',
@@ -218,6 +230,7 @@ export function generateCiSummaryReport(input) {
   return {
     overallStatus,
     linuxJobStatus,
+    dockerJobStatus,
     windowsJobStatus,
     linuxSteps,
     windowsSteps,
@@ -261,8 +274,9 @@ export function runSelfTest() {
     installer_e2e: 'success',
   };
 
-  // Scenario 1: Linux success + Windows success
+  // Scenario 1: Linux success + Docker success + Windows success
   const s1 = generateCiSummaryReport({
+    dockerJobResult: 'success',
     linux: { jobResult: 'success', steps: allLinuxOk },
     windows: { jobResult: 'success', steps: allWinOk },
     artifacts: {
@@ -273,12 +287,15 @@ export function runSelfTest() {
     coverageTelemetry: { linesPct: 84.25, functionsPct: 89.47, branchesPct: 97.68, all13DomainsLinesPct: 60.97 },
   });
   assert.equal(s1.overallStatus, 'PASSED');
+  assert.equal(s1.dockerJobStatus, 'PASSED');
   assert.equal(s1.linuxSteps.browser_imports, 'PASSED');
   assert.equal(s1.linuxSteps.lint, 'PASSED');
   assert.equal(s1.windowsSteps.installer_e2e, 'PASSED');
+  assert.ok(s1.markdown.includes('- **Docker-First Validation Job (`docker-first-validation`):** `PASSED`'));
 
-  // Scenario 2: Linux success + Windows failure
+  // Scenario 2: Linux success + Docker success + Windows failure
   const s2 = generateCiSummaryReport({
+    dockerJobResult: 'success',
     linux: { jobResult: 'success', steps: s1.linuxSteps },
     windows: {
       jobResult: 'failure',
@@ -302,8 +319,9 @@ export function runSelfTest() {
   assert.equal(s2.windowsSteps.lint, 'FAILED');
   assert.equal(s2.windowsSteps.unit_tests, 'SKIPPED');
 
-  // Scenario 3: Linux failure + Windows skipped / not executed
+  // Scenario 3: Linux failure + Docker skipped + Windows skipped / not executed
   const s3 = generateCiSummaryReport({
+    dockerJobResult: 'skipped',
     linux: {
       jobResult: 'failure',
       steps: {
@@ -328,12 +346,14 @@ export function runSelfTest() {
     artifacts: { coverageSummaryPresent: false, desktopManifestPresent: false, windowsInstallerPresent: false },
   });
   assert.equal(s3.overallStatus, 'FAILED');
+  assert.equal(s3.dockerJobStatus, 'SKIPPED');
   assert.equal(s3.windowsJobStatus, 'SKIPPED');
   assert.equal(s3.linuxSteps.lint, 'SKIPPED');
   assert.ok(!s3.markdown.includes('| ESLint Quality & Security (`lint`) | `PASSED`'), 'Must never hardcode lint as PASSED');
 
   // Scenario 4: Failure before coverage (browser_imports fails -> build & coverage SKIPPED)
   const s4 = generateCiSummaryReport({
+    dockerJobResult: 'success',
     linux: {
       jobResult: 'failure',
       steps: {
@@ -364,6 +384,7 @@ export function runSelfTest() {
 
   // Scenario 5: Missing artifact after producer step failed
   const s5 = generateCiSummaryReport({
+    dockerJobResult: 'success',
     linux: {
       jobResult: 'failure',
       steps: {
@@ -384,6 +405,7 @@ export function runSelfTest() {
 
   // Scenario 6: Desktop build NOT_EXECUTED
   const s6 = generateCiSummaryReport({
+    dockerJobResult: 'success',
     linux: {
       jobResult: 'success',
       steps: { ...allLinuxOk, build_desktop: 'not_executed' },
@@ -406,6 +428,7 @@ export function runSelfTest() {
 
   // Scenario 7: Partially completed / BLOCKED (e.g. cancelled job or blocked installer)
   const s7 = generateCiSummaryReport({
+    dockerJobResult: 'success',
     linux: { jobResult: 'success', steps: allLinuxOk },
     windows: {
       jobResult: 'cancelled',
@@ -417,7 +440,50 @@ export function runSelfTest() {
   assert.equal(s7.windowsJobStatus, 'BLOCKED');
   assert.equal(s7.windowsSteps.inno_compile, 'BLOCKED');
 
-  return { passed: true, scenariosTested: 7 };
+  // Scenario 8: Docker-first validation failure must fail overall verdict even if Linux and Windows pass
+  const s8 = generateCiSummaryReport({
+    dockerJobResult: 'failure',
+    linux: { jobResult: 'success', steps: allLinuxOk },
+    windows: { jobResult: 'success', steps: allWinOk },
+    artifacts: {
+      coverageSummaryPresent: true,
+      desktopManifestPresent: true,
+      windowsInstallerPresent: true,
+    },
+  });
+  assert.equal(s8.overallStatus, 'FAILED');
+  assert.equal(s8.dockerJobStatus, 'FAILED');
+  assert.ok(s8.markdown.includes('- **Docker-First Validation Job (`docker-first-validation`):** `FAILED`'));
+  assert.ok(!s8.markdown.includes('- **Overall Verdict:** `PASSED`'));
+
+  // Scenario 9: Docker-first validation cancelled -> BLOCKED and skipped/missing -> PARTIAL (never PASSED)
+  const s9Cancelled = generateCiSummaryReport({
+    dockerJobResult: 'cancelled',
+    linux: { jobResult: 'success', steps: allLinuxOk },
+    windows: { jobResult: 'success', steps: allWinOk },
+    artifacts: {
+      coverageSummaryPresent: true,
+      desktopManifestPresent: true,
+      windowsInstallerPresent: true,
+    },
+  });
+  assert.equal(s9Cancelled.overallStatus, 'BLOCKED');
+  assert.equal(s9Cancelled.dockerJobStatus, 'BLOCKED');
+
+  const s9Skipped = generateCiSummaryReport({
+    dockerJobResult: 'skipped',
+    linux: { jobResult: 'success', steps: allLinuxOk },
+    windows: { jobResult: 'success', steps: allWinOk },
+    artifacts: {
+      coverageSummaryPresent: true,
+      desktopManifestPresent: true,
+      windowsInstallerPresent: true,
+    },
+  });
+  assert.equal(s9Skipped.overallStatus, 'PARTIAL');
+  assert.equal(s9Skipped.dockerJobStatus, 'SKIPPED');
+
+  return { passed: true, scenariosTested: 9 };
 }
 
 const isMain =
@@ -428,7 +494,7 @@ if (isMain) {
   const args = new Set(process.argv.slice(2));
   if (args.has('--self-test')) {
     const res = runSelfTest();
-    console.log(`[WinHood CI Summary] SELF-TEST PASSED (${res.scenariosTested}/7 propagation scenarios verified).`);
+    console.log(`[WinHood CI Summary] SELF-TEST PASSED (${res.scenariosTested}/${res.scenariosTested} propagation scenarios verified).`);
     process.exit(0);
   }
 

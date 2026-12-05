@@ -79,6 +79,86 @@ export class CoverageReportParser {
     return CoverageReportParser.parseLcov(sourceFiles, combinedRaw);
   }
 
+  private static recordLcovDaLine(
+    fileLinesMap: Map<string, Map<number, number>>,
+    currentSf: string,
+    line: string
+  ): boolean {
+    const parts = line.slice(3).split(',');
+    const lineNum = Number.parseInt(parts[0] || '', 10);
+    if (Number.isNaN(lineNum)) return false;
+    const hits = Number.parseInt(parts[1] || '0', 10) || 0;
+    const perFile = fileLinesMap.get(currentSf) ?? new Map<number, number>();
+    perFile.set(lineNum, Math.max(perFile.get(lineNum) ?? 0, hits));
+    fileLinesMap.set(currentSf, perFile);
+    return true;
+  }
+
+  private static recordLcovBrdaLine(
+    fileBranchesMap: Map<string, Map<string, number>>,
+    currentSf: string,
+    line: string
+  ): void {
+    const parts = line.slice(5).split(',');
+    if (parts.length < 4) return;
+    const key = `${parts[0]}:${parts[1]}:${parts[2]}`;
+    const taken = parts[3] === '-' ? 0 : Number.parseInt(parts[3] || '0', 10) || 0;
+    const bf = fileBranchesMap.get(currentSf) ?? new Map<string, number>();
+    bf.set(key, Math.max(bf.get(key) ?? 0, taken));
+    fileBranchesMap.set(currentSf, bf);
+  }
+
+  private static collectLcovRecords(content: string): {
+    fileLinesMap: Map<string, Map<number, number>>;
+    fileBranchesMap: Map<string, Map<string, number>>;
+    fallbackLf: number;
+    fallbackLh: number;
+    fallbackBrf: number;
+    fallbackBrh: number;
+    sawDaLines: boolean;
+  } {
+    const fileLinesMap = new Map<string, Map<number, number>>();
+    const fileBranchesMap = new Map<string, Map<string, number>>();
+    let fallbackLf = 0;
+    let fallbackLh = 0;
+    let fallbackBrf = 0;
+    let fallbackBrh = 0;
+    let currentSf = '__default__';
+    let sawDaLines = false;
+
+    for (const rawLine of content.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line) continue;
+      if (line.startsWith('SF:')) {
+        currentSf = line.slice(3).trim() || '__default__';
+      } else if (line.startsWith('DA:')) {
+        if (CoverageReportParser.recordLcovDaLine(fileLinesMap, currentSf, line)) {
+          sawDaLines = true;
+        }
+      } else if (line.startsWith('BRDA:')) {
+        CoverageReportParser.recordLcovBrdaLine(fileBranchesMap, currentSf, line);
+      } else if (line.startsWith('LF:')) {
+        fallbackLf += Number.parseInt(line.slice(3), 10) || 0;
+      } else if (line.startsWith('LH:')) {
+        fallbackLh += Number.parseInt(line.slice(3), 10) || 0;
+      } else if (line.startsWith('BRF:')) {
+        fallbackBrf += Number.parseInt(line.slice(4), 10) || 0;
+      } else if (line.startsWith('BRH:')) {
+        fallbackBrh += Number.parseInt(line.slice(4), 10) || 0;
+      }
+    }
+
+    return {
+      fileLinesMap,
+      fileBranchesMap,
+      fallbackLf,
+      fallbackLh,
+      fallbackBrf,
+      fallbackBrh,
+      sawDaLines,
+    };
+  }
+
   public static parseLcov(sourceFiles: string[], content: string): ParsedCoverageReportSummary {
     if (!content || !content.trim()) {
       return {
@@ -97,78 +177,32 @@ export class CoverageReportParser {
       };
     }
 
-    // Aggregate per SF (source file) deduplicating repeated blocks across multiple reports
-    const fileLinesMap = new Map<string, Map<number, number>>();
-    const fileBranchesMap = new Map<string, Map<string, number>>();
-    let fallbackLf = 0;
-    let fallbackLh = 0;
-    let fallbackBrf = 0;
-    let fallbackBrh = 0;
-    let currentSf = '__default__';
-    let sawDaLines = false;
-
-    for (const rawLine of content.split(/\r?\n/)) {
-      const line = rawLine.trim();
-      if (!line) continue;
-      if (line.startsWith('SF:')) {
-        currentSf = line.slice(3).trim() || '__default__';
-        if (!fileLinesMap.has(currentSf)) fileLinesMap.set(currentSf, new Map());
-        if (!fileBranchesMap.has(currentSf)) fileBranchesMap.set(currentSf, new Map());
-      } else if (line.startsWith('DA:')) {
-        const parts = line.slice(3).split(',');
-        const lineNum = Number.parseInt(parts[0] || '', 10);
-        const hits = Number.parseInt(parts[1] || '0', 10) || 0;
-        if (!Number.isNaN(lineNum)) {
-          sawDaLines = true;
-          if (!fileLinesMap.has(currentSf)) fileLinesMap.set(currentSf, new Map());
-          const perFile = fileLinesMap.get(currentSf)!;
-          perFile.set(lineNum, Math.max(perFile.get(lineNum) ?? 0, hits));
-        }
-      } else if (line.startsWith('BRDA:')) {
-        const parts = line.slice(5).split(',');
-        if (parts.length >= 4) {
-          const key = `${parts[0]}:${parts[1]}:${parts[2]}`;
-          const taken = parts[3] === '-' ? 0 : Number.parseInt(parts[3] || '0', 10) || 0;
-          if (!fileBranchesMap.has(currentSf)) fileBranchesMap.set(currentSf, new Map());
-          const bf = fileBranchesMap.get(currentSf)!;
-          bf.set(key, Math.max(bf.get(key) ?? 0, taken));
-        }
-      } else if (line.startsWith('LF:')) {
-        fallbackLf += Number.parseInt(line.slice(3), 10) || 0;
-      } else if (line.startsWith('LH:')) {
-        fallbackLh += Number.parseInt(line.slice(3), 10) || 0;
-      } else if (line.startsWith('BRF:')) {
-        fallbackBrf += Number.parseInt(line.slice(4), 10) || 0;
-      } else if (line.startsWith('BRH:')) {
-        fallbackBrh += Number.parseInt(line.slice(4), 10) || 0;
-      }
-    }
-
+    const rec = CoverageReportParser.collectLcovRecords(content);
     let linesFound = 0;
     let linesHit = 0;
-    if (sawDaLines) {
-      for (const perFile of fileLinesMap.values()) {
+    if (rec.sawDaLines) {
+      for (const perFile of rec.fileLinesMap.values()) {
         for (const hits of perFile.values()) {
           linesFound += 1;
           if (hits > 0) linesHit += 1;
         }
       }
     } else {
-      linesFound = fallbackLf;
-      linesHit = fallbackLh;
+      linesFound = rec.fallbackLf;
+      linesHit = rec.fallbackLh;
     }
 
     let branchesFound = 0;
     let branchesHit = 0;
-    for (const bf of fileBranchesMap.values()) {
+    for (const bf of rec.fileBranchesMap.values()) {
       for (const hits of bf.values()) {
         branchesFound += 1;
         if (hits > 0) branchesHit += 1;
       }
     }
-    if (branchesFound === 0 && fallbackBrf > 0) {
-      branchesFound = fallbackBrf;
-      branchesHit = fallbackBrh;
+    if (branchesFound === 0 && rec.fallbackBrf > 0) {
+      branchesFound = rec.fallbackBrf;
+      branchesHit = rec.fallbackBrh;
     }
 
     const linePct = linesFound > 0 ? Math.round((linesHit / linesFound) * 1000) / 10 : null;
@@ -278,6 +312,23 @@ export class CoverageReportParser {
     };
   }
 
+  private static computeCoberturaMetricPercent(
+    found: number | null,
+    hit: number | null,
+    rateMatch: RegExpMatchArray | null
+  ): { pct: number | null; usedRateFallback: boolean } {
+    if (found !== null && hit !== null && found > 0) {
+      return { pct: Math.round((hit / found) * 1000) / 10, usedRateFallback: false };
+    }
+    if (rateMatch) {
+      const rate = Number.parseFloat(rateMatch[1]!);
+      if (!Number.isNaN(rate) && rate >= 0 && rate <= 1) {
+        return { pct: Math.round(rate * 1000) / 10, usedRateFallback: true };
+      }
+    }
+    return { pct: null, usedRateFallback: false };
+  }
+
   public static parseCoberturaXml(sourceFiles: string[], content: string): ParsedCoverageReportSummary {
     const linesValidM = content.match(/lines-valid="(\d+)"/);
     const linesCovM = content.match(/lines-covered="(\d+)"/);
@@ -292,44 +343,32 @@ export class CoverageReportParser {
     const branchesFound: number | null = branchesValidM ? Number.parseInt(branchesValidM[1]!, 10) : null;
     const branchesHit: number | null = branchesCovM ? Number.parseInt(branchesCovM[1]!, 10) : null;
 
-    let linePct: number | null = null;
-    const limitations: string[] = [];
+    const lineRes = CoverageReportParser.computeCoberturaMetricPercent(linesFound, linesHit, lineRateM);
+    const branchRes = CoverageReportParser.computeCoberturaMetricPercent(
+      branchesFound,
+      branchesHit,
+      branchRateM
+    );
 
-    if (linesFound !== null && linesHit !== null && linesFound > 0) {
-      linePct = Math.round((linesHit / linesFound) * 1000) / 10;
-    } else if (lineRateM) {
-      const rate = Number.parseFloat(lineRateM[1]!);
-      if (!Number.isNaN(rate) && rate >= 0 && rate <= 1) {
-        linePct = Math.round(rate * 1000) / 10;
-        limitations.push(
-          'Cobertura XML informou apenas line-rate agregado sem lines-valid/lines-covered; contagem absoluta de linhas permanece null.'
-        );
-      }
-    }
-
-    let branchPct: number | null = null;
-    if (branchesFound !== null && branchesHit !== null && branchesFound > 0) {
-      branchPct = Math.round((branchesHit / branchesFound) * 1000) / 10;
-    } else if (branchRateM) {
-      const bRate = Number.parseFloat(branchRateM[1]!);
-      if (!Number.isNaN(bRate) && bRate >= 0 && bRate <= 1) {
-        branchPct = Math.round(bRate * 1000) / 10;
-      }
-    }
+    const limitations = lineRes.usedRateFallback
+      ? [
+          'Cobertura XML informou apenas line-rate agregado sem lines-valid/lines-covered; contagem absoluta de linhas permanece null.',
+        ]
+      : undefined;
 
     return {
-      found: linePct !== null,
+      found: lineRes.pct !== null,
       format: 'COBERTURA_XML',
       sourceFiles,
       linesFound,
       linesHit,
       branchesFound,
       branchesHit,
-      lineCoveragePercent: linePct,
-      branchCoveragePercent: branchPct,
-      state: linePct !== null ? 'MEASURED' : 'INCONCLUSIVE',
+      lineCoveragePercent: lineRes.pct,
+      branchCoveragePercent: branchRes.pct,
+      state: lineRes.pct !== null ? 'MEASURED' : 'INCONCLUSIVE',
       evidenceHash: crypto.createHash('sha256').update(content, 'utf8').digest('hex'),
-      limitations: limitations.length > 0 ? limitations : undefined,
+      limitations,
     };
   }
 

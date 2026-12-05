@@ -1033,4 +1033,249 @@ test('Phase 3 P0 Unified Quality Gate Contract: 9 mandatory scenarios without Fu
   assert.equal(sharedPartial.executiveDecision, 'INCONCLUSIVE');
 });
 
+test('WH-AUD-005: Triage Inheritance (issue_triage_decisions) across runs and automatic revocation on expires_at < now', async () => {
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const { SqliteDatabaseAdapter, computeCanonicalFindingFingerprint } = await import(
+    '../storage/SqliteDatabaseAdapter'
+  );
+  const { executeBenchmarkRunOrchestration } = await import('../engine/benchmarkOrchestrator');
+  const { DEFAULT_CATEGORY_WEIGHTS } = await import('../engine/scoringEngine');
+  const { buildTechnicalInventory } = await import('../engine/staticAnalyzer');
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wh-triage-inherit-'));
+  const projectId = 'proj-triage-inheritance-001';
+  SqliteDatabaseAdapter.clearInMemoryTriageCacheForProject(projectId);
+  const adapter = new SqliteDatabaseAdapter(tmpDir);
+
+  try {
+    const lcovContent = [
+      'TN:',
+      'SF:src/service.ts',
+      'DA:1,5',
+      'DA:2,5',
+      'DA:3,5',
+      'DA:4,5',
+      'DA:5,5',
+      'LF:5',
+      'LH:5',
+      'end_of_record',
+    ].join('\n');
+
+    const sourceFiles: Record<string, string> = {
+      'src/service.ts': [
+        'export function runDynamicRule(expression: string): unknown {',
+        '  // Dynamically evaluates trusted DSL expression in sandboxed test fixture',
+        '  return eval(expression);',
+        '}',
+        'export const VERSION = "1.0.0";',
+      ].join('\n'),
+      'coverage/lcov.info': lcovContent,
+    };
+
+    const inv = buildTechnicalInventory(sourceFiles, tmpDir);
+    const targetSoftware: import('../types/benchmark').Software = {
+      ...makeSoftware(),
+      id: 'sw-triage-target',
+      projectId,
+      name: 'TriageTargetService',
+      version: '1.0.0',
+      category: 'Backend Service',
+      description: 'Serviço para teste de herança de triagem DevSecOps',
+      vendor: 'WinHood QA',
+      licenseType: 'MIT',
+      officialUrl: 'https://localhost/triage-target',
+      languages: ['TypeScript'],
+      packageSha256: inv.packageSha256,
+      sourceFilesContent: sourceFiles,
+      inventory: {
+        totalFiles: inv.totalFiles,
+        eligibleFiles: inv.eligibleFiles,
+        totalLinesOfCode: inv.totalLinesOfCode,
+        totalSizeBytes: inv.totalSizeBytes,
+        languageBreakdown: inv.languageBreakdown,
+        files: inv.files,
+        isolatedStoragePath: tmpDir,
+        verifiedIntegrity: true,
+      },
+    };
+
+    const equivalenceEnvironment = {
+      cpuCoresLimit: 4,
+      memoryMbLimit: 4096,
+      osTarget: 'Linux Worker',
+      workloadConcurrency: 50,
+      dastFormalAuthorization: false,
+      authorizedByOwner: 'QA',
+    };
+
+    // 1. Run #1: Blocking finding (eval -> dynamic code exec) causes Quality Gate to block
+    const run1 = executeBenchmarkRunOrchestration({
+      runId: 'run-triage-001',
+      projectId,
+      projectName: 'Triage Inheritance Project',
+      profileName: 'Standard Gate',
+      softwares: [targetSoftware],
+      weights: DEFAULT_CATEGORY_WEIGHTS,
+      qualityGateId: 'winhood-standard-v2',
+      enablePenaltyCaps: true,
+      equivalenceEnvironment,
+      deterministicTimestamp: '2026-12-04T10:00:00.000Z',
+    });
+
+    assert.ok(run1.findings.length >= 1, 'Run #1 must detect at least one blocking finding');
+    const blockingFindingRun1 = run1.findings.find(
+      (f) => f.severity === 'BLOCKER' || f.severity === 'CRITICAL'
+    );
+    assert.ok(blockingFindingRun1, 'Run #1 must contain a BLOCKER/CRITICAL finding');
+    const fingerprint = computeCanonicalFindingFingerprint(blockingFindingRun1);
+    assert.ok(fingerprint.length >= 16, 'Finding must have a deterministic canonical fingerprint');
+
+    const gateEvalRun1 = QualityGateEngine.evaluate({
+      gateId: 'winhood-standard-v2',
+      findings: run1.findings,
+      scoreCard: run1.scoreCards[0],
+      scopeCoveragePercent: 100,
+      evidenceConfidence: 'HIGH',
+      evidenceVerified: true,
+    });
+    assert.equal(gateEvalRun1.decision, 'BLOCKED', 'Run #1 Quality Gate must be BLOCKED');
+    assert.equal(run1.scoreCards[0]?.qualityGate?.status, 'FAILED');
+
+    // 2. Operator marks all blocking findings in Run #1 as FALSE_POSITIVE with future expires_at
+    for (const f of run1.findings) {
+      const fp = computeCanonicalFindingFingerprint(f);
+      adapter.upsertTriageDecision({
+        projectId,
+        fingerprint: fp,
+        lifecycleState: 'FALSE_POSITIVE',
+        validationStatus: 'FALSE_POSITIVE_REVIEWED',
+        rationale: 'Falso positivo validado: DSL executada apenas em fixture isolada de teste.',
+        reviewedBy: 'secops-architect',
+        reviewedAt: '2026-12-04T10:05:00.000Z',
+        expiresAt: '2026-12-31T23:59:59.000Z',
+        sourceRunId: run1.id,
+        ruleId: f.originalRuleId,
+      });
+    }
+
+    // 3. Run #2 on the same project: automatically inherits FALSE_POSITIVE via fingerprint and approves Quality Gate
+    const run2 = executeBenchmarkRunOrchestration({
+      runId: 'run-triage-002',
+      projectId,
+      projectName: 'Triage Inheritance Project',
+      profileName: 'Standard Gate',
+      softwares: [targetSoftware],
+      weights: DEFAULT_CATEGORY_WEIGHTS,
+      qualityGateId: 'winhood-standard-v2',
+      enablePenaltyCaps: true,
+      equivalenceEnvironment,
+      deterministicTimestamp: '2026-12-04T11:00:00.000Z',
+    });
+
+    const inheritedFindingRun2 = run2.findings.find(
+      (f) => computeCanonicalFindingFingerprint(f) === fingerprint
+    );
+    assert.ok(inheritedFindingRun2, 'Run #2 must detect the same finding by fingerprint');
+    assert.equal(inheritedFindingRun2.lifecycleState, 'FALSE_POSITIVE');
+    assert.equal(inheritedFindingRun2.validationStatus, 'FALSE_POSITIVE_REVIEWED');
+    assert.equal(
+      inheritedFindingRun2.inheritedFromRunId,
+      'run-triage-001',
+      'Run #2 finding must record inheritedFromRunId pointing to Run #1'
+    );
+
+    const evidenceWithInheritance = run2.evidenceChain.find(
+      (ev) => ev.inheritedFromRunId === 'run-triage-001'
+    );
+    assert.ok(
+      evidenceWithInheritance,
+      'Run #2 evidenceChain must record inheritedFromRunId in the verifiable evidence trail'
+    );
+    assert.equal(run2.evidenceVerification?.valid, true);
+
+    const gateEvalRun2 = QualityGateEngine.evaluate({
+      gateId: 'winhood-standard-v2',
+      findings: run2.findings,
+      scoreCard: run2.scoreCards[0],
+      scopeCoveragePercent: 100,
+      evidenceConfidence: 'HIGH',
+      evidenceVerified: true,
+    });
+    assert.equal(
+      gateEvalRun2.decision,
+      'APPROVED',
+      'Run #2 Quality Gate must APPROVE after inheriting FALSE_POSITIVE triage decision'
+    );
+    assert.equal(run2.scoreCards[0]?.qualityGate?.status, 'PASSED');
+
+    // 4. Decision expires (expires_at < Run #3 timestamp) -> Run #3 automatically revokes back to OPEN and blocks Quality Gate
+    for (const f of run1.findings) {
+      const fp = computeCanonicalFindingFingerprint(f);
+      adapter.upsertTriageDecision({
+        projectId,
+        fingerprint: fp,
+        lifecycleState: 'FALSE_POSITIVE',
+        validationStatus: 'FALSE_POSITIVE_REVIEWED',
+        rationale: 'Exceção temporária expirada.',
+        reviewedBy: 'secops-architect',
+        reviewedAt: '2026-12-01T10:00:00.000Z',
+        expiresAt: '2026-12-03T00:00:00.000Z', // In the past relative to Run #3 (2026-12-04T12:00:00Z)
+        sourceRunId: run1.id,
+        ruleId: f.originalRuleId,
+      });
+    }
+
+    const run3 = executeBenchmarkRunOrchestration({
+      runId: 'run-triage-003',
+      projectId,
+      projectName: 'Triage Inheritance Project',
+      profileName: 'Standard Gate',
+      softwares: [targetSoftware],
+      weights: DEFAULT_CATEGORY_WEIGHTS,
+      qualityGateId: 'winhood-standard-v2',
+      enablePenaltyCaps: true,
+      equivalenceEnvironment,
+      deterministicTimestamp: '2026-12-04T12:00:00.000Z',
+    });
+
+    const revokedFindingRun3 = run3.findings.find(
+      (f) => computeCanonicalFindingFingerprint(f) === fingerprint
+    );
+    assert.ok(revokedFindingRun3, 'Run #3 must contain the finding');
+    assert.equal(
+      revokedFindingRun3.lifecycleState,
+      'OPEN',
+      'Expired triage decision must automatically revert finding lifecycleState to OPEN'
+    );
+    assert.equal(
+      revokedFindingRun3.validationStatus,
+      'OPEN',
+      'Expired triage decision must automatically revert finding validationStatus to OPEN'
+    );
+    assert.equal(revokedFindingRun3.inheritedFromRunId, undefined);
+
+    const gateEvalRun3 = QualityGateEngine.evaluate({
+      gateId: 'winhood-standard-v2',
+      findings: run3.findings,
+      scoreCard: run3.scoreCards[0],
+      scopeCoveragePercent: 100,
+      evidenceConfidence: 'HIGH',
+      evidenceVerified: true,
+    });
+    assert.equal(
+      gateEvalRun3.decision,
+      'BLOCKED',
+      'Run #3 Quality Gate must BLOCK again when triage decision has expired'
+    );
+    assert.equal(run3.scoreCards[0]?.qualityGate?.status, 'FAILED');
+  } finally {
+    adapter.close();
+    SqliteDatabaseAdapter.clearInMemoryTriageCacheForProject(projectId);
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+
 

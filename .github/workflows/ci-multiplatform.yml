@@ -125,6 +125,7 @@ jobs:
           test -s dist/index.html
           test -s dist-server/server.mjs
           test -s dist-server/scanner-worker.mjs
+          test -s dist-cli/winhood-cli.mjs
           node scripts/verify-docker-local-web.mjs --self-hosted
           if command -v docker >/dev/null 2>&1; then
             WINHOOD_KEYSTORE_MASTER_SECRET=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef \
@@ -423,7 +424,7 @@ jobs:
 
   ci-summary:
     name: Consolidated Multiplatform CI Summary
-    needs: [linux-validation, windows-desktop-validation]
+    needs: [linux-validation, docker-first-validation, windows-desktop-validation]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -435,13 +436,14 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Validate ci-summary self-test suite (7 scenarios)
+      - name: Validate ci-summary self-test suite (9 scenarios)
         run: node scripts/ci-summary.mjs --self-test
 
       - name: Generate and publish truthful cross-job CI summary
         env:
           CI_SUMMARY_INPUT_JSON: |
             {
+              "dockerJobResult": "${{ needs.docker-first-validation.result }}",
               "linux": {
                 "jobResult": "${{ needs.linux-validation.result }}",
                 "steps": {

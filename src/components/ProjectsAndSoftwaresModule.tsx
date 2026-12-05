@@ -79,9 +79,9 @@ export const ProjectsAndSoftwaresModule: React.FC<ProjectsAndSoftwaresModuleProp
     let skipped = 0;
 
     for (let i = 0; i < files.length; i++) {
-      const f = files[i];
+      const f = files[i] as (File & { webkitRelativePath?: string }) | undefined;
       if (!f) continue;
-      const rawRel = (f as any).webkitRelativePath || f.name;
+      const rawRel = f.webkitRelativePath || f.name;
       const cleanRel = String(rawRel).replace(/\\/g, '/').replace(/^\/+/, '');
       if (!cleanRel || IGNORED_RE.test(cleanRel) || BIN_EXT_RE.test(cleanRel) || f.size > 2 * 1024 * 1024) {
         skipped += 1;

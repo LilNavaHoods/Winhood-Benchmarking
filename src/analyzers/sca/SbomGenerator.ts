@@ -63,6 +63,33 @@ export const KNOWN_OSS_PACKAGE_LICENSES: Readonly<Record<string, string>> = {
 
 const nodeModulesLicenseCache = new Map<string, string>();
 
+function readNodeModulesLicense(normalizedName: string): string | null {
+  const cached = nodeModulesLicenseCache.get(normalizedName);
+  if (cached) return cached;
+  const isSafeNpmPkgName =
+    /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/i.test(normalizedName) &&
+    !normalizedName.includes('..') &&
+    !normalizedName.includes('\\');
+  if (!isSafeNpmPkgName) return null;
+  try {
+    const nodeModulesRoot = path.resolve(process.cwd(), 'node_modules');
+    const nmPkgPath = path.resolve(nodeModulesRoot, normalizedName, 'package.json');
+    if (!nmPkgPath.startsWith(`${nodeModulesRoot}${path.sep}`) || !fs.existsSync(nmPkgPath)) {
+      return null;
+    }
+    const parsed = JSON.parse(fs.readFileSync(nmPkgPath, 'utf8'));
+    const rawLic = typeof parsed?.license === 'string' ? parsed.license : parsed?.license?.type;
+    const lic = typeof rawLic === 'string' ? rawLic.trim() : '';
+    if (lic) {
+      nodeModulesLicenseCache.set(normalizedName, lic);
+      return lic;
+    }
+  } catch {
+    // Ignore local node_modules read failures
+  }
+  return null;
+}
+
 export function resolvePackageSpdxLicenseWithProvenance(
   pkgName: string,
   explicitLicense?: string,
@@ -74,55 +101,18 @@ export function resolvePackageSpdxLicenseWithProvenance(
     return { license: cleanExplicit, provenance: 'LOCKFILE_DECLARED' };
   }
   const normalizedName = pkgName.trim();
-  const lowerName = normalizedName.toLowerCase();
-
-  // Check verifiable local node_modules/package.json first
-  const cached = nodeModulesLicenseCache.get(normalizedName);
-  if (cached) {
-    return { license: cached, provenance: 'NODE_MODULES_DECLARED' };
-  }
-  try {
-    const isSafeNpmPkgName =
-      /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/i.test(normalizedName) &&
-      !normalizedName.includes('..') &&
-      !normalizedName.includes('\\');
-    if (isSafeNpmPkgName) {
-      const nodeModulesRoot = path.resolve(process.cwd(), 'node_modules');
-      const nmPkgPath = path.resolve(nodeModulesRoot, normalizedName, 'package.json');
-      if (nmPkgPath.startsWith(`${nodeModulesRoot}${path.sep}`) && fs.existsSync(nmPkgPath)) {
-        const parsed = JSON.parse(fs.readFileSync(nmPkgPath, 'utf8'));
-        const lic =
-          typeof parsed?.license === 'string'
-            ? parsed.license.trim()
-            : typeof parsed?.license?.type === 'string'
-              ? parsed.license.type.trim()
-              : '';
-        if (lic) {
-          nodeModulesLicenseCache.set(normalizedName, lic);
-          return { license: lic, provenance: 'NODE_MODULES_DECLARED' };
-        }
-      }
-    }
-  } catch {
-    // Ignore local node_modules read failures
+  const nmLicense = readNodeModulesLicense(normalizedName);
+  if (nmLicense) {
+    return { license: nmLicense, provenance: 'NODE_MODULES_DECLARED' };
   }
 
-  // If strictProvenance is enabled, never infer license from package name or root project manifest
   if (options?.strictProvenance) {
     return { license: 'NOASSERTION', provenance: 'UNVERIFIED' };
   }
 
-  if (KNOWN_OSS_PACKAGE_LICENSES[normalizedName]) {
-    return {
-      license: KNOWN_OSS_PACKAGE_LICENSES[normalizedName]!,
-      provenance: 'KNOWN_ECOSYSTEM_REGISTRY',
-    };
-  }
-  if (KNOWN_OSS_PACKAGE_LICENSES[lowerName]) {
-    return {
-      license: KNOWN_OSS_PACKAGE_LICENSES[lowerName]!,
-      provenance: 'KNOWN_ECOSYSTEM_REGISTRY',
-    };
+  const known = KNOWN_OSS_PACKAGE_LICENSES[normalizedName] || KNOWN_OSS_PACKAGE_LICENSES[normalizedName.toLowerCase()];
+  if (known) {
+    return { license: known, provenance: 'KNOWN_ECOSYSTEM_REGISTRY' };
   }
   if (normalizedName.startsWith('@types/')) {
     return { license: 'MIT', provenance: 'KNOWN_ECOSYSTEM_REGISTRY' };
@@ -167,15 +157,73 @@ const ISO_TIMESTAMP_REGEX = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/;
  * requirements.txt, pyproject.toml, pom.xml, go.mod, Cargo.toml, Cargo.lock, *.csproj
  */
 export class SbomGenerator {
-  public static validateCycloneDxSchema(
-    cdx: Record<string, any> | undefined,
-    expectedSpecVersion: '1.5' | '1.7'
-  ): { valid: boolean; errors: string[] } {
-    const errors: string[] = [];
-    const prefix = `CycloneDX ${expectedSpecVersion}`;
-    if (!cdx || typeof cdx !== 'object') {
-      return { valid: false, errors: [`${prefix} JSON document missing.`] };
+  private static validateCycloneDxComponentItem(
+    comp: Record<string, unknown> | undefined,
+    i: number,
+    prefix: string,
+    knownRefs: Set<string>,
+    errors: string[]
+  ): void {
+    if (!comp || typeof comp !== 'object') {
+      errors.push(`${prefix} components[${i}] must be an object.`);
+      return;
     }
+    if (typeof comp.name !== 'string' || !comp.name.trim()) {
+      errors.push(`${prefix} components[${i}].name must be a non-empty string.`);
+    }
+    if (typeof comp.version !== 'string' || !comp.version.trim()) {
+      errors.push(`${prefix} components[${i}].version must be a non-empty string.`);
+    }
+    const bomRef = comp['bom-ref'];
+    if (typeof bomRef !== 'string' || !bomRef.trim()) {
+      errors.push(`${prefix} components[${i}].bom-ref is required.`);
+    } else if (knownRefs.has(bomRef)) {
+      errors.push(`${prefix} duplicate bom-ref "${bomRef}".`);
+    } else {
+      knownRefs.add(bomRef);
+    }
+    if (comp.purl !== undefined && (typeof comp.purl !== 'string' || !PURL_REGEX.test(comp.purl))) {
+      errors.push(`${prefix} components[${i}].purl invalid: "${String(comp.purl)}".`);
+    }
+    if (Array.isArray(comp.hashes)) {
+      for (const h of comp.hashes as Array<{ alg?: unknown; content?: unknown }>) {
+        if (h?.alg === 'SHA-256' && !SHA256_HEX_REGEX.test(String(h?.content || ''))) {
+          errors.push(`${prefix} components[${i}] has invalid SHA-256 digest.`);
+        }
+      }
+    }
+  }
+
+  private static validateCycloneDxDependencies(
+    dependencies: unknown,
+    prefix: string,
+    knownRefs: Set<string>,
+    errors: string[]
+  ): void {
+    if (!Array.isArray(dependencies)) {
+      errors.push(`${prefix} dependencies graph array is required.`);
+      return;
+    }
+    for (const dep of dependencies as Array<{ ref?: unknown; dependsOn?: unknown }>) {
+      if (!dep || typeof dep.ref !== 'string' || !knownRefs.has(dep.ref)) {
+        errors.push(`${prefix} dependencies contains unknown ref "${String(dep?.ref)}".`);
+      }
+      if (Array.isArray(dep?.dependsOn)) {
+        for (const target of dep.dependsOn) {
+          if (typeof target !== 'string' || !knownRefs.has(target)) {
+            errors.push(`${prefix} dependency target "${String(target)}" is dangling/missing from components.`);
+          }
+        }
+      }
+    }
+  }
+
+  private static validateCycloneDxHeader(
+    cdx: Record<string, unknown>,
+    prefix: string,
+    expectedSpecVersion: '1.5' | '1.7',
+    errors: string[]
+  ): { component?: { name?: unknown; type?: unknown; 'bom-ref'?: unknown } } {
     if (cdx.bomFormat !== 'CycloneDX') errors.push(`${prefix} bomFormat must be "CycloneDX".`);
     if (cdx.specVersion !== expectedSpecVersion) {
       errors.push(`${prefix} specVersion must be "${expectedSpecVersion}".`);
@@ -186,80 +234,97 @@ export class SbomGenerator {
     if (typeof cdx.version !== 'number' || !Number.isInteger(cdx.version) || cdx.version < 1) {
       errors.push(`${prefix} version must be an integer >= 1.`);
     }
-    if (typeof cdx.metadata?.timestamp !== 'string' || !ISO_TIMESTAMP_REGEX.test(cdx.metadata.timestamp)) {
+    const meta = (cdx.metadata && typeof cdx.metadata === 'object' ? cdx.metadata : {}) as {
+      timestamp?: unknown;
+      component?: { name?: unknown; type?: unknown; 'bom-ref'?: unknown };
+    };
+    if (typeof meta.timestamp !== 'string' || !ISO_TIMESTAMP_REGEX.test(meta.timestamp)) {
       errors.push(`${prefix} metadata.timestamp must be a valid ISO-8601 UTC timestamp.`);
     }
     if (
-      !cdx.metadata?.component ||
-      typeof cdx.metadata.component.name !== 'string' ||
-      !cdx.metadata.component.name.trim() ||
-      typeof cdx.metadata.component.type !== 'string'
+      !meta.component ||
+      typeof meta.component.name !== 'string' ||
+      !meta.component.name.trim() ||
+      typeof meta.component.type !== 'string'
     ) {
       errors.push(`${prefix} metadata.component.name and type are required.`);
     }
+    return meta;
+  }
+
+  public static validateCycloneDxSchema(
+    cdx: Record<string, unknown> | undefined,
+    expectedSpecVersion: '1.5' | '1.7'
+  ): { valid: boolean; errors: string[] } {
+    const errors: string[] = [];
+    const prefix = `CycloneDX ${expectedSpecVersion}`;
+    if (!cdx || typeof cdx !== 'object') {
+      return { valid: false, errors: [`${prefix} JSON document missing.`] };
+    }
+    const meta = SbomGenerator.validateCycloneDxHeader(cdx, prefix, expectedSpecVersion, errors);
     if (!Array.isArray(cdx.components)) {
       errors.push(`${prefix} components must be an array.`);
       return { valid: false, errors };
     }
 
     const knownRefs = new Set<string>();
-    if (typeof cdx.metadata?.component?.['bom-ref'] === 'string') {
-      knownRefs.add(cdx.metadata.component['bom-ref']);
+    if (typeof meta.component?.['bom-ref'] === 'string') {
+      knownRefs.add(meta.component['bom-ref']);
     }
 
     for (let i = 0; i < cdx.components.length; i++) {
-      const comp = cdx.components[i];
-      if (!comp || typeof comp !== 'object') {
-        errors.push(`${prefix} components[${i}] must be an object.`);
-        continue;
-      }
-      if (typeof comp.name !== 'string' || !comp.name.trim()) {
-        errors.push(`${prefix} components[${i}].name must be a non-empty string.`);
-      }
-      if (typeof comp.version !== 'string' || !comp.version.trim()) {
-        errors.push(`${prefix} components[${i}].version must be a non-empty string.`);
-      }
-      const bomRef = comp['bom-ref'];
-      if (typeof bomRef !== 'string' || !bomRef.trim()) {
-        errors.push(`${prefix} components[${i}].bom-ref is required.`);
-      } else if (knownRefs.has(bomRef)) {
-        errors.push(`${prefix} duplicate bom-ref "${bomRef}".`);
-      } else {
-        knownRefs.add(bomRef);
-      }
-      if (comp.purl !== undefined && (typeof comp.purl !== 'string' || !PURL_REGEX.test(comp.purl))) {
-        errors.push(`${prefix} components[${i}].purl invalid: "${comp.purl}".`);
-      }
-      if (Array.isArray(comp.hashes)) {
-        for (const h of comp.hashes) {
-          if (h?.alg === 'SHA-256' && !SHA256_HEX_REGEX.test(String(h?.content || ''))) {
-            errors.push(`${prefix} components[${i}] has invalid SHA-256 digest.`);
-          }
-        }
-      }
+      SbomGenerator.validateCycloneDxComponentItem(
+        cdx.components[i] as Record<string, unknown> | undefined,
+        i,
+        prefix,
+        knownRefs,
+        errors
+      );
     }
 
-    if (!Array.isArray(cdx.dependencies)) {
-      errors.push(`${prefix} dependencies graph array is required.`);
-    } else {
-      for (const dep of cdx.dependencies) {
-        if (!dep || typeof dep.ref !== 'string' || !knownRefs.has(dep.ref)) {
-          errors.push(`${prefix} dependencies contains unknown ref "${dep?.ref}".`);
-        }
-        if (Array.isArray(dep?.dependsOn)) {
-          for (const target of dep.dependsOn) {
-            if (typeof target !== 'string' || !knownRefs.has(target)) {
-              errors.push(`${prefix} dependency target "${target}" is dangling/missing from components.`);
-            }
-          }
-        }
-      }
-    }
-
+    SbomGenerator.validateCycloneDxDependencies(cdx.dependencies, prefix, knownRefs, errors);
     return { valid: errors.length === 0, errors };
   }
 
-  public static validateSpdx23Schema(spdx: Record<string, any> | undefined): {
+  private static validateSpdx23PackageChecksums(
+    checksums: unknown,
+    index: number,
+    errors: string[]
+  ): void {
+    if (!Array.isArray(checksums)) return;
+    for (const c of checksums as Array<{ algorithm?: unknown; checksumValue?: unknown }>) {
+      if (c?.algorithm === 'SHA256' && !SHA256_HEX_REGEX.test(String(c?.checksumValue || ''))) {
+        errors.push(`SPDX 2.3 packages[${index}] has invalid SHA256 checksumValue.`);
+      }
+    }
+  }
+
+  private static validateSpdx23PackageItem(
+    p: Record<string, unknown> | undefined,
+    i: number,
+    pkgIds: Set<string>,
+    errors: string[]
+  ): void {
+    if (!p || typeof p.SPDXID !== 'string' || !p.SPDXID.startsWith('SPDXRef-')) {
+      errors.push(`SPDX 2.3 packages[${i}].SPDXID invalid.`);
+    } else if (pkgIds.has(p.SPDXID)) {
+      errors.push(`SPDX 2.3 duplicate SPDXID "${p.SPDXID}".`);
+    } else {
+      pkgIds.add(p.SPDXID);
+    }
+    if (typeof p?.name !== 'string' || !p.name.trim()) {
+      errors.push(`SPDX 2.3 packages[${i}].name must be non-empty.`);
+    }
+    if (typeof p?.versionInfo !== 'string' || !p.versionInfo.trim()) {
+      errors.push(`SPDX 2.3 packages[${i}].versionInfo must be non-empty.`);
+    }
+    if (typeof p?.licenseDeclared !== 'string' || !p.licenseDeclared.trim()) {
+      errors.push(`SPDX 2.3 packages[${i}].licenseDeclared must be a valid expression or NOASSERTION.`);
+    }
+    SbomGenerator.validateSpdx23PackageChecksums(p?.checksums, i, errors);
+  }
+
+  public static validateSpdx23Schema(spdx: Record<string, unknown> | undefined): {
     valid: boolean;
     errors: string[];
   } {
@@ -273,11 +338,14 @@ export class SbomGenerator {
     if (typeof spdx.documentNamespace !== 'string' || !/^https?:\/\/.+/.test(spdx.documentNamespace)) {
       errors.push('SPDX 2.3 documentNamespace must be a valid URI.');
     }
+    const creationInfo = (
+      spdx.creationInfo && typeof spdx.creationInfo === 'object' ? spdx.creationInfo : {}
+    ) as { created?: unknown; creators?: unknown };
     if (
-      !spdx.creationInfo?.created ||
-      !ISO_TIMESTAMP_REGEX.test(String(spdx.creationInfo.created)) ||
-      !Array.isArray(spdx.creationInfo?.creators) ||
-      spdx.creationInfo.creators.length === 0
+      !creationInfo.created ||
+      !ISO_TIMESTAMP_REGEX.test(String(creationInfo.created)) ||
+      !Array.isArray(creationInfo.creators) ||
+      creationInfo.creators.length === 0
     ) {
       errors.push('SPDX 2.3 creationInfo.created (ISO-8601) and non-empty creators are required.');
     }
@@ -287,35 +355,50 @@ export class SbomGenerator {
     }
     const pkgIds = new Set<string>();
     for (let i = 0; i < spdx.packages.length; i++) {
-      const p = spdx.packages[i];
-      if (!p || typeof p.SPDXID !== 'string' || !p.SPDXID.startsWith('SPDXRef-')) {
-        errors.push(`SPDX 2.3 packages[${i}].SPDXID invalid.`);
-      } else if (pkgIds.has(p.SPDXID)) {
-        errors.push(`SPDX 2.3 duplicate SPDXID "${p.SPDXID}".`);
-      } else {
-        pkgIds.add(p.SPDXID);
-      }
-      if (typeof p.name !== 'string' || !p.name.trim()) {
-        errors.push(`SPDX 2.3 packages[${i}].name must be non-empty.`);
-      }
-      if (typeof p.versionInfo !== 'string' || !p.versionInfo.trim()) {
-        errors.push(`SPDX 2.3 packages[${i}].versionInfo must be non-empty.`);
-      }
-      if (typeof p.licenseDeclared !== 'string' || !p.licenseDeclared.trim()) {
-        errors.push(`SPDX 2.3 packages[${i}].licenseDeclared must be a valid expression or NOASSERTION.`);
-      }
-      if (Array.isArray(p.checksums)) {
-        for (const c of p.checksums) {
-          if (c?.algorithm === 'SHA256' && !SHA256_HEX_REGEX.test(String(c?.checksumValue || ''))) {
-            errors.push(`SPDX 2.3 packages[${i}] has invalid SHA256 checksumValue.`);
-          }
-        }
-      }
+      SbomGenerator.validateSpdx23PackageItem(
+        spdx.packages[i] as Record<string, unknown> | undefined,
+        i,
+        pkgIds,
+        errors
+      );
     }
     return { valid: errors.length === 0, errors };
   }
 
-  public static validateSpdx30JsonLdSchema(spdx30: Record<string, any> | undefined): {
+  private static validateSpdx30PackageNode(node: Record<string, unknown>, errors: string[]): void {
+    if (typeof node.name !== 'string' || !node.name.trim()) {
+      errors.push(`SPDX 3.0 software_Package "${String(node.spdxId)}" missing name.`);
+    }
+    if (typeof node.software_packageVersion !== 'string' || !node.software_packageVersion.trim()) {
+      errors.push(`SPDX 3.0 software_Package "${String(node.spdxId)}" missing software_packageVersion.`);
+    }
+    if (typeof node.software_packageUrl !== 'string' || !PURL_REGEX.test(node.software_packageUrl)) {
+      errors.push(`SPDX 3.0 software_Package "${String(node.spdxId)}" has invalid PURL.`);
+    }
+  }
+
+  private static validateSpdx30Relationships(
+    graph: unknown[],
+    graphNodes: Map<string, Record<string, unknown>>,
+    errors: string[]
+  ): void {
+    for (const rawNode of graph) {
+      const node = rawNode as Record<string, unknown> | undefined;
+      if (node?.type !== 'Relationship') continue;
+      if (typeof node.from !== 'string' || !graphNodes.has(node.from)) {
+        errors.push(`SPDX 3.0 Relationship missing "from" target "${String(node.from)}".`);
+      }
+      if (Array.isArray(node.to)) {
+        for (const target of node.to) {
+          if (typeof target !== 'string' || !graphNodes.has(target)) {
+            errors.push(`SPDX 3.0 Relationship dangling "to" target "${String(target)}".`);
+          }
+        }
+      }
+    }
+  }
+
+  public static validateSpdx30JsonLdSchema(spdx30: Record<string, unknown> | undefined): {
     valid: boolean;
     errors: string[];
   } {
@@ -331,52 +414,26 @@ export class SbomGenerator {
       return { valid: false, errors };
     }
 
-    const graphNodes = new Map<string, any>();
+    const graphNodes = new Map<string, Record<string, unknown>>();
     let hasDocument = false;
     let hasCreationInfo = false;
-    for (const node of spdx30['@graph']) {
+    for (const rawNode of spdx30['@graph']) {
+      const node = rawNode as Record<string, unknown> | undefined;
       if (!node || typeof node !== 'object') {
         errors.push('SPDX 3.0 @graph contains non-object element.');
         continue;
       }
       if (node.type === 'SpdxDocument') hasDocument = true;
       if (node.type === 'CreationInfo') hasCreationInfo = true;
-      if (typeof node.spdxId === 'string') {
-        graphNodes.set(node.spdxId, node);
-      }
+      if (typeof node.spdxId === 'string') graphNodes.set(node.spdxId, node);
       if (node.type === 'software_Package') {
-        if (typeof node.name !== 'string' || !node.name.trim()) {
-          errors.push(`SPDX 3.0 software_Package "${node.spdxId}" missing name.`);
-        }
-        if (typeof node.software_packageVersion !== 'string' || !node.software_packageVersion.trim()) {
-          errors.push(`SPDX 3.0 software_Package "${node.spdxId}" missing software_packageVersion.`);
-        }
-        if (
-          typeof node.software_packageUrl !== 'string' ||
-          !PURL_REGEX.test(node.software_packageUrl)
-        ) {
-          errors.push(`SPDX 3.0 software_Package "${node.spdxId}" has invalid PURL.`);
-        }
+        SbomGenerator.validateSpdx30PackageNode(node, errors);
       }
     }
     if (!hasDocument) errors.push('SPDX 3.0 @graph missing SpdxDocument element.');
     if (!hasCreationInfo) errors.push('SPDX 3.0 @graph missing CreationInfo element.');
 
-    for (const node of spdx30['@graph']) {
-      if (node?.type === 'Relationship') {
-        if (!graphNodes.has(node.from)) {
-          errors.push(`SPDX 3.0 Relationship missing "from" target "${node.from}".`);
-        }
-        if (Array.isArray(node.to)) {
-          for (const target of node.to) {
-            if (!graphNodes.has(target)) {
-              errors.push(`SPDX 3.0 Relationship dangling "to" target "${target}".`);
-            }
-          }
-        }
-      }
-    }
-
+    SbomGenerator.validateSpdx30Relationships(spdx30['@graph'], graphNodes, errors);
     return { valid: errors.length === 0, errors };
   }
 
@@ -389,17 +446,17 @@ export class SbomGenerator {
     errors: string[];
   } {
     const cdx15 = SbomGenerator.validateCycloneDxSchema(
-      bundle.cyclonedx15Json as Record<string, any> | undefined,
+      bundle.cyclonedx15Json as Record<string, unknown> | undefined,
       '1.5'
     );
     const spdx23 = SbomGenerator.validateSpdx23Schema(
-      bundle.spdx23Json as Record<string, any> | undefined
+      bundle.spdx23Json as Record<string, unknown> | undefined
     );
     const cdx17 = bundle.cyclonedx17Json
-      ? SbomGenerator.validateCycloneDxSchema(bundle.cyclonedx17Json as Record<string, any>, '1.7')
+      ? SbomGenerator.validateCycloneDxSchema(bundle.cyclonedx17Json as Record<string, unknown>, '1.7')
       : { valid: true, errors: [] };
     const spdx30 = bundle.spdx30Json
-      ? SbomGenerator.validateSpdx30JsonLdSchema(bundle.spdx30Json as Record<string, any>)
+      ? SbomGenerator.validateSpdx30JsonLdSchema(bundle.spdx30Json as Record<string, unknown>)
       : { valid: true, errors: [] };
 
     const errors = [...cdx15.errors, ...spdx23.errors, ...cdx17.errors, ...spdx30.errors];
@@ -932,7 +989,9 @@ export class SbomGenerator {
         try {
           const lock = JSON.parse(content);
           if (lock.packages && typeof lock.packages === 'object') {
-            for (const [pkgPath, meta] of Object.entries<any>(lock.packages).sort(([a], [b]) => a.localeCompare(b))) {
+            for (const [pkgPath, meta] of Object.entries<
+              { version?: string; license?: string; integrity?: string } | undefined
+            >(lock.packages).sort(([a], [b]) => a.localeCompare(b))) {
               if (!pkgPath || pkgPath === '') continue;
               const name = pkgPath.replace(/^.*node_modules\//, '');
               const ver = String(meta?.version || '0.0.0');
@@ -1043,7 +1102,7 @@ export class SbomGenerator {
           const cleanJson = content.replace(/,\s*([\]}])/g, '$1');
           const parsedBun = JSON.parse(cleanJson);
           if (parsedBun?.packages && typeof parsedBun.packages === 'object') {
-            for (const [pkgKey, arr] of Object.entries<any>(parsedBun.packages)) {
+            for (const [pkgKey, arr] of Object.entries<unknown>(parsedBun.packages)) {
               const firstTuple = Array.isArray(arr) && typeof arr[0] === 'string' ? arr[0] : '';
               const atIdx = firstTuple.lastIndexOf('@');
               const name = atIdx > 0 ? firstTuple.slice(0, atIdx) : pkgKey;
@@ -1236,7 +1295,9 @@ export class SbomGenerator {
           for (const section of ['default', 'develop'] as const) {
             const group = pipLock?.[section];
             if (!group || typeof group !== 'object') continue;
-            for (const [name, meta] of Object.entries<any>(group)) {
+            for (const [name, meta] of Object.entries<
+              { version?: string; hashes?: unknown[] } | undefined
+            >(group)) {
               const ver = String(meta?.version || 'UNPINNED').replace(/^==/, '');
               const firstHash = Array.isArray(meta?.hashes) ? String(meta.hashes[0] || '') : undefined;
               addComponent({
@@ -1377,9 +1438,11 @@ export class SbomGenerator {
           const nugetLock = JSON.parse(content);
           const depsByTfm = nugetLock?.dependencies;
           if (depsByTfm && typeof depsByTfm === 'object') {
-            for (const [tfm, pkgs] of Object.entries<any>(depsByTfm)) {
+            for (const [tfm, pkgs] of Object.entries<Record<string, unknown> | undefined>(depsByTfm)) {
               if (!pkgs || typeof pkgs !== 'object') continue;
-              for (const [name, meta] of Object.entries<any>(pkgs)) {
+              for (const [name, meta] of Object.entries<
+                { resolved?: string; requested?: string; type?: string; contentHash?: string } | undefined
+              >(pkgs as Record<string, { resolved?: string; requested?: string; type?: string; contentHash?: string } | undefined>)) {
                 const ver = String(meta?.resolved || meta?.requested || 'UNPINNED');
                 const scope =
                   String(meta?.type || '').toLowerCase() === 'direct' ? 'DIRECT' : 'TRANSITIVE';

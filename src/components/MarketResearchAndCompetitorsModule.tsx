@@ -159,11 +159,9 @@ export const MarketResearchAndCompetitorsModule: React.FC<
         setCatalogSize(data.catalogSize);
       }
       setCandidates(Array.isArray(data.candidates) ? data.candidates : []);
-    } catch (err: any) {
-      onNotify(
-        err?.message || 'Falha ao consultar o Motor de Descoberta de Concorrentes.',
-        'error'
-      );
+    } catch (err: unknown) {
+      const errMsg = err instanceof Error ? err.message : 'Falha ao consultar o Motor de Descoberta de Concorrentes.';
+      onNotify(errMsg, 'error');
     } finally {
       setLoading(false);
     }
@@ -270,8 +268,9 @@ export const MarketResearchAndCompetitorsModule: React.FC<
       if (openWizardAfter) {
         onNavigate('wizard');
       }
-    } catch (err: any) {
-      onNotify(err?.message || 'Erro ao homologar concorrente.', 'error');
+    } catch (err: unknown) {
+      const errMsg = err instanceof Error ? err.message : 'Erro ao homologar concorrente.';
+      onNotify(errMsg, 'error');
     } finally {
       setApprovingId(null);
     }

@@ -406,6 +406,257 @@ export class SonarMetricsMapper {
       : Math.round(parsed * 100) / 100;
   }
 
+  private static inferNewCodeDefinitionType(
+    rawPeriodMode: string
+  ): SonarNewCodeMetrics['definitionType'] {
+    if (rawPeriodMode.includes('PREVIOUS_VERSION')) return 'PREVIOUS_VERSION';
+    if (rawPeriodMode.includes('DAYS') || rawPeriodMode.includes('NUMBER_OF_DAYS')) {
+      return 'NUMBER_OF_DAYS';
+    }
+    if (rawPeriodMode.includes('SPECIFIC_VERSION')) return 'SPECIFIC_VERSION';
+    if (rawPeriodMode.includes('DATE')) return 'SPECIFIC_DATE';
+    if (rawPeriodMode.includes('PULL_REQUEST')) return 'PULL_REQUEST';
+    if (rawPeriodMode.includes('REFERENCE_BRANCH') || rawPeriodMode.includes('BRANCH')) {
+      return 'REFERENCE_BRANCH';
+    }
+    return 'UNKNOWN';
+  }
+
+  private static buildNormalizedMetricsCatalog(params: {
+    resolveRaw: (key: string) => string | undefined;
+    baseStateWhenMissing: SonarStandardMeasurementState;
+    sourceVersion: string;
+    metricStates: Record<string, SonarStandardMeasurementState>;
+  }): {
+    normalizedMetrics: SonarNormalizedMetricItem[];
+    qualityModel: SonarQualityModelMode;
+  } {
+    let hasMqr = false;
+    let hasStandard = false;
+    const normalizedMetrics: SonarNormalizedMetricItem[] = [];
+
+    for (const [key, meta] of Object.entries(METRIC_CATALOG)) {
+      const raw = params.resolveRaw(key);
+      const isPresent = raw !== undefined;
+      if (isPresent) {
+        if (meta.qualityModel === 'MQR') hasMqr = true;
+        else hasStandard = true;
+      }
+      const ratingVal =
+        meta.unit === 'RATING' ? SonarMetricsMapper.mapNumericToRating(raw) : null;
+      const numVal =
+        meta.unit !== 'RATING' ? SonarMetricsMapper.parseStrictFloat(raw) : null;
+      const hasValidParsedValue = meta.unit === 'RATING' ? ratingVal !== null : numVal !== null;
+      const availabilityState: SonarStandardMeasurementState = !isPresent
+        ? params.baseStateWhenMissing
+        : hasValidParsedValue
+          ? 'MEASURED'
+          : 'INCONCLUSIVE';
+
+      params.metricStates[key] = availabilityState;
+      normalizedMetrics.push({
+        originalKey: key,
+        originalName: meta.originalName,
+        normalizedName: meta.normalizedName,
+        qualityModel: meta.qualityModel,
+        sourceVersion: params.sourceVersion,
+        rawValue: raw ?? null,
+        numericValue: numVal,
+        ratingValue: ratingVal,
+        availabilityState,
+        unit: meta.unit,
+        scope: meta.scope,
+      });
+    }
+
+    const qualityModel: SonarQualityModelMode =
+      hasMqr && hasStandard ? 'HYBRID' : hasMqr ? 'MQR' : 'STANDARD_EXPERIENCE';
+    return { normalizedMetrics, qualityModel };
+  }
+
+  private static resolveOverallMeasurementState(params: {
+    apiError?: boolean;
+    notComputed?: boolean;
+    rawMeasuresCount: number;
+    measuredCount: number;
+  }): SonarStandardMeasurementState {
+    if (params.apiError) return 'API_ERROR';
+    if (params.notComputed) return 'NOT_COMPUTED';
+    if (params.rawMeasuresCount === 0 || params.measuredCount === 0) return 'NOT_MEASURED';
+    return params.measuredCount < 5 ? 'PARTIAL' : 'MEASURED';
+  }
+
+  private static buildOverallCodeMetrics(getters: {
+    getStrictInt: (key: string) => number | null;
+    getStrictFloat: (key: string) => number | null;
+    getStrictRating: (key: string) => 'A' | 'B' | 'C' | 'D' | 'E' | null;
+  }): SonarOverallCodeMetrics {
+    const { getStrictInt, getStrictFloat, getStrictRating } = getters;
+    const branchCoveragePercent = getStrictFloat('branch_coverage');
+    const conditionsToCover = getStrictInt('conditions_to_cover');
+    const uncoveredConditions = getStrictInt('uncovered_conditions');
+    const coveredConditions =
+      conditionsToCover !== null && uncoveredConditions !== null
+        ? Math.max(0, conditionsToCover - uncoveredConditions)
+        : null;
+    const conditionCoveragePercent =
+      branchCoveragePercent ??
+      (conditionsToCover !== null && conditionsToCover > 0 && coveredConditions !== null
+        ? Math.round((coveredConditions / conditionsToCover) * 10000) / 100
+        : null);
+
+    return {
+      bugs: getStrictInt('bugs'),
+      vulnerabilities: getStrictInt('vulnerabilities'),
+      codeSmells: getStrictInt('code_smells'),
+      securityHotspots: getStrictInt('security_hotspots'),
+      securityHotspotsReviewedPercent: getStrictFloat('security_hotspots_reviewed'),
+      reliabilityRating:
+        getStrictRating('reliability_rating') ?? getStrictRating('software_quality_reliability_rating'),
+      securityRating:
+        getStrictRating('security_rating') ?? getStrictRating('software_quality_security_rating'),
+      maintainabilityRating:
+        getStrictRating('sqale_rating') ?? getStrictRating('software_quality_maintainability_rating'),
+      securityReviewRating: getStrictRating('security_review_rating'),
+      coveragePercent: getStrictFloat('coverage'),
+      lineCoveragePercent: getStrictFloat('line_coverage'),
+      branchCoveragePercent,
+      conditionCoveragePercent,
+      linesToCover: getStrictInt('lines_to_cover'),
+      uncoveredLines: getStrictInt('uncovered_lines'),
+      conditionsToCover,
+      uncoveredConditions,
+      coveredConditions,
+      duplicatedLinesDensityPercent: getStrictFloat('duplicated_lines_density'),
+      duplicatedLines: getStrictInt('duplicated_lines'),
+      duplicatedBlocks: getStrictInt('duplicated_blocks'),
+      technicalDebtMinutes: getStrictInt('sqale_index'),
+      cyclomaticComplexity: getStrictInt('complexity'),
+      cognitiveComplexity: getStrictInt('cognitive_complexity'),
+      ncloc: getStrictInt('ncloc'),
+      softwareQualityReliabilityIssues: getStrictInt('software_quality_reliability_issues'),
+      softwareQualitySecurityIssues: getStrictInt('software_quality_security_issues'),
+      softwareQualityMaintainabilityIssues: getStrictInt('software_quality_maintainability_issues'),
+    };
+  }
+
+  private static buildNewCodeMetrics(
+    getters: {
+      getStrictInt: (key: string) => number | null;
+      getStrictFloat: (key: string) => number | null;
+      getStrictRating: (key: string) => 'A' | 'B' | 'C' | 'D' | 'E' | null;
+    },
+    firstPeriodEntry:
+      | { periodMode?: string; periodParam?: string; periodDate?: string }
+      | undefined,
+    newCodePeriodInfo?: {
+      mode?: string;
+      parameter?: string;
+      date?: string;
+      scmLimitationNote?: string | null;
+    }
+  ): SonarNewCodeMetrics {
+    const { getStrictInt, getStrictFloat, getStrictRating } = getters;
+    const newConditionsToCover = getStrictInt('new_conditions_to_cover');
+    const newUncoveredConditions = getStrictInt('new_uncovered_conditions');
+    const newCoveredConditions =
+      newConditionsToCover !== null && newUncoveredConditions !== null
+        ? Math.max(0, newConditionsToCover - newUncoveredConditions)
+        : null;
+    const rawPeriodMode = (
+      newCodePeriodInfo?.mode ||
+      firstPeriodEntry?.periodMode ||
+      ''
+    ).toUpperCase();
+
+    return {
+      definitionType: SonarMetricsMapper.inferNewCodeDefinitionType(rawPeriodMode),
+      definitionValue: newCodePeriodInfo?.parameter ?? firstPeriodEntry?.periodParam ?? null,
+      periodDate: newCodePeriodInfo?.date ?? firstPeriodEntry?.periodDate ?? null,
+      scmLimitationNote: newCodePeriodInfo?.scmLimitationNote ?? null,
+      newBugs: getStrictInt('new_bugs'),
+      newVulnerabilities: getStrictInt('new_vulnerabilities'),
+      newCodeSmells: getStrictInt('new_code_smells'),
+      newSecurityHotspots: getStrictInt('new_security_hotspots'),
+      newSecurityHotspotsReviewedPercent: getStrictFloat('new_security_hotspots_reviewed'),
+      newReliabilityRating: getStrictRating('new_reliability_rating'),
+      newSecurityRating: getStrictRating('new_security_rating'),
+      newMaintainabilityRating: getStrictRating('new_maintainability_rating'),
+      newCoveragePercent: getStrictFloat('new_coverage'),
+      newLinesToCover: getStrictInt('new_lines_to_cover'),
+      newUncoveredLines: getStrictInt('new_uncovered_lines'),
+      newConditionsToCover,
+      newUncoveredConditions,
+      newCoveredConditions,
+      newDuplicatedLinesDensityPercent: getStrictFloat('new_duplicated_lines_density'),
+      newLines: getStrictInt('new_lines'),
+      newTechnicalDebtMinutes: getStrictInt('new_technical_debt'),
+    };
+  }
+
+  private static indexRawMeasures(
+    rawMeasures: Array<{
+      metric: string;
+      value?: string;
+      period?: { value?: string; index?: number; mode?: string; date?: string; parameter?: string };
+      periods?: Array<{ value?: string; index?: number; mode?: string; date?: string; parameter?: string }>;
+    }>
+  ) {
+    const map = new Map<
+      string,
+      {
+        value?: string;
+        periodValue?: string;
+        periodMode?: string;
+        periodParam?: string;
+        periodDate?: string;
+      }
+    >();
+    for (const m of rawMeasures) {
+      const p = m.period || (Array.isArray(m.periods) ? m.periods[0] : undefined);
+      map.set(m.metric, {
+        value: m.value,
+        periodValue: p?.value,
+        periodMode: p?.mode,
+        periodParam: p?.parameter,
+        periodDate: p?.date,
+      });
+    }
+    return map;
+  }
+
+  private static createStrictMetricGetters(
+    map: ReturnType<typeof SonarMetricsMapper.indexRawMeasures>,
+    baseStateWhenMissing: SonarStandardMeasurementState,
+    metricStates: Record<string, SonarStandardMeasurementState>
+  ) {
+    const resolveRaw = (key: string): string | undefined => {
+      const entry = map.get(key);
+      if (!entry) return undefined;
+      return key.startsWith('new_')
+        ? (entry.periodValue ?? entry.value)
+        : (entry.value ?? entry.periodValue);
+    };
+
+    const parseWithState = <T>(key: string, parser: (raw: string) => T | null): T | null => {
+      const raw = resolveRaw(key);
+      if (raw === undefined) {
+        metricStates[key] = baseStateWhenMissing;
+        return null;
+      }
+      const val = parser(raw);
+      metricStates[key] = val !== null ? 'MEASURED' : 'INCONCLUSIVE';
+      return val;
+    };
+
+    return {
+      resolveRaw,
+      getStrictInt: (key: string) => parseWithState(key, SonarMetricsMapper.parseStrictInt),
+      getStrictFloat: (key: string) => parseWithState(key, SonarMetricsMapper.parseStrictFloat),
+      getStrictRating: (key: string) => parseWithState(key, SonarMetricsMapper.mapNumericToRating),
+    };
+  }
+
   public static mapMeasuresPayload(params: {
     analysisId: string;
     projectKey: string;
@@ -431,27 +682,8 @@ export class SonarMetricsMapper {
     };
   }): SonarMeasuresRecord {
     const sourceVersion = params.sonarVersion || 'MqrBridge Web API';
-    const map = new Map<
-      string,
-      {
-        value?: string;
-        periodValue?: string;
-        periodMode?: string;
-        periodParam?: string;
-        periodDate?: string;
-      }
-    >();
-
-    for (const m of params.rawMeasures || []) {
-      const p = m.period || (Array.isArray(m.periods) ? m.periods[0] : undefined);
-      map.set(m.metric, {
-        value: m.value,
-        periodValue: p?.value,
-        periodMode: p?.mode,
-        periodParam: p?.parameter,
-        periodDate: p?.date,
-      });
-    }
+    const rawList = params.rawMeasures || [];
+    const map = SonarMetricsMapper.indexRawMeasures(rawList);
 
     const baseStateWhenMissing: SonarStandardMeasurementState = params.apiError
       ? 'API_ERROR'
@@ -460,244 +692,44 @@ export class SonarMetricsMapper {
         : 'NOT_MEASURED';
 
     const metricStates: Record<string, SonarStandardMeasurementState> = {};
-    const normalizedMetrics: SonarNormalizedMetricItem[] = [];
+    const { resolveRaw, getStrictInt, getStrictFloat, getStrictRating } =
+      SonarMetricsMapper.createStrictMetricGetters(map, baseStateWhenMissing, metricStates);
 
-    const resolveRaw = (key: string): string | undefined => {
-      const entry = map.get(key);
-      if (!entry) return undefined;
-      if (key.startsWith('new_')) {
-        return entry.periodValue !== undefined ? entry.periodValue : entry.value;
-      }
-      return entry.value !== undefined ? entry.value : entry.periodValue;
-    };
+    const { normalizedMetrics, qualityModel } = SonarMetricsMapper.buildNormalizedMetricsCatalog({
+      resolveRaw,
+      baseStateWhenMissing,
+      sourceVersion,
+      metricStates,
+    });
 
-    const getStrictInt = (key: string): number | null => {
-      const raw = resolveRaw(key);
-      if (raw === undefined) {
-        metricStates[key] = baseStateWhenMissing;
-        return null;
-      }
-      const val = SonarMetricsMapper.parseStrictInt(raw);
-      metricStates[key] = val !== null ? 'MEASURED' : 'INCONCLUSIVE';
-      return val;
-    };
-
-    const getStrictFloat = (key: string): number | null => {
-      const raw = resolveRaw(key);
-      if (raw === undefined) {
-        metricStates[key] = baseStateWhenMissing;
-        return null;
-      }
-      const val = SonarMetricsMapper.parseStrictFloat(raw);
-      metricStates[key] = val !== null ? 'MEASURED' : 'INCONCLUSIVE';
-      return val;
-    };
-
-    const getStrictRating = (key: string): 'A' | 'B' | 'C' | 'D' | 'E' | null => {
-      const raw = resolveRaw(key);
-      if (raw === undefined) {
-        metricStates[key] = baseStateWhenMissing;
-        return null;
-      }
-      const rating = SonarMetricsMapper.mapNumericToRating(raw);
-      metricStates[key] = rating !== null ? 'MEASURED' : 'INCONCLUSIVE';
-      return rating;
-    };
-
-    // Build normalized catalog items
-    let hasMqr = false;
-    let hasStandard = false;
-    for (const [key, meta] of Object.entries(METRIC_CATALOG)) {
-      const raw = resolveRaw(key);
-      const isPresent = raw !== undefined;
-      if (isPresent) {
-        if (meta.qualityModel === 'MQR') hasMqr = true;
-        else hasStandard = true;
-      }
-      const ratingVal =
-        meta.unit === 'RATING' ? SonarMetricsMapper.mapNumericToRating(raw) : null;
-      const numVal =
-        meta.unit !== 'RATING' ? SonarMetricsMapper.parseStrictFloat(raw) : null;
-      const availabilityState: SonarStandardMeasurementState = !isPresent
-        ? baseStateWhenMissing
-        : meta.unit === 'RATING'
-          ? ratingVal !== null
-            ? 'MEASURED'
-            : 'INCONCLUSIVE'
-          : numVal !== null
-            ? 'MEASURED'
-            : 'INCONCLUSIVE';
-
-      metricStates[key] = availabilityState;
-      normalizedMetrics.push({
-        originalKey: key,
-        originalName: meta.originalName,
-        normalizedName: meta.normalizedName,
-        qualityModel: meta.qualityModel,
-        sourceVersion,
-        rawValue: raw ?? null,
-        numericValue: numVal,
-        ratingValue: ratingVal,
-        availabilityState,
-        unit: meta.unit,
-        scope: meta.scope,
-      });
-    }
-
-    const qualityModel: SonarQualityModelMode =
-      hasMqr && hasStandard
-        ? 'HYBRID'
-        : hasMqr
-          ? 'MQR'
-          : 'STANDARD_EXPERIENCE';
-
-    // Overall Code metrics (preserve separation of MQR vs Standard, fallback to MQR rating only when standard is absent and MQR is present)
-    const bugs = getStrictInt('bugs');
-    const vulnerabilities = getStrictInt('vulnerabilities');
-    const codeSmells = getStrictInt('code_smells');
-    const securityHotspots = getStrictInt('security_hotspots');
-    const securityHotspotsReviewedPercent = getStrictFloat('security_hotspots_reviewed');
-
-    const stdReliabilityRating = getStrictRating('reliability_rating');
-    const mqrReliabilityRating = getStrictRating('software_quality_reliability_rating');
-    const reliabilityRating = stdReliabilityRating ?? mqrReliabilityRating;
-
-    const stdSecurityRating = getStrictRating('security_rating');
-    const mqrSecurityRating = getStrictRating('software_quality_security_rating');
-    const securityRating = stdSecurityRating ?? mqrSecurityRating;
-
-    const stdMaintainabilityRating = getStrictRating('sqale_rating');
-    const mqrMaintainabilityRating = getStrictRating('software_quality_maintainability_rating');
-    const maintainabilityRating = stdMaintainabilityRating ?? mqrMaintainabilityRating;
-
-    const securityReviewRating = getStrictRating('security_review_rating');
-
-    const coveragePercent = getStrictFloat('coverage');
-    const lineCoveragePercent = getStrictFloat('line_coverage');
-    const branchCoveragePercent = getStrictFloat('branch_coverage');
-    const linesToCover = getStrictInt('lines_to_cover');
-    const uncoveredLines = getStrictInt('uncovered_lines');
-    const conditionsToCover = getStrictInt('conditions_to_cover');
-    const uncoveredConditions = getStrictInt('uncovered_conditions');
-    const coveredConditions =
-      conditionsToCover !== null && uncoveredConditions !== null
-        ? Math.max(0, conditionsToCover - uncoveredConditions)
-        : null;
-    const conditionCoveragePercent =
-      branchCoveragePercent !== null
-        ? branchCoveragePercent
-        : conditionsToCover !== null &&
-            conditionsToCover > 0 &&
-            coveredConditions !== null
-          ? Math.round((coveredConditions / conditionsToCover) * 10000) / 100
-          : null;
-
-    const duplicatedLinesDensityPercent = getStrictFloat('duplicated_lines_density');
-    const duplicatedLines = getStrictInt('duplicated_lines');
-    const duplicatedBlocks = getStrictInt('duplicated_blocks');
-    const technicalDebtMinutes = getStrictInt('sqale_index');
-    const cyclomaticComplexity = getStrictInt('complexity');
-    const cognitiveComplexity = getStrictInt('cognitive_complexity');
-    const ncloc = getStrictInt('ncloc');
-
-    const overallCode: SonarOverallCodeMetrics = {
-      bugs,
-      vulnerabilities,
-      codeSmells,
-      securityHotspots,
-      securityHotspotsReviewedPercent,
-      reliabilityRating,
-      securityRating,
-      maintainabilityRating,
-      securityReviewRating,
-      coveragePercent,
-      lineCoveragePercent,
-      branchCoveragePercent,
-      conditionCoveragePercent,
-      linesToCover,
-      uncoveredLines,
-      conditionsToCover,
-      uncoveredConditions,
-      coveredConditions,
-      duplicatedLinesDensityPercent,
-      duplicatedLines,
-      duplicatedBlocks,
-      technicalDebtMinutes,
-      cyclomaticComplexity,
-      cognitiveComplexity,
-      ncloc,
-      softwareQualityReliabilityIssues: getStrictInt('software_quality_reliability_issues'),
-      softwareQualitySecurityIssues: getStrictInt('software_quality_security_issues'),
-      softwareQualityMaintainabilityIssues: getStrictInt('software_quality_maintainability_issues'),
-    };
-
-    // New Code metrics
-    const newConditionsToCover = getStrictInt('new_conditions_to_cover');
-    const newUncoveredConditions = getStrictInt('new_uncovered_conditions');
-    const newCoveredConditions =
-      newConditionsToCover !== null && newUncoveredConditions !== null
-        ? Math.max(0, newConditionsToCover - newUncoveredConditions)
-        : null;
-
+    const getters = { getStrictInt, getStrictFloat, getStrictRating };
+    const overallCode = SonarMetricsMapper.buildOverallCodeMetrics(getters);
     const firstPeriodEntry = Array.from(map.values()).find((e) => e.periodMode || e.periodDate);
-    const rawPeriodMode = (
-      params.newCodePeriodInfo?.mode ||
-      firstPeriodEntry?.periodMode ||
-      ''
-    ).toUpperCase();
-
-    let definitionType: SonarNewCodeMetrics['definitionType'] = 'UNKNOWN';
-    if (rawPeriodMode.includes('PREVIOUS_VERSION')) definitionType = 'PREVIOUS_VERSION';
-    else if (rawPeriodMode.includes('DAYS') || rawPeriodMode.includes('NUMBER_OF_DAYS'))
-      definitionType = 'NUMBER_OF_DAYS';
-    else if (rawPeriodMode.includes('SPECIFIC_VERSION')) definitionType = 'SPECIFIC_VERSION';
-    else if (rawPeriodMode.includes('DATE')) definitionType = 'SPECIFIC_DATE';
-    else if (rawPeriodMode.includes('PULL_REQUEST')) definitionType = 'PULL_REQUEST';
-    else if (rawPeriodMode.includes('REFERENCE_BRANCH') || rawPeriodMode.includes('BRANCH'))
-      definitionType = 'REFERENCE_BRANCH';
-
-    const newCode: SonarNewCodeMetrics = {
-      definitionType,
-      definitionValue:
-        params.newCodePeriodInfo?.parameter ?? firstPeriodEntry?.periodParam ?? null,
-      periodDate: params.newCodePeriodInfo?.date ?? firstPeriodEntry?.periodDate ?? null,
-      scmLimitationNote: params.newCodePeriodInfo?.scmLimitationNote ?? null,
-      newBugs: getStrictInt('new_bugs'),
-      newVulnerabilities: getStrictInt('new_vulnerabilities'),
-      newCodeSmells: getStrictInt('new_code_smells'),
-      newSecurityHotspots: getStrictInt('new_security_hotspots'),
-      newSecurityHotspotsReviewedPercent: getStrictFloat('new_security_hotspots_reviewed'),
-      newReliabilityRating: getStrictRating('new_reliability_rating'),
-      newSecurityRating: getStrictRating('new_security_rating'),
-      newMaintainabilityRating: getStrictRating('new_maintainability_rating'),
-      newCoveragePercent: getStrictFloat('new_coverage'),
-      newLinesToCover: getStrictInt('new_lines_to_cover'),
-      newUncoveredLines: getStrictInt('new_uncovered_lines'),
-      newConditionsToCover,
-      newUncoveredConditions,
-      newCoveredConditions,
-      newDuplicatedLinesDensityPercent: getStrictFloat('new_duplicated_lines_density'),
-      newLines: getStrictInt('new_lines'),
-      newTechnicalDebtMinutes: getStrictInt('new_technical_debt'),
-    };
+    const newCode = SonarMetricsMapper.buildNewCodeMetrics(
+      getters,
+      firstPeriodEntry,
+      params.newCodePeriodInfo
+    );
 
     const measuredCount = Object.values(metricStates).filter((s) => s === 'MEASURED').length;
-    const overallMeasurementState: SonarStandardMeasurementState = params.apiError
-      ? 'API_ERROR'
-      : params.notComputed
-        ? 'NOT_COMPUTED'
-        : (params.rawMeasures || []).length === 0 || measuredCount === 0
-          ? 'NOT_MEASURED'
-          : measuredCount < 5
-            ? 'PARTIAL'
-            : 'MEASURED';
+    const overallMeasurementState = SonarMetricsMapper.resolveOverallMeasurementState({
+      apiError: params.apiError,
+      notComputed: params.notComputed,
+      rawMeasuresCount: rawList.length,
+      measuredCount,
+    });
 
-    const coverageMeasurementState: SonarStandardMeasurementState =
-      coveragePercent !== null || lineCoveragePercent !== null
-        ? 'MEASURED'
-        : linesToCover !== null
-          ? 'PARTIAL'
-          : baseStateWhenMissing;
+    const hasMeasuredCov =
+      overallCode.coveragePercent !== null || overallCode.lineCoveragePercent !== null;
+    const coverageMeasurementState: SonarStandardMeasurementState = hasMeasuredCov
+      ? 'MEASURED'
+      : overallCode.linesToCover !== null
+        ? 'PARTIAL'
+        : baseStateWhenMissing;
+
+    const defaultCovSource = hasMeasuredCov
+      ? 'Relatório de cobertura importado do framework de testes (LCOV / JaCoCo / Cobertura) — O MqrBridge/SonarCloud não executa testes unitários diretamente.'
+      : 'NOT_MEASURED: Nenhum relatório de cobertura importado pelo framework de testes nesta execução.';
 
     return {
       id: `smeas-${params.analysisId}`,
@@ -714,38 +746,34 @@ export class SonarMetricsMapper {
       overallCode,
       newCode,
       metrics: {
-        bugs,
-        vulnerabilities,
-        securityHotspots,
-        securityHotspotsReviewedPercent,
-        codeSmells,
-        cyclomaticComplexity,
-        cognitiveComplexity,
-        duplicatedLinesDensityPercent,
-        duplicatedBlocks,
-        duplicatedLines,
-        ncloc,
-        technicalDebtMinutes,
-        maintainabilityRating: maintainabilityRating ?? 'NOT_MEASURED',
-        reliabilityRating: reliabilityRating ?? 'NOT_MEASURED',
-        securityRating: securityRating ?? 'NOT_MEASURED',
-        securityReviewRating: securityReviewRating ?? 'NOT_MEASURED',
-        coveragePercent,
-        lineCoveragePercent,
-        branchCoveragePercent,
-        conditionCoveragePercent,
-        linesToCover,
-        uncoveredLines,
-        conditionsToCover,
-        uncoveredConditions,
-        coveredConditions,
+        bugs: overallCode.bugs,
+        vulnerabilities: overallCode.vulnerabilities,
+        securityHotspots: overallCode.securityHotspots,
+        securityHotspotsReviewedPercent: overallCode.securityHotspotsReviewedPercent,
+        codeSmells: overallCode.codeSmells,
+        cyclomaticComplexity: overallCode.cyclomaticComplexity,
+        cognitiveComplexity: overallCode.cognitiveComplexity,
+        duplicatedLinesDensityPercent: overallCode.duplicatedLinesDensityPercent,
+        duplicatedBlocks: overallCode.duplicatedBlocks,
+        duplicatedLines: overallCode.duplicatedLines,
+        ncloc: overallCode.ncloc,
+        technicalDebtMinutes: overallCode.technicalDebtMinutes,
+        maintainabilityRating: overallCode.maintainabilityRating ?? 'NOT_MEASURED',
+        reliabilityRating: overallCode.reliabilityRating ?? 'NOT_MEASURED',
+        securityRating: overallCode.securityRating ?? 'NOT_MEASURED',
+        securityReviewRating: overallCode.securityReviewRating ?? 'NOT_MEASURED',
+        coveragePercent: overallCode.coveragePercent,
+        lineCoveragePercent: overallCode.lineCoveragePercent,
+        branchCoveragePercent: overallCode.branchCoveragePercent,
+        conditionCoveragePercent: overallCode.conditionCoveragePercent,
+        linesToCover: overallCode.linesToCover,
+        uncoveredLines: overallCode.uncoveredLines,
+        conditionsToCover: overallCode.conditionsToCover,
+        uncoveredConditions: overallCode.uncoveredConditions,
+        coveredConditions: overallCode.coveredConditions,
         newCodeCoveragePercent: newCode.newCoveragePercent,
         coverageMeasurementState,
-        coverageReportSource:
-          params.coverageReportSource ||
-          (coveragePercent !== null || lineCoveragePercent !== null
-            ? 'Relatório de cobertura importado do framework de testes (LCOV / JaCoCo / Cobertura) — O MqrBridge/SonarCloud não executa testes unitários diretamente.'
-            : 'NOT_MEASURED: Nenhum relatório de cobertura importado pelo framework de testes nesta execução.'),
+        coverageReportSource: params.coverageReportSource || defaultCovSource,
       },
       rawApiResponseHash: params.rawApiResponseHash,
     };

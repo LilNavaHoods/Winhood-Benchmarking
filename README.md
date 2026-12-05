@@ -287,13 +287,13 @@ Consulte [`SECURITY.md`](./SECURITY.md), [`SECURITY_ARCHITECTURE.md`](./SECURITY
 
 | Documento | Conteúdo |
 | :--- | :--- |
-| [`RELEASE_READINESS_REPORT.md`](./RELEASE_READINESS_REPORT.md) | Relatório consolidado de prontidão para release (4 módulos, evidências reais e itens `NOT_EXECUTED`) |
+| [`docs/audits/archive/RELEASE_READINESS_REPORT.md`](./docs/audits/archive/RELEASE_READINESS_REPORT.md) | Relatório consolidado de prontidão para release (4 módulos, evidências reais e itens `NOT_EXECUTED`) |
 | [`DOCKER_LOCAL_WEB.md`](./DOCKER_LOCAL_WEB.md) | Topologia Docker, volumes, healthchecks e validação E2E |
-| [`SCANNER_CAPABILITIES_REPORT.md`](./SCANNER_CAPABILITIES_REPORT.md) | Matriz de scanners empacotados vs opcionais, offline DBs e self-tests |
-| [`AUDIT_REMEDIATION_REPORT.md`](./AUDIT_REMEDIATION_REPORT.md) | Relatório consolidado de remediação técnica, segurança e confiabilidade |
-| [`COVERAGE_VALIDATION_REPORT.md`](./COVERAGE_VALIDATION_REPORT.md) | Validação de cobertura real `c8` nos 13 domínios oficiais |
-| [`SONARCLOUD_REMEDIATION_REPORT.md`](./SONARCLOUD_REMEDIATION_REPORT.md) | Remediação dos apontamentos SonarCloud, cobertura LCOV e duplicação |
-| [`CI_VALIDATION_REPORT.md`](./CI_VALIDATION_REPORT.md) | Diagnóstico e validação dos workflows de CI/CD |
+| [`docs/audits/archive/SCANNER_CAPABILITIES_REPORT.md`](./docs/audits/archive/SCANNER_CAPABILITIES_REPORT.md) | Matriz de scanners empacotados vs opcionais, offline DBs e self-tests |
+| [`docs/audits/archive/AUDIT_REMEDIATION_REPORT.md`](./docs/audits/archive/AUDIT_REMEDIATION_REPORT.md) | Relatório consolidado de remediação técnica, segurança e confiabilidade |
+| [`docs/audits/archive/COVERAGE_VALIDATION_REPORT.md`](./docs/audits/archive/COVERAGE_VALIDATION_REPORT.md) | Validação de cobertura real `c8` nos 13 domínios oficiais |
+| [`docs/audits/archive/SONARCLOUD_REMEDIATION_REPORT.md`](./docs/audits/archive/SONARCLOUD_REMEDIATION_REPORT.md) | Remediação dos apontamentos SonarCloud, cobertura LCOV e duplicação |
+| [`docs/audits/archive/CI_VALIDATION_REPORT.md`](./docs/audits/archive/CI_VALIDATION_REPORT.md) | Diagnóstico e validação dos workflows de CI/CD |
 | [`ARCHITECTURE.md`](./ARCHITECTURE.md) | Arquitetura de backend, analisadores, storage e worker |
 | [`API_REFERENCE.md`](./API_REFERENCE.md) | Contratos de endpoints REST |
 | [`MQR_METHODOLOGY.md`](./MQR_METHODOLOGY.md) | Metodologia de impacto, severidade e ratings |

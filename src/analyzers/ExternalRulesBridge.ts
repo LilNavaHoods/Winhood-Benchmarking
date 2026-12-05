@@ -26,35 +26,66 @@ function mapSarifLevelToSeverity(level?: string): NormalizedExternalFinding['sev
   }
 }
 
+interface SarifExternalResult {
+  ruleId?: string;
+  level?: string;
+  message?: { text?: string };
+  locations?: Array<{
+    physicalLocation?: {
+      artifactLocation?: { uri?: string };
+      region?: { startLine?: number };
+    };
+  }>;
+}
+
+interface SarifExternalRun {
+  results?: SarifExternalResult[];
+  tool?: {
+    driver?: {
+      rules?: Array<{ id?: string; properties?: { tags?: string[] } }>;
+    };
+  };
+}
+
+function buildSarifRuleCweMap(run: SarifExternalRun): Map<string, string[]> {
+  const ruleTags = new Map<string, string[]>();
+  for (const rule of run.tool?.driver?.rules || []) {
+    const tags: string[] = Array.isArray(rule?.properties?.tags) ? rule.properties.tags : [];
+    const cwes = tags.filter((t) => /CWE-\d+/i.test(t)).map((t) => t.toUpperCase());
+    if (rule?.id) ruleTags.set(String(rule.id), cwes);
+  }
+  return ruleTags;
+}
+
+function mapSarifResultToExternalFinding(
+  res: SarifExternalResult,
+  engine: NormalizedExternalFinding['engine'],
+  ruleTags: Map<string, string[]>
+): NormalizedExternalFinding {
+  const loc = res?.locations?.[0]?.physicalLocation;
+  const ruleId = String(res?.ruleId || 'external:unknown');
+  return {
+    ruleId,
+    engine,
+    filePath: String(loc?.artifactLocation?.uri || 'unknown'),
+    lineNumber: Number(loc?.region?.startLine || 1),
+    severity: mapSarifLevelToSeverity(res?.level),
+    message: String(res?.message?.text || 'Achado reportado por motor SARIF externo.'),
+    cweIds: ruleTags.get(ruleId) || [],
+  };
+}
+
 export function parseSarifToNormalizedFindings(
   sarifRaw: string,
   engine: NormalizedExternalFinding['engine'] = 'sarif-import'
 ): NormalizedExternalFinding[] {
-  const doc = JSON.parse(sarifRaw) as { runs?: Array<{ results?: any[]; tool?: any }> };
+  const doc = JSON.parse(sarifRaw) as { runs?: SarifExternalRun[] };
   const output: NormalizedExternalFinding[] = [];
 
   for (const run of doc.runs || []) {
-    const ruleTags = new Map<string, string[]>();
-    for (const rule of run.tool?.driver?.rules || []) {
-      const tags: string[] = Array.isArray(rule?.properties?.tags) ? rule.properties.tags : [];
-      const cwes = tags.filter((t) => /CWE-\d+/i.test(t)).map((t) => t.toUpperCase());
-      if (rule?.id) ruleTags.set(String(rule.id), cwes);
-    }
-
+    const ruleTags = buildSarifRuleCweMap(run);
     for (const res of run.results || []) {
-      const loc = res?.locations?.[0]?.physicalLocation;
-      const filePath = String(loc?.artifactLocation?.uri || 'unknown');
-      const lineNumber = Number(loc?.region?.startLine || 1);
-      const ruleId = String(res?.ruleId || 'external:unknown');
-      output.push({
-        ruleId,
-        engine,
-        filePath,
-        lineNumber,
-        severity: mapSarifLevelToSeverity(res?.level),
-        message: String(res?.message?.text || 'Achado reportado por motor SARIF externo.'),
-        cweIds: ruleTags.get(ruleId) || [],
-      });
+      output.push(mapSarifResultToExternalFinding(res, engine, ruleTags));
     }
   }
   return output;

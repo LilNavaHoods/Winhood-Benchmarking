@@ -143,6 +143,29 @@ export class SonarScannerManager {
     };
   }
 
+  private static buildScannerCommandLinePreview(
+    scannerType: SonarScannerType,
+    projectKey: string,
+    serverUrl: string
+  ): string {
+    const isWin = process.platform === 'win32';
+    const scannerCliCmd = isWin ? 'sonar-scanner.bat' : 'sonar-scanner';
+    switch (scannerType) {
+      case 'SONAR_SCANNER_MAVEN':
+        return `SONAR_TOKEN="••••••••" ${isWin ? 'mvn.cmd' : 'mvn'} sonar:sonar -Dsonar.projectKey=${projectKey} -Dsonar.host.url=${serverUrl}`;
+      case 'SONAR_SCANNER_GRADLE':
+        return `SONAR_TOKEN="••••••••" ${isWin ? 'gradlew.bat' : 'gradle'} sonar -Dsonar.projectKey=${projectKey} -Dsonar.host.url=${serverUrl}`;
+      case 'SONAR_SCANNER_DOTNET':
+        return `SONAR_TOKEN="••••••••" dotnet sonarscanner begin /k:"${projectKey}" /d:sonar.host.url="${serverUrl}" && dotnet build && dotnet sonarscanner end`;
+      case 'SONAR_SCANNER_NPM':
+        return `SONAR_TOKEN="••••••••" ${isWin ? 'npx.cmd' : 'npx'} @sonar/scan -Dproject.settings=.winhood-sonar-temp.properties`;
+      case 'SONAR_SCANNER_PYTHON':
+        return `SONAR_TOKEN="••••••••" pysonar-scanner -Dsonar.projectKey=${projectKey} -Dsonar.host.url=${serverUrl}`;
+      default:
+        return `SONAR_TOKEN="••••••••" ${scannerCliCmd} -Dproject.settings=.winhood-sonar-temp.properties`;
+    }
+  }
+
   /**
    * Gera a configuração oficial do SonarScanner (Seção 3.2, 3.3, 3.4 e 5.5).
    * - Não aplica exclusões silenciosas sem registrar motivos técnicos.
@@ -169,30 +192,21 @@ export class SonarScannerManager {
       SonarScannerManager.resolveCrossPlatformProjectBaseDir(software);
 
     const filePaths = (software.inventory?.files || []).map((f) => f.relativePath);
-    const hasSrcDir = filePaths.some((p) => p.startsWith('src/') || p.startsWith('src\\'));
-    const hasTestsDir = filePaths.some(
-      (p) =>
-        p.startsWith('tests/') ||
-        p.startsWith('test/') ||
-        p.startsWith('tests\\') ||
-        p.startsWith('test\\')
-    );
+    const hasSrcDir = filePaths.some((p) => /^src[/\\]/.test(p));
+    const hasTestsDir = filePaths.some((p) => /^tests?[/\\]/.test(p));
 
     const sources = hasSrcDir ? 'src' : '.';
     const tests = hasTestsDir ? 'tests' : '';
 
-    // Avaliar SCM / Blame (Seção 3.2 e 8.3)
-    const hasGitMetadata = filePaths.some((p) => p.startsWith('.git/') || p.startsWith('.git\\'));
-    const scmFullCloneAvailable =
-      software.sourceType === 'GIT_REPO' && hasGitMetadata;
+    const hasGitMetadata = filePaths.some((p) => /^\.git[/\\]/.test(p));
+    const scmFullCloneAvailable = software.sourceType === 'GIT_REPO' && hasGitMetadata;
     const scmLimitationWarning = scmFullCloneAvailable
       ? null
       : 'Histórico SCM (.git) completo não está presente no artefato isolado (ingestão via snapshot/upload ou clone raso). Informações de blame por autor e detecção automática de New Code por branch Git podem ser limitadas; o commit de referência foi registrado explicitamente nos metadados da análise.';
 
-    // Não aplicar exclusões automaticamente sem registrar motivos (Seção 3.3)
     const exclusionReasonsRecorded: string[] = [];
     const exclusionsList: string[] = [];
-    if (params.customExclusions && params.customExclusions.length > 0) {
+    if (params.customExclusions?.length) {
       exclusionsList.push(...params.customExclusions);
       exclusionReasonsRecorded.push(
         params.customExclusionReason ||
@@ -205,7 +219,6 @@ export class SonarScannerManager {
     }
 
     const sarifPaths = params.sarifReportPaths || [];
-    // Normalizar barras no sonar.projectBaseDir para evitar problemas de escape com '\' em arquivos .properties no Windows
     const normalizedPropsBaseDir = projectBaseDir.replace(/\\/g, '/');
     const propertiesRecord: Record<string, string> = {
       'sonar.projectKey': projectKey,
@@ -218,15 +231,9 @@ export class SonarScannerManager {
       'sonar.revision': software.commitHash,
     };
 
-    if (tests) {
-      propertiesRecord['sonar.tests'] = tests;
-    }
-    if (exclusionsList.length > 0) {
-      propertiesRecord['sonar.exclusions'] = exclusionsList.join(',');
-    }
-    if (sarifPaths.length > 0) {
-      propertiesRecord['sonar.sarifReportPaths'] = sarifPaths.join(',');
-    }
+    if (tests) propertiesRecord['sonar.tests'] = tests;
+    if (exclusionsList.length > 0) propertiesRecord['sonar.exclusions'] = exclusionsList.join(',');
+    if (sarifPaths.length > 0) propertiesRecord['sonar.sarifReportPaths'] = sarifPaths.join(',');
 
     const lines = [
       '# Gerado pelo WinHood Software Benchmark & Quality Analyzer',
@@ -237,21 +244,11 @@ export class SonarScannerManager {
     ];
     const propertiesContent = lines.join('\n');
     const configSha256 = computeSha256(propertiesContent);
-
-    const isWin = process.platform === 'win32';
-    const scannerCliCmd = isWin ? 'sonar-scanner.bat' : 'sonar-scanner';
-    let cmdPreview = `SONAR_TOKEN="••••••••" ${scannerCliCmd} -Dproject.settings=.winhood-sonar-temp.properties`;
-    if (selected.scannerType === 'SONAR_SCANNER_MAVEN') {
-      cmdPreview = `SONAR_TOKEN="••••••••" ${isWin ? 'mvn.cmd' : 'mvn'} sonar:sonar -Dsonar.projectKey=${projectKey} -Dsonar.host.url=${serverUrl}`;
-    } else if (selected.scannerType === 'SONAR_SCANNER_GRADLE') {
-      cmdPreview = `SONAR_TOKEN="••••••••" ${isWin ? 'gradlew.bat' : 'gradle'} sonar -Dsonar.projectKey=${projectKey} -Dsonar.host.url=${serverUrl}`;
-    } else if (selected.scannerType === 'SONAR_SCANNER_DOTNET') {
-      cmdPreview = `SONAR_TOKEN="••••••••" dotnet sonarscanner begin /k:"${projectKey}" /d:sonar.host.url="${serverUrl}" && dotnet build && dotnet sonarscanner end`;
-    } else if (selected.scannerType === 'SONAR_SCANNER_NPM') {
-      cmdPreview = `SONAR_TOKEN="••••••••" ${isWin ? 'npx.cmd' : 'npx'} @sonar/scan -Dproject.settings=.winhood-sonar-temp.properties`;
-    } else if (selected.scannerType === 'SONAR_SCANNER_PYTHON') {
-      cmdPreview = `SONAR_TOKEN="••••••••" pysonar-scanner -Dsonar.projectKey=${projectKey} -Dsonar.host.url=${serverUrl}`;
-    }
+    const cmdPreview = SonarScannerManager.buildScannerCommandLinePreview(
+      selected.scannerType,
+      projectKey,
+      serverUrl
+    );
 
     return {
       scannerType: selected.scannerType,

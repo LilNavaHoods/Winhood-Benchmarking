@@ -73,6 +73,7 @@ jobs:
           test -s dist/index.html
           test -s dist-server/server.mjs
           test -s dist-server/scanner-worker.mjs
+          test -s dist-cli/winhood-cli.mjs
 
       - name: Run security hardening suite and 13-domain coverage gate with LCOV verification
         run: |

@@ -1753,6 +1753,97 @@ function detectMatchingSemanticClusters(text: string): string[] {
 }
 
 export class MarketCompetitorDiscoveryEngine {
+  private static classifyCandidateFeatures(params: {
+    candidateFeatures: string[];
+    targetNorm: string;
+    candidateNorm: string;
+    sharedClustersCount: number;
+    targetTokensCount: number;
+  }): { equivalentFeatures: string[]; distinctFeatures: string[] } {
+    const { candidateFeatures, targetNorm, candidateNorm, sharedClustersCount, targetTokensCount } = params;
+    const equivalentFeatures: string[] = [];
+    const distinctFeatures: string[] = [];
+    const hasCryptoSignal =
+      targetNorm.includes('aes') ||
+      targetNorm.includes('crypto') ||
+      targetNorm.includes('pbkdf2') ||
+      targetNorm.includes('argon2');
+
+    for (const feat of candidateFeatures) {
+      const featNorm = normalizeSearchText(feat);
+      const featTokens = extractMeaningfulTokens(feat);
+      const matches =
+        featTokens.some((w) => targetNorm.includes(w)) ||
+        (sharedClustersCount > 0 && featTokens.some((w) => candidateNorm.includes(w) && targetTokensCount > 0)) ||
+        (featNorm.includes('cli') && targetNorm.includes('cli')) ||
+        (featNorm.includes('criptografia') && hasCryptoSignal);
+      if (matches) equivalentFeatures.push(feat);
+      else distinctFeatures.push(feat);
+    }
+    return { equivalentFeatures, distinctFeatures };
+  }
+
+  private static computeDimensionSimilarityScores(params: {
+    isSameCategory: boolean;
+    sharedClustersCount: number;
+    matchedTokensCount: number;
+    equivalentFeaturesCount: number;
+    totalFeaturesCount: number;
+    targetNorm: string;
+    targetDistributionModel?: string;
+    candidate: MarketReferenceDatabaseEntry;
+  }) {
+    const {
+      isSameCategory,
+      sharedClustersCount,
+      matchedTokensCount,
+      equivalentFeaturesCount,
+      totalFeaturesCount,
+      targetNorm,
+      targetDistributionModel,
+      candidate,
+    } = params;
+
+    let purposeScore = isSameCategory ? 62 : 28;
+    if (sharedClustersCount > 0) purposeScore += 35;
+    if (matchedTokensCount > 0) purposeScore += Math.min(25, matchedTokensCount * 6);
+    purposeScore = Math.max(20, Math.min(98, Math.round(purposeScore)));
+
+    let featuresScore =
+      totalFeaturesCount > 0
+        ? Math.round(Math.min(72, ((equivalentFeaturesCount + 1) / totalFeaturesCount) * 68))
+        : 45;
+    if (sharedClustersCount > 0 || matchedTokensCount >= 2) featuresScore += 25;
+    featuresScore = Math.max(20, Math.min(97, Math.round(featuresScore)));
+
+    const audienceMatches = candidate.targetAudience.filter((aud) =>
+      targetNorm.includes(normalizeSearchText(aud))
+    ).length;
+    const audienceScore = audienceMatches > 0 ? 92 : sharedClustersCount > 0 ? 84 : 68;
+
+    const hasPlatformOverlap = candidate.platforms.some((p) =>
+      targetNorm.includes(normalizeSearchText(p))
+    );
+    const platformScore = hasPlatformOverlap ? 92 : 82;
+
+    const isSameDistribution =
+      Boolean(targetDistributionModel) &&
+      normalizeSearchText(candidate.distributionModel).includes(
+        normalizeSearchText(targetDistributionModel || '')
+      );
+    const distributionScore = isSameDistribution ? 95 : 76;
+    const integrationsScore = candidate.supportedIntegrations.length > 2 ? 86 : 72;
+
+    return {
+      purposeScore,
+      featuresScore,
+      audienceScore,
+      platformScore,
+      distributionScore,
+      integrationsScore,
+    };
+  }
+
   /**
    * Calcula a similaridade técnica entre o software/ideia alvo e um candidato de mercado.
    */
@@ -1778,10 +1869,6 @@ export class MarketCompetitorDiscoveryEngine {
     equivalentFeatures: string[];
     distinctFeatures: string[];
   } {
-    const matchReasons: string[] = [];
-    const equivalentFeatures: string[] = [];
-    const distinctFeatures: string[] = [];
-
     const targetCategory = target.category || target.domainTags?.[0] || '';
     const combinedTargetRaw = [
       target.name,
@@ -1810,89 +1897,43 @@ export class MarketCompetitorDiscoveryEngine {
     const targetClusters = detectMatchingSemanticClusters(combinedTargetRaw);
     const candidateClusters = detectMatchingSemanticClusters(candidateRaw);
     const sharedClusters = targetClusters.filter((c) => candidateClusters.includes(c));
+    const matchedTokens = Array.from(new Set(targetTokens.filter((tok) => candidateNorm.includes(tok))));
 
-    // Interseção de tokens funcionais reais
-    const matchedTokens = Array.from(
-      new Set(targetTokens.filter((tok) => candidateNorm.includes(tok)))
-    );
-
+    const normTargetCat = normalizeSearchText(targetCategory);
+    const normCandCat = normalizeSearchText(candidate.category);
     const isSameCategory =
-      (targetCategory.length > 0 &&
-        (normalizeSearchText(candidate.category).includes(normalizeSearchText(targetCategory)) ||
-          normalizeSearchText(targetCategory).includes(normalizeSearchText(candidate.category)))) ||
+      (targetCategory.length > 0 && (normCandCat.includes(normTargetCat) || normTargetCat.includes(normCandCat))) ||
       sharedClusters.length > 0;
 
-    // 1. Finalidade Principal (Purpose - 30%)
-    let purposeScore = isSameCategory ? 62 : 28;
-    if (sharedClusters.length > 0) {
-      purposeScore += 35;
-    }
-    if (matchedTokens.length > 0) {
-      purposeScore += Math.min(25, matchedTokens.length * 6);
-    }
-    purposeScore = Math.max(20, Math.min(98, Math.round(purposeScore)));
+    const { equivalentFeatures, distinctFeatures } = this.classifyCandidateFeatures({
+      candidateFeatures: candidate.features,
+      targetNorm,
+      candidateNorm,
+      sharedClustersCount: sharedClusters.length,
+      targetTokensCount: targetTokens.length,
+    });
 
-    // 2. Funcionalidades (Features - 25%)
-    for (const feat of candidate.features) {
-      const featNorm = normalizeSearchText(feat);
-      const featTokens = extractMeaningfulTokens(feat);
-      const matches =
-        featTokens.some((w) => targetNorm.includes(w)) ||
-        (sharedClusters.length > 0 && featTokens.some((w) => candidateNorm.includes(w) && targetTokens.length > 0)) ||
-        (featNorm.includes('cli') && targetNorm.includes('cli')) ||
-        (featNorm.includes('criptografia') &&
-          (targetNorm.includes('aes') || targetNorm.includes('crypto') || targetNorm.includes('pbkdf2') || targetNorm.includes('argon2')));
-      if (matches) {
-        equivalentFeatures.push(feat);
-      } else {
-        distinctFeatures.push(feat);
-      }
-    }
-
-    let featuresScore =
-      candidate.features.length > 0
-        ? Math.round(Math.min(72, ((equivalentFeatures.length + 1) / candidate.features.length) * 68))
-        : 45;
-    if (sharedClusters.length > 0 || matchedTokens.length >= 2) {
-      featuresScore += 25;
-    }
-    featuresScore = Math.max(20, Math.min(97, Math.round(featuresScore)));
-
-    // 3. Público e Casos de Uso (Audience - 15%)
-    let audienceMatches = 0;
-    for (const aud of candidate.targetAudience) {
-      if (targetNorm.includes(normalizeSearchText(aud))) audienceMatches += 1;
-    }
-    const audienceScore = audienceMatches > 0 ? 92 : sharedClusters.length > 0 ? 84 : 68;
-
-    // 4. Plataforma & Compatibilidade (Platform - 10%)
-    const hasPlatformOverlap = candidate.platforms.some((p) =>
-      targetNorm.includes(normalizeSearchText(p))
-    );
-    const platformScore = hasPlatformOverlap ? 92 : 82;
-
-    // 5. Modelo de Distribuição (Distribution - 10%)
-    const isSameDistribution =
-      Boolean(target.distributionModel) &&
-      normalizeSearchText(candidate.distributionModel).includes(
-        normalizeSearchText(target.distributionModel || '')
-      );
-    const distributionScore = isSameDistribution ? 95 : 76;
-
-    // 6. Integrações & Ecossistema (Integrations - 10%)
-    const integrationsScore = candidate.supportedIntegrations.length > 2 ? 86 : 72;
+    const scores = this.computeDimensionSimilarityScores({
+      isSameCategory,
+      sharedClustersCount: sharedClusters.length,
+      matchedTokensCount: matchedTokens.length,
+      equivalentFeaturesCount: equivalentFeatures.length,
+      totalFeaturesCount: candidate.features.length,
+      targetNorm,
+      targetDistributionModel: target.distributionModel,
+      candidate,
+    });
 
     const weightedTotal =
-      (purposeScore * weights.purpose +
-        featuresScore * weights.features +
-        audienceScore * weights.audience +
-        platformScore * weights.platform +
-        distributionScore * weights.distribution +
-        integrationsScore * weights.integrations) /
+      (scores.purposeScore * weights.purpose +
+        scores.featuresScore * weights.features +
+        scores.audienceScore * weights.audience +
+        scores.platformScore * weights.platform +
+        scores.distributionScore * weights.distribution +
+        scores.integrationsScore * weights.integrations) /
       100;
 
     const totalSimilarityPercent = Math.max(25, Math.min(99, Math.round(weightedTotal)));
-
     const highlightedTerms =
       matchedTokens.length > 0
         ? matchedTokens.slice(0, 5).join(', ')
@@ -1905,7 +1946,7 @@ export class MarketCompetitorDiscoveryEngine {
         ? `Compatível com a ideia do projeto pelos termos [${highlightedTerms}] e funcionalidades equivalentes em ${candidate.category}.`
         : `Referência técnica avaliada no domínio ${candidate.category} (${candidate.primaryPurpose}).`;
 
-    matchReasons.push(matchReasonSummary);
+    const matchReasons: string[] = [matchReasonSummary];
     if (equivalentFeatures.length > 0) {
       matchReasons.push(`Recursos equivalentes comprovados: ${equivalentFeatures.slice(0, 3).join(', ')}.`);
     }
@@ -1913,18 +1954,18 @@ export class MarketCompetitorDiscoveryEngine {
     return {
       totalSimilarityPercent,
       breakdown: {
-        purpose: purposeScore,
-        features: featuresScore,
-        audience: audienceScore,
-        platform: platformScore,
-        distribution: distributionScore,
-        integrations: integrationsScore,
-        purposeMatch: purposeScore,
-        featuresMatch: featuresScore,
-        audienceMatch: audienceScore,
-        platformMatch: platformScore,
-        distributionMatch: distributionScore,
-        integrationsMatch: integrationsScore,
+        purpose: scores.purposeScore,
+        features: scores.featuresScore,
+        audience: scores.audienceScore,
+        platform: scores.platformScore,
+        distribution: scores.distributionScore,
+        integrations: scores.integrationsScore,
+        purposeMatch: scores.purposeScore,
+        featuresMatch: scores.featuresScore,
+        audienceMatch: scores.audienceScore,
+        platformMatch: scores.platformScore,
+        distributionMatch: scores.distributionScore,
+        integrationsMatch: scores.integrationsScore,
       },
       matchReasons,
       matchReasonSummary,
@@ -1946,6 +1987,51 @@ export class MarketCompetitorDiscoveryEngine {
    * Avalia todos os itens do catálogo sem descartar candidatos apenas porque a categoria
    * textual difere, priorizando similaridade semântica de ideia, propósito e funcionalidades.
    */
+  private static resolveDiscoveryTarget(params: {
+    targetSoftware?: {
+      id: string;
+      name: string;
+      category: string;
+      description: string;
+      domainTags?: string[];
+      languages?: string[];
+      architecture?: string;
+      distributionModel?: string;
+    };
+    category?: string;
+    purpose?: string;
+    features?: string[];
+    platform?: string;
+    distribution?: string;
+    categoryOverride?: string;
+  }) {
+    const sw = params.targetSoftware;
+    const firstNonEmpty = (...vals: Array<string | undefined>): string =>
+      vals.find((v) => typeof v === 'string' && v.length > 0) ?? '';
+    const features = params.features ?? [];
+    const combinedDescription = [
+      params.purpose,
+      sw?.description,
+      ...features,
+      ...(sw?.domainTags ?? []),
+    ]
+      .filter(Boolean)
+      .join(' ');
+
+    return {
+      id: firstNonEmpty(sw?.id, 'target-dynamic'),
+      name: firstNonEmpty(sw?.name, params.purpose, 'Software Alvo'),
+      category: firstNonEmpty(params.categoryOverride, params.category, sw?.category),
+      domainTags: sw?.domainTags ?? features,
+      purpose: params.purpose ?? '',
+      description: combinedDescription,
+      features,
+      languages: sw?.languages ?? features,
+      architecture: firstNonEmpty(params.platform, sw?.architecture, 'Cross-platform'),
+      distributionModel: firstNonEmpty(params.distribution, sw?.distributionModel, 'Cloud / On-Premise'),
+    };
+  }
+
   public static discoverCompetitors(params: {
     targetSoftware?: {
       id: string;
@@ -1966,34 +2052,7 @@ export class MarketCompetitorDiscoveryEngine {
     categoryOverride?: string;
     maxCandidates?: number;
   }): MarketCompetitorCandidate[] {
-    const resolvedCategory =
-      params.categoryOverride ||
-      params.category ||
-      params.targetSoftware?.category ||
-      '';
-
-    const combinedDescription = [
-      params.purpose || '',
-      params.targetSoftware?.description || '',
-      ...(params.features || []),
-      ...(params.targetSoftware?.domainTags || []),
-    ]
-      .filter(Boolean)
-      .join(' ');
-
-    const resolvedTarget = {
-      id: params.targetSoftware?.id || 'target-dynamic',
-      name: params.targetSoftware?.name || params.purpose || 'Software Alvo',
-      category: resolvedCategory,
-      domainTags: params.targetSoftware?.domainTags || params.features || [],
-      purpose: params.purpose || '',
-      description: combinedDescription,
-      features: params.features || [],
-      languages: params.targetSoftware?.languages || params.features || [],
-      architecture: params.platform || params.targetSoftware?.architecture || 'Cross-platform',
-      distributionModel: params.distribution || params.targetSoftware?.distributionModel || 'Cloud / On-Premise',
-    };
-
+    const resolvedTarget = this.resolveDiscoveryTarget(params);
     const maxCandidates = params.maxCandidates ?? 6;
     const nowIso = new Date().toISOString();
 

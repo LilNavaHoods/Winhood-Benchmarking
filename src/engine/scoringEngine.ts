@@ -4,6 +4,7 @@ import type {
   CategoryEvaluationReason,
   CategoryScoreDetail,
   CleanCodeAttribute,
+  CodeExecutionFlowStep,
   MetricMeasurementState,
   MetricProvenanceRecord,
   MqrCategoryImpact,
@@ -52,15 +53,16 @@ export function computeSha256(content: string): string {
  * always yield identical finding ordering, scoring deltas, and cryptographic evidence hashes.
  */
 export function compareFindingsCanonically(a: NormalizedFinding, b: NormalizedFinding): number {
-  return (
-    (a.softwareId || '').localeCompare(b.softwareId || '') ||
-    (a.filePath || '').localeCompare(b.filePath || '') ||
-    (a.lineNumber || 0) - (b.lineNumber || 0) ||
-    (a.originalRuleId || '').localeCompare(b.originalRuleId || '') ||
-    (a.severity || '').localeCompare(b.severity || '') ||
-    (a.evidenceSha256 || '').localeCompare(b.evidenceSha256 || '') ||
-    (a.id || '').localeCompare(b.id || '')
-  );
+  const comparisons: number[] = [
+    (a.softwareId ?? '').localeCompare(b.softwareId ?? ''),
+    (a.filePath ?? '').localeCompare(b.filePath ?? ''),
+    (a.lineNumber ?? 0) - (b.lineNumber ?? 0),
+    (a.originalRuleId ?? '').localeCompare(b.originalRuleId ?? ''),
+    (a.severity ?? '').localeCompare(b.severity ?? ''),
+    (a.evidenceSha256 ?? '').localeCompare(b.evidenceSha256 ?? ''),
+    (a.id ?? '').localeCompare(b.id ?? ''),
+  ];
+  return comparisons.find((delta) => delta !== 0) ?? 0;
 }
 
 export function maskSecretsInText(input: string): string {
@@ -81,49 +83,131 @@ export function maskSecretsInText(input: string): string {
     );
 }
 
-/**
- * Enriches any legacy, fixture, or external SARIF/Sonar/Gitar finding with full Modo MQR (Modern Quality Regime)
- * metadata (`cleanCodeAttribute`, `mqrImpacts`, `whyItIsAnIssue`, `evaluationImpactSummary`,
- * `remediationEffortMinutes`, `isNewCode`) so no downstream report or type check fails.
- */
-export function enrichLegacyOrExternalFinding(
-  partial: Partial<NormalizedFinding> &
-    Pick<
-      NormalizedFinding,
-      'originalRuleId' | 'title' | 'description' | 'severity' | 'filePath' | 'lineNumber' | 'snippet'
-    >
-): NormalizedFinding {
-  const category = partial.category || 'CODE_QUALITY';
-  const severity = partial.severity || 'MEDIUM';
-  const ruleLower = (partial.originalRuleId || '').toLowerCase();
+const DEFAULT_EFFORT_BY_SEVERITY: Record<SeverityLevel, number> = {
+  BLOCKER: 90,
+  CRITICAL: 60,
+  HIGH: 45,
+  MEDIUM: 25,
+  LOW: 15,
+  INFO: 10,
+};
 
-  const defaultCleanCodeAttribute: CleanCodeAttribute =
-    category === 'SAST' || category === 'SECRETS' || category === 'SCA' || category === 'DAST'
-      ? 'RESPONSIBLE'
-      : category === 'ARCHITECTURE'
-        ? 'ADAPTABLE'
-        : category === 'DATABASE'
-          ? 'INTENTIONAL'
-          : 'CONSISTENT';
+function resolveDefaultCleanCodeAttribute(category: NormalizedFinding['category']): CleanCodeAttribute {
+  if (category === 'SAST' || category === 'SECRETS' || category === 'SCA' || category === 'DAST') {
+    return 'RESPONSIBLE';
+  }
+  if (category === 'ARCHITECTURE') return 'ADAPTABLE';
+  if (category === 'DATABASE') return 'INTENTIONAL';
+  return 'CONSISTENT';
+}
 
-  const defaultEffort =
-    severity === 'BLOCKER'
-      ? 90
-      : severity === 'CRITICAL'
-        ? 60
-        : severity === 'HIGH'
-          ? 45
-          : severity === 'MEDIUM'
-            ? 25
-            : severity === 'LOW'
-              ? 15
-              : 10;
+function buildSastDastMqrImpacts(
+  partial: Partial<NormalizedFinding> & Pick<NormalizedFinding, 'originalRuleId' | 'filePath' | 'lineNumber'>,
+  severity: SeverityLevel,
+  ruleLower: string
+): MqrCategoryImpact[] {
+  const secDelta =
+    severity === 'BLOCKER' || severity === 'CRITICAL'
+      ? -1.45
+      : severity === 'HIGH'
+        ? -0.65
+        : severity === 'MEDIUM'
+          ? -0.25
+          : -0.08;
+  const impacts: MqrCategoryImpact[] = [
+    {
+      softwareQuality: 'SECURITY',
+      benchmarkCategory: 'security',
+      severity: severity === 'CRITICAL' && (partial.cvss ?? 0) >= 9.0 ? 'BLOCKER' : severity,
+      scoreDeduction: secDelta,
+      rationale: `Vulnerabilidade SAST/DAST (${partial.originalRuleId}) verificada em ${partial.filePath}:${partial.lineNumber}.`,
+    },
+  ];
+  if (ruleLower.includes('sql')) {
+    impacts.push({
+      softwareQuality: 'SECURITY',
+      benchmarkCategory: 'database',
+      severity: 'HIGH',
+      scoreDeduction: -0.55,
+      rationale: `Construção insegura de query SQL em ${partial.filePath}:${partial.lineNumber}.`,
+    });
+  }
+  if (ruleLower.includes('exec') || ruleLower.includes('eval')) {
+    impacts.push({
+      softwareQuality: 'RELIABILITY',
+      benchmarkCategory: 'reliability',
+      severity: 'CRITICAL',
+      scoreDeduction: -0.4,
+      rationale: `Execução dinâmica bloqueante ou insegura em ${partial.filePath}:${partial.lineNumber}.`,
+    });
+  }
+  return impacts;
+}
 
-  let defaultMqrImpacts: MqrCategoryImpact[];
-  if (partial.mqrImpacts && partial.mqrImpacts.length > 0) {
-    defaultMqrImpacts = partial.mqrImpacts;
-  } else if (category === 'SECRETS' || ruleLower.includes('secret') || ruleLower.includes('credential')) {
-    defaultMqrImpacts = [
+function buildDatabaseMqrImpacts(
+  partial: Partial<NormalizedFinding> & Pick<NormalizedFinding, 'originalRuleId' | 'filePath' | 'lineNumber'>,
+  severity: SeverityLevel,
+  ruleLower: string
+): MqrCategoryImpact[] {
+  const impacts: MqrCategoryImpact[] = [
+    {
+      softwareQuality: 'MAINTAINABILITY',
+      benchmarkCategory: 'database',
+      severity,
+      scoreDeduction: -0.55,
+      rationale: `Não-conformidade de schema/query SQL (${partial.originalRuleId}) em ${partial.filePath}:${partial.lineNumber}.`,
+    },
+  ];
+  if (severity === 'HIGH' || severity === 'CRITICAL' || ruleLower.includes('plain')) {
+    impacts.push({
+      softwareQuality: 'SECURITY',
+      benchmarkCategory: 'security',
+      severity: 'HIGH',
+      scoreDeduction: -0.65,
+      rationale: `Ausência de proteção criptográfica de coluna sensível em ${partial.filePath}:${partial.lineNumber}.`,
+    });
+  }
+  return impacts;
+}
+
+function buildFallbackCodeQualityMqrImpacts(
+  partial: Partial<NormalizedFinding> & Pick<NormalizedFinding, 'originalRuleId' | 'filePath' | 'lineNumber'>,
+  severity: SeverityLevel,
+  ruleLower: string
+): MqrCategoryImpact[] {
+  const isBug =
+    severity === 'HIGH' || severity === 'CRITICAL' || severity === 'BLOCKER' || ruleLower.includes('catch');
+  const impacts: MqrCategoryImpact[] = [
+    {
+      softwareQuality: isBug ? 'RELIABILITY' : 'MAINTAINABILITY',
+      benchmarkCategory: 'code_quality',
+      severity,
+      scoreDeduction: isBug ? -0.35 : -0.08,
+      rationale: `${isBug ? 'Bug operacional' : 'Code smell'} (${partial.originalRuleId}) em ${partial.filePath}:${partial.lineNumber}.`,
+    },
+  ];
+  if (isBug) {
+    impacts.push({
+      softwareQuality: 'RELIABILITY',
+      benchmarkCategory: 'reliability',
+      severity: 'HIGH',
+      scoreDeduction: -0.2,
+      rationale: `Falha de tratamento de erro afeta confiabilidade em tempo de execução (${partial.filePath}:${partial.lineNumber}).`,
+    });
+  }
+  return impacts;
+}
+
+function buildDefaultMqrImpacts(
+  partial: Partial<NormalizedFinding> & Pick<NormalizedFinding, 'originalRuleId' | 'filePath' | 'lineNumber'>,
+  category: NormalizedFinding['category'],
+  severity: SeverityLevel,
+  ruleLower: string
+): MqrCategoryImpact[] {
+  if (partial.mqrImpacts && partial.mqrImpacts.length > 0) return partial.mqrImpacts;
+
+  if (category === 'SECRETS' || ruleLower.includes('secret') || ruleLower.includes('credential')) {
+    return [
       {
         softwareQuality: 'SECURITY',
         benchmarkCategory: 'security',
@@ -139,50 +223,13 @@ export function enrichLegacyOrExternalFinding(
         rationale: `Segredo hardcoded expõe dados protegidos no repositório em ${partial.filePath}:${partial.lineNumber}.`,
       },
     ];
-  } else if (category === 'SAST' || category === 'DAST') {
-    const secDelta =
-      severity === 'BLOCKER' || severity === 'CRITICAL'
-        ? -1.45
-        : severity === 'HIGH'
-          ? -0.65
-          : severity === 'MEDIUM'
-            ? -0.25
-            : -0.08;
-    defaultMqrImpacts = [
-      {
-        softwareQuality: 'SECURITY',
-        benchmarkCategory: 'security',
-        severity: severity === 'CRITICAL' && (partial.cvss ?? 0) >= 9.0 ? 'BLOCKER' : severity,
-        scoreDeduction: secDelta,
-        rationale: `Vulnerabilidade SAST/DAST (${partial.originalRuleId}) verificada em ${partial.filePath}:${partial.lineNumber}.`,
-      },
-    ];
-    if (ruleLower.includes('sql')) {
-      defaultMqrImpacts.push({
-        softwareQuality: 'SECURITY',
-        benchmarkCategory: 'database',
-        severity: 'HIGH',
-        scoreDeduction: -0.55,
-        rationale: `Construção insegura de query SQL em ${partial.filePath}:${partial.lineNumber}.`,
-      });
-    }
-    if (ruleLower.includes('exec') || ruleLower.includes('eval')) {
-      defaultMqrImpacts.push({
-        softwareQuality: 'RELIABILITY',
-        benchmarkCategory: 'reliability',
-        severity: 'CRITICAL',
-        scoreDeduction: -0.4,
-        rationale: `Execução dinâmica bloqueante ou insegura em ${partial.filePath}:${partial.lineNumber}.`,
-      });
-    }
-  } else if (category === 'SCA' || category === 'SBOM') {
-    const scaDelta =
-      severity === 'BLOCKER' || severity === 'CRITICAL'
-        ? -1.45
-        : severity === 'HIGH'
-          ? -0.65
-          : -0.25;
-    defaultMqrImpacts = [
+  }
+  if (category === 'SAST' || category === 'DAST') {
+    return buildSastDastMqrImpacts(partial, severity, ruleLower);
+  }
+  if (category === 'SCA' || category === 'SBOM') {
+    const scaDelta = severity === 'BLOCKER' || severity === 'CRITICAL' ? -1.45 : severity === 'HIGH' ? -0.65 : -0.25;
+    return [
       {
         softwareQuality: 'SECURITY',
         benchmarkCategory: 'security',
@@ -198,9 +245,10 @@ export function enrichLegacyOrExternalFinding(
         rationale: `Pacote legado desatualizado impacta matriz de compatibilidade em ${partial.filePath}.`,
       },
     ];
-  } else if (category === 'ARCHITECTURE') {
+  }
+  if (category === 'ARCHITECTURE') {
     const isCircular = ruleLower.includes('circular');
-    defaultMqrImpacts = [
+    return [
       {
         softwareQuality: 'MAINTAINABILITY',
         benchmarkCategory: 'architecture',
@@ -216,49 +264,57 @@ export function enrichLegacyOrExternalFinding(
         rationale: `Acoplamento estrutural degradando modularidade em ${partial.filePath}:${partial.lineNumber}.`,
       },
     ];
-  } else if (category === 'DATABASE') {
-    defaultMqrImpacts = [
-      {
-        softwareQuality: 'MAINTAINABILITY',
-        benchmarkCategory: 'database',
-        severity,
-        scoreDeduction: -0.55,
-        rationale: `Não-conformidade de schema/query SQL (${partial.originalRuleId}) em ${partial.filePath}:${partial.lineNumber}.`,
-      },
-    ];
-    if (severity === 'HIGH' || severity === 'CRITICAL' || ruleLower.includes('plain')) {
-      defaultMqrImpacts.push({
-        softwareQuality: 'SECURITY',
-        benchmarkCategory: 'security',
-        severity: 'HIGH',
-        scoreDeduction: -0.65,
-        rationale: `Ausência de proteção criptográfica de coluna sensível em ${partial.filePath}:${partial.lineNumber}.`,
-      });
-    }
-  } else {
-    // CODE_QUALITY / IAC / OS_SANDBOX
-    const isBug = severity === 'HIGH' || severity === 'CRITICAL' || severity === 'BLOCKER' || ruleLower.includes('catch');
-    defaultMqrImpacts = [
-      {
-        softwareQuality: isBug ? 'RELIABILITY' : 'MAINTAINABILITY',
-        benchmarkCategory: 'code_quality',
-        severity,
-        scoreDeduction: isBug ? -0.35 : -0.08,
-        rationale: `${isBug ? 'Bug operacional' : 'Code smell'} (${partial.originalRuleId}) em ${partial.filePath}:${partial.lineNumber}.`,
-      },
-    ];
-    if (isBug) {
-      defaultMqrImpacts.push({
-        softwareQuality: 'RELIABILITY',
-        benchmarkCategory: 'reliability',
-        severity: 'HIGH',
-        scoreDeduction: -0.2,
-        rationale: `Falha de tratamento de erro afeta confiabilidade em tempo de execução (${partial.filePath}:${partial.lineNumber}).`,
-      });
-    }
   }
+  if (category === 'DATABASE') {
+    return buildDatabaseMqrImpacts(partial, severity, ruleLower);
+  }
+  return buildFallbackCodeQualityMqrImpacts(partial, severity, ruleLower);
+}
 
-  const normalizedImpacts: MqrCategoryImpact[] = defaultMqrImpacts.map((imp) => ({
+function computeCanonicalFindingFingerprint(
+  partial: Partial<NormalizedFinding> & Pick<NormalizedFinding, 'originalRuleId' | 'filePath' | 'lineNumber'>,
+  category: NormalizedFinding['category']
+): string {
+  if (typeof partial.fingerprint === 'string' && partial.fingerprint.trim().length >= 16) {
+    return partial.fingerprint.trim();
+  }
+  const normalizedFpPath = String(partial.filePath || 'unknown')
+    .replace(/\\/g, '/')
+    .replace(/^\.\/+/, '')
+    .trim()
+    .toLowerCase();
+  const fpLine = Number.isFinite(partial.lineNumber) ? Number(partial.lineNumber) : 0;
+  const fpRule = String(partial.originalRuleId || 'rule').trim().toLowerCase();
+  const fpCve = String(partial.cve || '').trim().toUpperCase();
+  const fpCwe = String(partial.cwe || '').trim().toUpperCase();
+  const fpCat = String(category || 'CODE_QUALITY').trim().toUpperCase();
+  const fpDiscriminator = fpCve || fpCwe || `${fpCat}:${fpRule}`;
+
+  return computeSha256(
+    JSON.stringify({
+      filePath: normalizedFpPath,
+      lineNumber: fpLine,
+      ruleId: fpRule,
+      discriminator: fpDiscriminator,
+    })
+  ).slice(0, 32);
+}
+
+function buildOptionalFindingMetadata(partial: Partial<NormalizedFinding>) {
+  return {
+    ...(partial.detectionMethod ? { detectionMethod: partial.detectionMethod } : {}),
+    ...(partial.originType ? { originType: partial.originType } : {}),
+    ...(partial.inheritedFromRunId ? { inheritedFromRunId: partial.inheritedFromRunId } : {}),
+    ...(partial.triageExpiresAt !== undefined ? { triageExpiresAt: partial.triageExpiresAt } : {}),
+    ...(partial.lifecycleState ? { lifecycleState: partial.lifecycleState } : {}),
+  };
+}
+
+function normalizeImpactsAndFlows(
+  rawImpacts: MqrCategoryImpact[],
+  rawFlows: CodeExecutionFlowStep[] | undefined
+) {
+  const normalizedImpacts: MqrCategoryImpact[] = rawImpacts.map((imp) => ({
     ...imp,
     benchmarkCategory: imp.benchmarkCategory || (imp.category as BenchmarkCategoryKey) || 'code_quality',
     category: imp.category || imp.benchmarkCategory || 'code_quality',
@@ -266,7 +322,7 @@ export function enrichLegacyOrExternalFinding(
     qualityAttribute: imp.qualityAttribute || imp.softwareQuality || 'MAINTAINABILITY',
   }));
 
-  const normalizedFlows = (partial.executionFlows || []).map((step, idx) => ({
+  const normalizedFlows = (rawFlows || []).map((step, idx) => ({
     ...step,
     stepOrder: step.stepOrder ?? step.stepIndex ?? idx + 1,
     stepIndex: step.stepIndex ?? step.stepOrder ?? idx + 1,
@@ -281,11 +337,14 @@ export function enrichLegacyOrExternalFinding(
     )
     .join(' | ');
 
-  const whyItIsAnIssue =
-    partial.whyItIsAnIssue ||
-    `O arquivo ${partial.filePath} (linha ${partial.lineNumber}) contém o padrão [${partial.originalRuleId}] no trecho \`${partial.snippet}\`. ${partial.description} Isso viola o atributo Clean Code ${partial.cleanCodeAttribute || defaultCleanCodeAttribute} e reduz diretamente a pontuação das categorias afetadas (${impactSummaryText}).`;
+  return { normalizedImpacts, normalizedFlows, impactSummaryText };
+}
 
-  const maskedSnippet = maskSecretsInText(partial.snippet);
+function resolveFindingIdentityAndLocation(
+  partial: Partial<NormalizedFinding> &
+    Pick<NormalizedFinding, 'originalRuleId' | 'filePath' | 'lineNumber' | 'snippet'>,
+  maskedSnippet: string
+) {
   const softwareId = partial.softwareId || 'sw-unknown';
   const toolId = partial.toolId || 'external-sarif';
   const evidenceSha256 =
@@ -303,23 +362,60 @@ export function enrichLegacyOrExternalFinding(
     toolId,
     toolName: partial.toolName || 'External Static Analyzer',
     toolVersion: partial.toolVersion || '1.0.0',
-    ...(partial.detectionMethod ? { detectionMethod: partial.detectionMethod } : {}),
-    ...(partial.originType ? { originType: partial.originType } : {}),
+    endLineNumber: partial.endLineNumber ?? partial.lineNumber,
+    columnStart: partial.columnStart ?? 1,
+    columnEnd: partial.columnEnd ?? Math.max(2, maskedSnippet.length + 1),
+    component: partial.component || partial.filePath.split('/').pop() || partial.filePath,
+    evidenceSha256,
+  };
+}
+
+/**
+ * Enriches any legacy, fixture, or external SARIF/Sonar/Gitar finding with full Modo MQR (Modern Quality Regime)
+ * metadata (`cleanCodeAttribute`, `mqrImpacts`, `whyItIsAnIssue`, `evaluationImpactSummary`,
+ * `remediationEffortMinutes`, `isNewCode`) so no downstream report or type check fails.
+ */
+export function enrichLegacyOrExternalFinding(
+  partial: Partial<NormalizedFinding> &
+    Pick<
+      NormalizedFinding,
+      'originalRuleId' | 'title' | 'description' | 'severity' | 'filePath' | 'lineNumber' | 'snippet'
+    >
+): NormalizedFinding {
+  const category = partial.category || 'CODE_QUALITY';
+  const severity = partial.severity || 'MEDIUM';
+  const ruleLower = (partial.originalRuleId || '').toLowerCase();
+
+  const resolvedAttribute = partial.cleanCodeAttribute || resolveDefaultCleanCodeAttribute(category);
+  const defaultEffort = DEFAULT_EFFORT_BY_SEVERITY[severity] ?? 10;
+  const defaultMqrImpacts = buildDefaultMqrImpacts(partial, category, severity, ruleLower);
+  const { normalizedImpacts, normalizedFlows, impactSummaryText } = normalizeImpactsAndFlows(
+    defaultMqrImpacts,
+    partial.executionFlows
+  );
+
+  const whyItIsAnIssue =
+    partial.whyItIsAnIssue ||
+    `O arquivo ${partial.filePath} (linha ${partial.lineNumber}) contém o padrão [${partial.originalRuleId}] no trecho \`${partial.snippet}\`. ${partial.description} Isso viola o atributo Clean Code ${resolvedAttribute} e reduz diretamente a pontuação das categorias afetadas (${impactSummaryText}).`;
+
+  const maskedSnippet = maskSecretsInText(partial.snippet);
+  const identity = resolveFindingIdentityAndLocation(partial, maskedSnippet);
+  const computedFingerprint = computeCanonicalFindingFingerprint(partial, category);
+
+  return {
+    ...identity,
+    ...buildOptionalFindingMetadata(partial),
     category,
     originalRuleId: partial.originalRuleId,
     title: partial.title,
     description: partial.description,
     severity,
     confidence: partial.confidence || 'HIGH',
-    cleanCodeAttribute: partial.cleanCodeAttribute || defaultCleanCodeAttribute,
+    cleanCodeAttribute: resolvedAttribute,
     mqrImpacts: normalizedImpacts,
     isNewCode: partial.isNewCode ?? true,
     filePath: partial.filePath,
     lineNumber: partial.lineNumber,
-    endLineNumber: partial.endLineNumber ?? partial.lineNumber,
-    columnStart: partial.columnStart ?? 1,
-    columnEnd: partial.columnEnd ?? Math.max(2, maskedSnippet.length + 1),
-    component: partial.component || partial.filePath.split('/').pop() || partial.filePath,
     snippet: maskedSnippet,
     contextBefore: partial.contextBefore || [],
     contextAfter: partial.contextAfter || [],
@@ -336,9 +432,8 @@ export function enrichLegacyOrExternalFinding(
     epss: partial.epss,
     cisaKev: partial.cisaKev,
     remediation: partial.remediation || 'Revisar e corrigir o trecho conforme o guia da regra.',
-    evidenceSha256,
+    fingerprint: computedFingerprint,
     validationStatus: partial.validationStatus || 'VALIDATED',
-    ...(partial.lifecycleState ? { lifecycleState: partial.lifecycleState } : {}),
     collectedAt: partial.collectedAt || new Date().toISOString(),
   };
 }
@@ -466,6 +561,7 @@ export function calculateDeterministicScoreCard(
     'FALSE_POSITIVE',
     'ACCEPTED',
     'ACCEPTED_RISK',
+    'WONT_FIX',
     'VERIFIED_RESOLVED',
     'NOT_REPRODUCIBLE',
     'INCONCLUSIVE',
@@ -812,58 +908,42 @@ export function calculateDeterministicScoreCard(
   }
   // Anti-inflation guard: when invoked without an explicit `findings` array (raw-metrics fallback),
   // categories lacking verifiable metric evidence MUST be marked NOT_MEASURED instead of receiving default 5.00.
+  const hasStaticLoc = Boolean(input.staticMetrics && input.staticMetrics.loc > 0);
+  const hasRawEvidenceByCategory: Record<BenchmarkCategoryKey, () => boolean> = {
+    functionality: () =>
+      m.functionalTestsTotal > 0 || input.essentialFeaturesMissing > 0 || input.visualOnlyFeaturesCount > 0,
+    code_quality: () =>
+      [m.bugs, m.codeSmells, m.technicalDebtMinutes, m.duplicatedLinesPercent, m.deadCodeSymbols].some(
+        (v) => v > 0
+      ) || hasStaticLoc,
+    security: () =>
+      [m.criticalVulns, m.highVulns, m.mediumVulns, m.lowVulns, m.vulnerabilities, m.secretsExposed].some(
+        (v) => v > 0
+      ),
+    performance: () =>
+      input.environmentEquivalent &&
+      input.runtimeMetrics?.status === 'MEASURED' &&
+      (m.p95LatencyMs > 0 || m.throughputRps > 0),
+    architecture: () => m.circularDependencies > 0 || hasStaticLoc,
+    database: () => m.dbSchemaIssues > 0,
+    reliability: () =>
+      m.functionalTestsTotal > 0 ||
+      (typeof m.testCoveragePercent === 'number' && m.testCoveragePercent > 0) ||
+      m.bugs > 0,
+    installation: () => input.hasCleanSandboxUninstall !== null,
+    compatibility: () => hasStaticLoc,
+    usability: () => hasStaticLoc,
+    privacy: () => hasStaticLoc,
+    documentation: () => hasStaticLoc,
+  };
+
   const hasRawEvidenceForCategory = (cat: BenchmarkCategoryKey): boolean => {
     if (hasExplicitFindingsArray) return true;
     const catProv = input.metricProvenance?.[`category.${cat}`] || input.metricProvenance?.[cat];
-    if (catProv && (catProv.state === 'MEASURED' || catProv.state === 'STATIC_DERIVED' || catProv.state === 'IMPORTED')) {
+    if (catProv && ['MEASURED', 'STATIC_DERIVED', 'IMPORTED'].includes(catProv.state)) {
       return true;
     }
-    switch (cat) {
-      case 'functionality':
-        return m.functionalTestsTotal > 0 || input.essentialFeaturesMissing > 0 || input.visualOnlyFeaturesCount > 0;
-      case 'code_quality':
-        return (
-          m.bugs > 0 ||
-          m.codeSmells > 0 ||
-          m.technicalDebtMinutes > 0 ||
-          m.duplicatedLinesPercent > 0 ||
-          m.deadCodeSymbols > 0 ||
-          Boolean(input.staticMetrics && input.staticMetrics.loc > 0)
-        );
-      case 'security':
-        return (
-          m.criticalVulns > 0 ||
-          m.highVulns > 0 ||
-          m.mediumVulns > 0 ||
-          m.lowVulns > 0 ||
-          m.vulnerabilities > 0 ||
-          m.secretsExposed > 0
-        );
-      case 'performance':
-        return input.environmentEquivalent && input.runtimeMetrics?.status === 'MEASURED' && (m.p95LatencyMs > 0 || m.throughputRps > 0);
-      case 'architecture':
-        return (
-          m.circularDependencies > 0 ||
-          Boolean(input.staticMetrics && input.staticMetrics.loc > 0)
-        );
-      case 'database':
-        return m.dbSchemaIssues > 0;
-      case 'reliability':
-        return (
-          m.functionalTestsTotal > 0 ||
-          (typeof m.testCoveragePercent === 'number' && m.testCoveragePercent > 0) ||
-          m.bugs > 0
-        );
-      case 'installation':
-        return input.hasCleanSandboxUninstall !== null;
-      case 'compatibility':
-      case 'usability':
-      case 'privacy':
-      case 'documentation':
-        return Boolean(input.staticMetrics && input.staticMetrics.loc > 0);
-      default:
-        return false;
-    }
+    return hasRawEvidenceByCategory[cat]?.() ?? false;
   };
 
   if (!hasExplicitFindingsArray) {

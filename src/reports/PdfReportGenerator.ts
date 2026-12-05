@@ -150,14 +150,243 @@ function wrapText(line: string, maxChars = 88): string[] {
 }
 
 export class PdfReportGenerator {
-  public static buildVeracityReportBlock(run: BenchmarkRun): VeracityReportBlock {
-    const generatedAtUtc = run.completedAt || run.startedAt || '2026-11-14T00:00:00.000Z';
+  private static collectAnalyzedFilesSha256(
+    run: BenchmarkRun,
+    evidenceChain: BenchmarkRun['evidenceChain']
+  ): Record<string, string> {
+    const analyzedFilesSha256: Record<string, string> = {};
+    for (const vr of run.veracityResults || []) {
+      const hashFromExec = (run.toolExecutions || []).find(
+        (te) => te.softwareId === vr.softwareId && (te.inputArtifactsSha256 || te.sourceHash)
+      );
+      const hashFromChain = (evidenceChain || []).find(
+        (ev) => ev.softwareId === vr.softwareId && ev.sourceHash && ev.sourceHash !== 'UNVERIFIED'
+      );
+      analyzedFilesSha256[`${vr.softwareName} (${vr.softwareId})`] =
+        hashFromExec?.inputArtifactsSha256 ||
+        hashFromExec?.sourceHash ||
+        hashFromChain?.sourceHash ||
+        'UNAVAILABLE';
+    }
+    if (Object.keys(analyzedFilesSha256).length === 0 && run.signedManifest?.sourceHashes?.length) {
+      run.signedManifest.sourceHashes.forEach((h, idx) => {
+        analyzedFilesSha256[`sourceArtifact_${idx + 1}`] = h;
+      });
+    }
+    return analyzedFilesSha256;
+  }
+
+  private static buildToolExecutionAdapterSummary(
+    te: NonNullable<BenchmarkRun['toolExecutions']>[number]
+  ): VeracityAdapterSummary {
+    const execStatus: VeracityAdapterSummary['executionStatus'] =
+      te.executionStatus ||
+      (te.exitCode === 0 && te.veracityStatus !== 'EMPTY_ERROR'
+        ? 'MEASURED'
+        : te.exitCode !== null && te.exitCode !== 0
+          ? 'FAILED'
+          : 'NOT_MEASURED');
+    const failureText =
+      te.failureReasons && te.failureReasons.length > 0 ? te.failureReasons.join('; ') : null;
+
+    return {
+      toolId: te.toolId,
+      toolName: te.toolName,
+      toolVersion: te.toolVersion || 'UNAVAILABLE',
+      executionStatus: execStatus,
+      scopeExecuted:
+        te.scopeExecuted ||
+        `${te.analyzedFilesCount}/${te.eligibleFilesCount} arquivos (${te.workingDirectory || 'workspace'})`,
+      durationMs: te.durationMs ?? null,
+      rawOutputSha256: te.rawOutputSha256 || null,
+      reason: te.unavailableReason || failureText,
+    };
+  }
+
+  private static buildUnifiedExecutionAdapterSummary(
+    ue: NonNullable<BenchmarkRun['unifiedExecutions']>[number]
+  ): VeracityAdapterSummary {
+    const toolId = ue.kind || 'dynamic-runner';
+    if (ue.state === 'MEASURED') {
+      return {
+        toolId,
+        toolName: `WinHood Dynamic Runner (${toolId})`,
+        toolVersion: WINHOOD_PLATFORM_VERSION,
+        executionStatus: 'MEASURED',
+        scopeExecuted: ue.summary ?? null,
+        durationMs: null,
+        rawOutputSha256: ue.evidenceHash || null,
+        reason: null,
+      };
+    }
+    return {
+      toolId,
+      toolName: `WinHood Dynamic Runner (${toolId})`,
+      toolVersion: 'UNAVAILABLE',
+      executionStatus: ue.state === 'FAILED' ? 'FAILED' : 'NOT_MEASURED',
+      scopeExecuted: null,
+      durationMs: null,
+      rawOutputSha256: ue.evidenceHash || null,
+      reason: ue.summary || 'Execução dinâmica não realizada neste ciclo.',
+    };
+  }
+
+  private static collectVeracityAdapters(run: BenchmarkRun): {
+    adaptersExecuted: VeracityAdapterSummary[];
+    adaptersUnavailable: VeracityAdapterSummary[];
+  } {
+    const adaptersExecuted: VeracityAdapterSummary[] = [];
+    const adaptersUnavailable: VeracityAdapterSummary[] = [];
+    const seenToolKeys = new Set<string>();
+
+    for (const te of run.toolExecutions || []) {
+      const dedupeKey = `${te.softwareId}:${te.toolId}`;
+      if (seenToolKeys.has(dedupeKey)) continue;
+      seenToolKeys.add(dedupeKey);
+      const summary = this.buildToolExecutionAdapterSummary(te);
+      (summary.executionStatus === 'MEASURED' ? adaptersExecuted : adaptersUnavailable).push(summary);
+    }
+
+    for (const ue of run.unifiedExecutions || []) {
+      const summary = this.buildUnifiedExecutionAdapterSummary(ue);
+      (summary.executionStatus === 'MEASURED' ? adaptersExecuted : adaptersUnavailable).push(summary);
+    }
+
+    return { adaptersExecuted, adaptersUnavailable };
+  }
+
+  private static computeSingleScoreCardCoverage(
+    sc: NonNullable<BenchmarkRun['scoreCards']>[number],
+    enabledCategoriesLen: number
+  ) {
+    const assessedCount = sc.categoryDetails
+      ? Object.values(sc.categoryDetails).filter((cd) => cd.status === 'ASSESSED').length
+      : Object.values(sc.categoryScores || {}).filter((v) => v !== null && v !== undefined).length;
+    const enabledCount = Math.max(
+      1,
+      enabledCategoriesLen || (sc.categoryDetails ? Object.keys(sc.categoryDetails).length : 12)
+    );
+    const fallbackCoverage = Number(((assessedCount / enabledCount) * 100).toFixed(1));
+    const measuredCov =
+      sc.measuredCoveragePercent ?? sc.separatedIndicators?.measuredCoveragePercent ?? fallbackCoverage;
+    const excludedCategories =
+      sc.weightRenormalization?.excludedCategories ||
+      (sc.categoryDetails
+        ? (Object.values(sc.categoryDetails)
+            .filter((cd) => cd.status === 'NOT_ASSESSED')
+            .map((cd) => cd.category) as BenchmarkCategoryKey[])
+        : []);
+    const weightRenormalizationApplied = Boolean(
+      sc.weightRenormalization?.applied ?? excludedCategories.length > 0
+    );
+    const renormalizationExplanation =
+      sc.weightRenormalization?.explanation ||
+      (weightRenormalizationApplied
+        ? `Categorias não medidas (${excludedCategories.join(', ')}) excluídas da média ponderada com renormalização proporcional dos pesos restantes.`
+        : 'Todas as categorias habilitadas foram medidas com evidência direta.');
+
+    return {
+      softwareId: sc.softwareId,
+      softwareName: sc.softwareName,
+      measuredCoveragePercent: measuredCov,
+      weightRenormalizationApplied,
+      excludedCategories,
+      renormalizationExplanation,
+    };
+  }
+
+  private static computeMeasuredCoverageBySoftware(run: BenchmarkRun) {
+    const enabledLen = run.enabledCategories?.length ?? 0;
+    return (run.scoreCards || []).map((sc) => this.computeSingleScoreCardCoverage(sc, enabledLen));
+  }
+
+  private static appendScoreCardCategoryEpistemicFacts(
+    sc: BenchmarkRun['scoreCards'][number],
+    inferencesAndHeuristics: string[],
+    unmeasuredDimensions: string[]
+  ): void {
+    for (const cd of Object.values(sc.categoryDetails || {})) {
+      const catLabel = REPORT_CATEGORY_LABELS[cd.category] || cd.category;
+      if (cd.status === 'NOT_ASSESSED' || cd.finalScore === null) {
+        unmeasuredDimensions.push(
+          `${sc.softwareName} — Categoria ${catLabel} (${cd.category}): ${cd.measurementState || 'NOT_MEASURED'} (excluída da média ponderada; peso original ${cd.originalWeight ?? cd.weight}% renormalizado).`
+        );
+      } else if (cd.measurementState === 'INFERRED') {
+        inferencesAndHeuristics.push(
+          `${sc.softwareName} — Categoria ${catLabel} (${cd.category}): inferida estaticamente (${cd.measurementState}) com nota ${cd.finalScore.toFixed(2)} / 5.00 e peso efetivo ${cd.effectiveWeight ?? cd.weight}%.`
+        );
+      }
+    }
+    if (sc.weightRenormalization?.applied) {
+      inferencesAndHeuristics.push(
+        `${sc.softwareName} — Renormalização de Pesos: ${sc.weightRenormalization.explanation}`
+      );
+    }
+  }
+
+  private static appendScoreCardRuntimeAndCoverageFacts(
+    sc: BenchmarkRun['scoreCards'][number],
+    measuredEvidenceFacts: string[],
+    unmeasuredDimensions: string[]
+  ): void {
+    const summaryMetrics = sc.metricsSummary;
+    if (sc.runtimeMetrics?.status === 'MEASURED') {
+      const p95 = Number(summaryMetrics?.p95LatencyMs ?? 0).toFixed(1);
+      const rps = Number(summaryMetrics?.throughputRps ?? 0);
+      measuredEvidenceFacts.push(
+        `${sc.softwareName}: Desempenho Runtime MEDIDO (P95=${p95} ms, Throughput=${rps} RPS).`
+      );
+    } else {
+      const runtimeReason =
+        sc.runtimeMetrics?.reason || 'Requer carga controlada via ControlledTestAndPerfRunner';
+      unmeasuredDimensions.push(
+        `${sc.softwareName} — Desempenho em Runtime (P50/P95/P99/RPS): NOT_MEASURED (${runtimeReason}).`
+      );
+    }
+
+    const testCov = sc.staticMetrics?.testCoveragePercent;
+    if (testCov !== null && testCov !== undefined) {
+      measuredEvidenceFacts.push(
+        `${sc.softwareName}: Cobertura de Testes importada de relatório real=${testCov.toFixed(1)}%.`
+      );
+    } else {
+      unmeasuredDimensions.push(
+        `${sc.softwareName} — Cobertura de Testes (LCOV/JaCoCo/Cobertura): NOT_MEASURED (nenhum relatório real de cobertura encontrado no snapshot).`
+      );
+    }
+  }
+
+  private static appendScoreCardEpistemicFacts(
+    sc: BenchmarkRun['scoreCards'][number],
+    measuredCoverageBySoftware: ReturnType<typeof PdfReportGenerator.computeMeasuredCoverageBySoftware>,
+    measuredCoveragePercent: number,
+    measuredEvidenceFacts: string[],
+    inferencesAndHeuristics: string[],
+    unmeasuredDimensions: string[]
+  ): void {
+    const techScoreVal = sc.separatedIndicators?.technicalScore;
+    const techScore =
+      techScoreVal !== null && techScoreVal !== undefined
+        ? `${techScoreVal.toFixed(2)} / 5.00`
+        : 'NOT_MEASURED';
+    const swCov =
+      measuredCoverageBySoftware.find((m) => m.softwareId === sc.softwareId)?.measuredCoveragePercent ??
+      measuredCoveragePercent;
+    const summaryMetrics = sc.metricsSummary;
+    measuredEvidenceFacts.push(
+      `${sc.softwareName} (v${sc.softwareVersion}): Nota Técnica=${techScore} | Bugs=${summaryMetrics?.bugs ?? 0} | Vulnerabilidades=${summaryMetrics?.vulnerabilities ?? 0} | Segredos=${summaryMetrics?.secretsExposed ?? 0} | Cobertura Efetiva=${swCov}%.`
+    );
+
+    this.appendScoreCardRuntimeAndCoverageFacts(sc, measuredEvidenceFacts, unmeasuredDimensions);
+    this.appendScoreCardCategoryEpistemicFacts(sc, inferencesAndHeuristics, unmeasuredDimensions);
+  }
+
+  private static resolveRunEvidenceVerification(run: BenchmarkRun) {
     const evidenceChain = run.evidenceChain || [];
     const evidenceChainHash =
       run.signedManifest?.rootChainSha256 ||
       run.signedManifest?.merkleOrChainRootSha256 ||
       computeEvidenceChainHash(evidenceChain);
-
     const liveVerification =
       evidenceChain.length > 0 || run.signedManifest
         ? verifyEvidenceChainAndManifest(evidenceChain, run.signedManifest)
@@ -172,136 +401,27 @@ export class PdfReportGenerator {
       run.signedManifest?.verificationState ||
       'UNVERIFIABLE';
 
-    const analyzedFilesSha256: Record<string, string> = {};
-    for (const vr of run.veracityResults || []) {
-      const hashFromExec = (run.toolExecutions || []).find(
-        (te) => te.softwareId === vr.softwareId && (te.inputArtifactsSha256 || te.sourceHash)
-      );
-      const hashFromChain = evidenceChain.find(
-        (ev) => ev.softwareId === vr.softwareId && ev.sourceHash && ev.sourceHash !== 'UNVERIFIED'
-      );
-      const resolvedHash =
-        hashFromExec?.inputArtifactsSha256 ||
-        hashFromExec?.sourceHash ||
-        hashFromChain?.sourceHash ||
-        'UNAVAILABLE';
-      analyzedFilesSha256[`${vr.softwareName} (${vr.softwareId})`] = resolvedHash;
-    }
-    if (Object.keys(analyzedFilesSha256).length === 0 && run.signedManifest?.sourceHashes?.length) {
-      run.signedManifest.sourceHashes.forEach((h, idx) => {
-        analyzedFilesSha256[`sourceArtifact_${idx + 1}`] = h;
-      });
-    }
+    return {
+      evidenceChain,
+      evidenceChainHash,
+      evidenceChainVerified,
+      evidenceVerificationState,
+    };
+  }
 
-    const adaptersExecuted: VeracityAdapterSummary[] = [];
-    const adaptersUnavailable: VeracityAdapterSummary[] = [];
-    const seenToolKeys = new Set<string>();
-
-    for (const te of run.toolExecutions || []) {
-      const dedupeKey = `${te.softwareId}:${te.toolId}`;
-      if (seenToolKeys.has(dedupeKey)) continue;
-      seenToolKeys.add(dedupeKey);
-
-      const execStatus: VeracityAdapterSummary['executionStatus'] =
-        te.executionStatus ||
-        (te.exitCode === 0 && te.veracityStatus !== 'EMPTY_ERROR'
-          ? 'MEASURED'
-          : te.exitCode !== null && te.exitCode !== 0
-            ? 'FAILED'
-            : 'NOT_MEASURED');
-
-      const summary: VeracityAdapterSummary = {
-        toolId: te.toolId,
-        toolName: te.toolName,
-        toolVersion: te.toolVersion || 'UNAVAILABLE',
-        executionStatus: execStatus,
-        scopeExecuted:
-          te.scopeExecuted ||
-          `${te.analyzedFilesCount}/${te.eligibleFilesCount} arquivos (${te.workingDirectory || 'workspace'})`,
-        durationMs: te.durationMs ?? null,
-        rawOutputSha256: te.rawOutputSha256 || null,
-        reason:
-          te.unavailableReason ||
-          (te.failureReasons && te.failureReasons.length > 0 ? te.failureReasons.join('; ') : null),
-      };
-
-      if (execStatus === 'MEASURED') {
-        adaptersExecuted.push(summary);
-      } else {
-        adaptersUnavailable.push(summary);
-      }
-    }
-
-    // Also include unified dynamic executions that were not executed / unavailable
-    for (const ue of run.unifiedExecutions || []) {
-      const toolId = ue.kind || 'dynamic-runner';
-      if (ue.state === 'MEASURED') {
-        adaptersExecuted.push({
-          toolId,
-          toolName: `WinHood Dynamic Runner (${toolId})`,
-          toolVersion: WINHOOD_PLATFORM_VERSION,
-          executionStatus: 'MEASURED',
-          scopeExecuted: ue.summary ?? null,
-          durationMs: null,
-          rawOutputSha256: ue.evidenceHash || null,
-          reason: null,
-        });
-      } else {
-        adaptersUnavailable.push({
-          toolId,
-          toolName: `WinHood Dynamic Runner (${toolId})`,
-          toolVersion: 'UNAVAILABLE',
-          executionStatus: ue.state === 'FAILED' ? 'FAILED' : 'NOT_MEASURED',
-          scopeExecuted: null,
-          durationMs: null,
-          rawOutputSha256: ue.evidenceHash || null,
-          reason: ue.summary || 'Execução dinâmica não realizada neste ciclo.',
-        });
-      }
-    }
-
+  public static buildVeracityReportBlock(run: BenchmarkRun): VeracityReportBlock {
+    const generatedAtUtc = run.completedAt || run.startedAt || '2026-11-14T00:00:00.000Z';
     const scoreCards = run.scoreCards || [];
-    const measuredCoverageBySoftware = scoreCards.map((sc) => {
-      const assessedCount = sc.categoryDetails
-        ? Object.values(sc.categoryDetails).filter((cd) => cd.status === 'ASSESSED').length
-        : Object.values(sc.categoryScores || {}).filter((v) => v !== null && v !== undefined).length;
-      const enabledCount = Math.max(
-        1,
-        (run.enabledCategories && run.enabledCategories.length) ||
-          (sc.categoryDetails ? Object.keys(sc.categoryDetails).length : 12)
-      );
-      const fallbackCoverage = Number(((assessedCount / enabledCount) * 100).toFixed(1));
-      const measuredCov =
-        typeof sc.measuredCoveragePercent === 'number'
-          ? sc.measuredCoveragePercent
-          : typeof sc.separatedIndicators?.measuredCoveragePercent === 'number'
-            ? sc.separatedIndicators.measuredCoveragePercent
-            : fallbackCoverage;
-      const excludedCategories =
-        sc.weightRenormalization?.excludedCategories ||
-        (sc.categoryDetails
-          ? (Object.values(sc.categoryDetails)
-              .filter((cd) => cd.status === 'NOT_ASSESSED')
-              .map((cd) => cd.category) as BenchmarkCategoryKey[])
-          : []);
-      const weightRenormalizationApplied = Boolean(
-        sc.weightRenormalization?.applied ?? excludedCategories.length > 0
-      );
-      const renormalizationExplanation =
-        sc.weightRenormalization?.explanation ||
-        (weightRenormalizationApplied
-          ? `Categorias não medidas (${excludedCategories.join(', ')}) excluídas da média ponderada com renormalização proporcional dos pesos restantes.`
-          : 'Todas as categorias habilitadas foram medidas com evidência direta.');
+    const {
+      evidenceChain,
+      evidenceChainHash,
+      evidenceChainVerified,
+      evidenceVerificationState,
+    } = this.resolveRunEvidenceVerification(run);
 
-      return {
-        softwareId: sc.softwareId,
-        softwareName: sc.softwareName,
-        measuredCoveragePercent: measuredCov,
-        weightRenormalizationApplied,
-        excludedCategories,
-        renormalizationExplanation,
-      };
-    });
+    const analyzedFilesSha256 = this.collectAnalyzedFilesSha256(run, evidenceChain);
+    const { adaptersExecuted, adaptersUnavailable } = this.collectVeracityAdapters(run);
+    const measuredCoverageBySoftware = this.computeMeasuredCoverageBySoftware(run);
 
     const measuredCoveragePercent =
       measuredCoverageBySoftware.length > 0
@@ -314,75 +434,28 @@ export class PdfReportGenerator {
         : 0;
 
     // 3-Way Epistemic Separation: Fato Medido vs Inferência/Heurística vs Não Medido
-    const measuredEvidenceFacts: string[] = [];
+    const measuredEvidenceFacts: string[] = [
+      `Total de achados estáticos/AST registrados com evidência verificável: ${(run.findings || []).length}.`,
+      `Adaptadores executados com saída validada: ${adaptersExecuted.length} | Cadeia de evidências SHA-256: ${evidenceChain.length} registros (Root=${evidenceChainHash.slice(0, 16)}...).`,
+    ];
     const inferencesAndHeuristics: string[] = [];
     const unmeasuredDimensions: string[] = [];
 
-    measuredEvidenceFacts.push(
-      `Total de achados estáticos/AST registrados com evidência verificável: ${(run.findings || []).length}.`
-    );
-    measuredEvidenceFacts.push(
-      `Adaptadores executados com saída validada: ${adaptersExecuted.length} | Cadeia de evidências SHA-256: ${evidenceChain.length} registros (Root=${evidenceChainHash.slice(0, 16)}...).`
-    );
-
     for (const sc of scoreCards) {
-      const techScore =
-        sc.separatedIndicators?.technicalScore !== null &&
-        sc.separatedIndicators?.technicalScore !== undefined
-          ? `${sc.separatedIndicators.technicalScore.toFixed(2)} / 5.00`
-          : 'NOT_MEASURED';
-      measuredEvidenceFacts.push(
-        `${sc.softwareName} (v${sc.softwareVersion}): Nota Técnica=${techScore} | Bugs=${sc.metricsSummary?.bugs ?? 0} | Vulnerabilidades=${sc.metricsSummary?.vulnerabilities ?? 0} | Segredos=${sc.metricsSummary?.secretsExposed ?? 0} | Cobertura Efetiva=${measuredCoverageBySoftware.find((m) => m.softwareId === sc.softwareId)?.measuredCoveragePercent ?? measuredCoveragePercent}%.`
+      this.appendScoreCardEpistemicFacts(
+        sc,
+        measuredCoverageBySoftware,
+        measuredCoveragePercent,
+        measuredEvidenceFacts,
+        inferencesAndHeuristics,
+        unmeasuredDimensions
       );
-
-      if (sc.runtimeMetrics?.status === 'MEASURED') {
-        measuredEvidenceFacts.push(
-          `${sc.softwareName}: Desempenho Runtime MEDIDO (P95=${Number(sc.metricsSummary?.p95LatencyMs ?? 0).toFixed(1)} ms, Throughput=${Number(sc.metricsSummary?.throughputRps ?? 0)} RPS).`
-        );
-      } else {
-        unmeasuredDimensions.push(
-          `${sc.softwareName} — Desempenho em Runtime (P50/P95/P99/RPS): NOT_MEASURED (${sc.runtimeMetrics?.reason || 'Requer carga controlada via ControlledTestAndPerfRunner'}).`
-        );
-      }
-
-      if (sc.staticMetrics?.testCoveragePercent !== null && sc.staticMetrics?.testCoveragePercent !== undefined) {
-        measuredEvidenceFacts.push(
-          `${sc.softwareName}: Cobertura de Testes importada de relatório real=${sc.staticMetrics.testCoveragePercent.toFixed(1)}%.`
-        );
-      } else {
-        unmeasuredDimensions.push(
-          `${sc.softwareName} — Cobertura de Testes (LCOV/JaCoCo/Cobertura): NOT_MEASURED (nenhum relatório real de cobertura encontrado no snapshot).`
-        );
-      }
-
-      if (sc.categoryDetails) {
-        for (const cd of Object.values(sc.categoryDetails)) {
-          const catLabel = REPORT_CATEGORY_LABELS[cd.category] || cd.category;
-          if (cd.status === 'NOT_ASSESSED' || cd.finalScore === null) {
-            unmeasuredDimensions.push(
-              `${sc.softwareName} — Categoria ${catLabel} (${cd.category}): ${cd.measurementState || 'NOT_MEASURED'} (excluída da média ponderada; peso original ${cd.originalWeight ?? cd.weight}% renormalizado).`
-            );
-          } else if (cd.measurementState === 'INFERRED') {
-            inferencesAndHeuristics.push(
-              `${sc.softwareName} — Categoria ${catLabel} (${cd.category}): inferida estaticamente (${cd.measurementState}) com nota ${cd.finalScore.toFixed(2)} / 5.00 e peso efetivo ${cd.effectiveWeight ?? cd.weight}%.`
-            );
-          }
-        }
-      }
-
-      if (sc.weightRenormalization?.applied) {
-        inferencesAndHeuristics.push(
-          `${sc.softwareName} — Renormalização de Pesos: ${sc.weightRenormalization.explanation}`
-        );
-      }
     }
 
-    if (adaptersUnavailable.length > 0) {
-      for (const ad of adaptersUnavailable) {
-        unmeasuredDimensions.push(
-          `Adaptador ${ad.toolName} (${ad.toolId}): ${ad.executionStatus} — ${ad.reason || 'Não executado ou indisponível no host.'}`
-        );
-      }
+    for (const ad of adaptersUnavailable) {
+      unmeasuredDimensions.push(
+        `Adaptador ${ad.toolName} (${ad.toolId}): ${ad.executionStatus} — ${ad.reason || 'Não executado ou indisponível no host.'}`
+      );
     }
 
     if (inferencesAndHeuristics.length === 0) {
@@ -971,12 +1044,29 @@ export class PdfReportGenerator {
    * with valid byte-accurate xref offsets, multi-page pagination, Veracity & Provenance
    * Block, 3-way epistemic separation, embedded Report SHA-256, and HMAC-SHA256 signature.
    */
-  public static generateFromRun(
+  private static appendPdfScoreCardLines(
     run: BenchmarkRun,
-    hmacSecret = DEFAULT_REPORT_HMAC_KEY
-  ): Buffer {
+    vb: VeracityReportBlock,
+    pushLine: (text: string, bold?: boolean, size?: number) => void
+  ): void {
+    for (const sc of run.scoreCards || []) {
+      const covInfo = vb.measuredCoverageBySoftware.find((m) => m.softwareId === sc.softwareId);
+      const tech = sc.separatedIndicators?.technicalScore;
+      const scoreStr = tech !== null && tech !== undefined ? `${tech.toFixed(2)} / 5.00` : 'NOT_MEASURED';
+      pushLine(
+        `- ${sc.softwareName} (${sc.softwareVersion}): Score=${scoreStr} | MeasuredCov=${covInfo?.measuredCoveragePercent ?? vb.measuredCoveragePercent}% | ScopeCov=${sc.separatedIndicators?.scopeCoveragePercent ?? 0}% | Confidence=${sc.separatedIndicators?.evidenceConfidence ?? 'LOW'} | Vulns=${sc.metricsSummary?.vulnerabilities ?? 0} | Secrets=${sc.metricsSummary?.secretsExposed ?? 0}`
+      );
+      if (covInfo?.weightRenormalizationApplied) {
+        pushLine(`  Weight Renormalization: ${covInfo.renormalizationExplanation}`);
+      }
+    }
+  }
+
+  private static buildPdfRawLines(
+    run: BenchmarkRun,
+    provenance: ReportProvenanceFooter
+  ): Array<{ text: string; bold?: boolean; size?: number }> {
     const gateEval = QualityGateEngine.evaluateFromRun(run);
-    const provenance = this.buildProvenanceFooter(run, hmacSecret);
     const vb = provenance.veracityBlock;
     const compliance = ComplianceMapper.buildTraceabilityMatrix({
       runId: run.id,
@@ -1006,27 +1096,28 @@ export class PdfReportGenerator {
     pushLine(`Decision: ${gateEval.decision} | CLI Exit Code: ${gateEval.cliExitCode}`);
     pushLine(`Gate Hash (SHA-256): ${gateEval.gateHash}`);
     for (const cond of gateEval.conditions) {
+      const condStatus = cond.passed ? 'PASS' : cond.inconclusive ? 'INCONCLUSIVE' : 'FAIL';
       pushLine(
-        `  [${cond.passed ? 'PASS' : cond.inconclusive ? 'INCONCLUSIVE' : 'FAIL'}] ${cond.label}: actual=${cond.actualValue ?? 'NOT_MEASURED'} (${cond.operator} ${cond.threshold})`
+        `  [${condStatus}] ${cond.label}: actual=${cond.actualValue ?? 'NOT_MEASURED'} (${cond.operator} ${cond.threshold})`
       );
     }
 
     pushSection('2. EXECUTIVE SUMMARY & SCORECARDS');
     pushLine(run.executiveSummary || 'No executive summary provided.');
-    for (const sc of run.scoreCards || []) {
-      const covInfo = vb.measuredCoverageBySoftware.find((m) => m.softwareId === sc.softwareId);
-      const scoreStr =
-        sc.separatedIndicators?.technicalScore !== null && sc.separatedIndicators?.technicalScore !== undefined
-          ? `${sc.separatedIndicators.technicalScore.toFixed(2)} / 5.00`
-          : 'NOT_MEASURED';
-      pushLine(
-        `- ${sc.softwareName} (${sc.softwareVersion}): Score=${scoreStr} | MeasuredCov=${covInfo?.measuredCoveragePercent ?? vb.measuredCoveragePercent}% | ScopeCov=${sc.separatedIndicators?.scopeCoveragePercent ?? 0}% | Confidence=${sc.separatedIndicators?.evidenceConfidence ?? 'LOW'} | Vulns=${sc.metricsSummary?.vulnerabilities ?? 0} | Secrets=${sc.metricsSummary?.secretsExposed ?? 0}`
-      );
-      if (covInfo?.weightRenormalizationApplied) {
-        pushLine(`  Weight Renormalization: ${covInfo.renormalizationExplanation}`);
-      }
-    }
+    this.appendPdfScoreCardLines(run, vb, pushLine);
+    this.appendPdfVeracityAndFindingsSections(run, vb, compliance, provenance, pushSection, pushLine, rawLines);
+    return rawLines;
+  }
 
+  private static appendPdfVeracityAndFindingsSections(
+    run: BenchmarkRun,
+    vb: VeracityReportBlock,
+    compliance: ReturnType<typeof ComplianceMapper.buildTraceabilityMatrix>,
+    provenance: ReportProvenanceFooter,
+    pushSection: (title: string) => void,
+    pushLine: (text: string, bold?: boolean, size?: number) => void,
+    rawLines: Array<{ text: string; bold?: boolean; size?: number }>
+  ): void {
     pushSection('3. EPISTEMIC SEPARATION (MEASURED FACT vs HEURISTIC vs NOT_MEASURED)');
     pushLine('3.1 Evidencia Medida (Fato):', true);
     for (const fact of vb.epistemicSeparation.measuredEvidenceFacts.slice(0, 12)) {
@@ -1117,6 +1208,14 @@ export class PdfReportGenerator {
     }
     rawLines.push({ text: `Report-SHA256: ${provenance.reportContentSha256}`, bold: true, size: 10 });
     rawLines.push({ text: `Report-HMAC-SHA256: ${provenance.hmacSignature}`, bold: true, size: 10 });
+  }
+
+  public static generateFromRun(
+    run: BenchmarkRun,
+    hmacSecret = DEFAULT_REPORT_HMAC_KEY
+  ): Buffer {
+    const provenance = this.buildProvenanceFooter(run, hmacSecret);
+    const rawLines = this.buildPdfRawLines(run, provenance);
 
     const linesPerPage = 48;
     const pages: Array<typeof rawLines> = [];
@@ -1187,157 +1286,144 @@ export class PdfReportGenerator {
     return Buffer.from(chunks.join(''), 'latin1');
   }
 
+  private static formatCsvScoreCardRow(
+    run: BenchmarkRun,
+    sc: NonNullable<BenchmarkRun['scoreCards']>[number],
+    vb: VeracityReportBlock
+  ): string {
+    const covInfo = vb.measuredCoverageBySoftware.find((m) => m.softwareId === sc.softwareId);
+    const tech = sc.separatedIndicators?.technicalScore;
+    const scoreVal = tech !== null && tech !== undefined ? tech.toFixed(2) : 'NOT_MEASURED';
+    return [
+      'SCORECARD',
+      'MEASURED_FACT',
+      `score-${sc.softwareId}`,
+      sc.softwareName,
+      sc.softwareVersion,
+      'OVERALL',
+      'INFO',
+      sc.separatedIndicators?.qualityGateDecision || sc.qualityGate?.status || 'INCONCLUSIVE',
+      'WinHood Scoring Engine',
+      run.algorithmVersion,
+      'SCORECARD',
+      0,
+      '',
+      '',
+      scoreVal,
+      covInfo?.measuredCoveragePercent ?? vb.measuredCoveragePercent,
+      vb.evidenceChainHash,
+      `OverallScore=${scoreVal}/5.00 (${sc.classificationLabel})`,
+      covInfo?.renormalizationExplanation || '',
+    ]
+      .map(escapeCsvCell)
+      .join(',');
+  }
+
+  private static formatCsvFindingRow(
+    f: NonNullable<BenchmarkRun['findings']>[number],
+    vb: VeracityReportBlock
+  ): string {
+    return [
+      'FINDING',
+      'MEASURED_FACT',
+      f.id,
+      f.softwareName,
+      f.softwareVersion,
+      f.category,
+      f.severity,
+      f.validationStatus,
+      f.toolName,
+      f.originalRuleId,
+      f.filePath,
+      f.lineNumber,
+      f.cwe || '',
+      f.cve || '',
+      f.cvss ?? '',
+      vb.measuredCoveragePercent,
+      f.evidenceSha256,
+      f.title,
+      f.whyItIsAnIssue || f.description || '',
+    ]
+      .map(escapeCsvCell)
+      .join(',');
+  }
+
   public static generateCsvReport(
     run: BenchmarkRun,
     hmacSecret = DEFAULT_REPORT_HMAC_KEY
   ): string {
     const provenance = this.buildProvenanceFooter(run, hmacSecret);
     const vb = provenance.veracityBlock;
+    const executedStr = vb.adaptersExecuted.map((a) => `${a.toolId}@${a.toolVersion}`).join(';') || 'NONE';
+    const unavailableStr = vb.adaptersUnavailable.map((a) => `${a.toolId}:${a.executionStatus}`).join(';') || 'NONE';
     const lines: string[] = [
       `# WinHoodVersion=${vb.winhoodVersion},RunId=${run.id},GeneratedAtUTC=${vb.generatedAtUtc},MeasuredCoveragePercent=${vb.measuredCoveragePercent},EvidenceChainHash=${vb.evidenceChainHash},EvidenceVerified=${vb.evidenceChainVerified},ReportSHA256=${provenance.reportContentSha256},ReportHMAC=${provenance.hmacSignature}`,
-      `# AdaptersExecuted=${vb.adaptersExecuted.map((a) => `${a.toolId}@${a.toolVersion}`).join(';') || 'NONE'},AdaptersUnavailable=${vb.adaptersUnavailable.map((a) => `${a.toolId}:${a.executionStatus}`).join(';') || 'NONE'}`,
+      `# AdaptersExecuted=${executedStr},AdaptersUnavailable=${unavailableStr}`,
       `# ScopeDisclaimer=${vb.scopeLimitationsDisclaimer}`,
+      [
+        'RecordType',
+        'EpistemicClass',
+        'FindingID',
+        'Software',
+        'Version',
+        'Category',
+        'Severity',
+        'ValidationStatus',
+        'Tool',
+        'RuleID',
+        'File',
+        'Line',
+        'CWE',
+        'CVE',
+        'CVSS',
+        'MeasuredCoveragePercent',
+        'EvidenceSHA256',
+        'Title',
+        'Details',
+      ].join(','),
     ];
-
-    const headers = [
-      'RecordType',
-      'EpistemicClass',
-      'FindingID',
-      'Software',
-      'Version',
-      'Category',
-      'Severity',
-      'ValidationStatus',
-      'Tool',
-      'RuleID',
-      'File',
-      'Line',
-      'CWE',
-      'CVE',
-      'CVSS',
-      'MeasuredCoveragePercent',
-      'EvidenceSHA256',
-      'Title',
-      'Details',
-    ];
-    lines.push(headers.join(','));
 
     for (const sc of run.scoreCards || []) {
-      const covInfo = vb.measuredCoverageBySoftware.find((m) => m.softwareId === sc.softwareId);
-      const scoreVal =
-        sc.separatedIndicators?.technicalScore !== null &&
-        sc.separatedIndicators?.technicalScore !== undefined
-          ? sc.separatedIndicators.technicalScore.toFixed(2)
-          : 'NOT_MEASURED';
-      lines.push(
-        [
-          'SCORECARD',
-          'MEASURED_FACT',
-          `score-${sc.softwareId}`,
-          sc.softwareName,
-          sc.softwareVersion,
-          'OVERALL',
-          'INFO',
-          sc.separatedIndicators?.qualityGateDecision || sc.qualityGate?.status || 'INCONCLUSIVE',
-          'WinHood Scoring Engine',
-          run.algorithmVersion,
-          'SCORECARD',
-          0,
-          '',
-          '',
-          scoreVal,
-          covInfo?.measuredCoveragePercent ?? vb.measuredCoveragePercent,
-          vb.evidenceChainHash,
-          `OverallScore=${scoreVal}/5.00 (${sc.classificationLabel})`,
-          covInfo?.renormalizationExplanation || '',
-        ]
-          .map(escapeCsvCell)
-          .join(',')
-      );
+      lines.push(this.formatCsvScoreCardRow(run, sc, vb));
     }
 
     for (const f of run.findings || []) {
+      lines.push(this.formatCsvFindingRow(f, vb));
+    }
+
+    const pushEpistemicCsvNote = (epistemicClass: string, cat: string, status: string, rule: string, title: string, detail: string) => {
       lines.push(
         [
-          'FINDING',
-          'MEASURED_FACT',
-          f.id,
-          f.softwareName,
-          f.softwareVersion,
-          f.category,
-          f.severity,
-          f.validationStatus,
-          f.toolName,
-          f.originalRuleId,
-          f.filePath,
-          f.lineNumber,
-          f.cwe || '',
-          f.cve || '',
-          f.cvss ?? '',
+          'EPISTEMIC_NOTE',
+          epistemicClass,
+          '',
+          run.projectName,
+          vb.winhoodVersion,
+          cat,
+          'INFO',
+          status,
+          'WinHood Veracity Engine',
+          rule,
+          '',
+          0,
+          '',
+          '',
+          '',
           vb.measuredCoveragePercent,
-          f.evidenceSha256,
-          f.title,
-          f.whyItIsAnIssue || f.description || '',
+          vb.evidenceChainHash,
+          title,
+          detail,
         ]
           .map(escapeCsvCell)
           .join(',')
       );
-    }
+    };
 
     for (const heur of vb.epistemicSeparation.inferencesAndHeuristics) {
-      lines.push(
-        [
-          'EPISTEMIC_NOTE',
-          'INFERENCE_HEURISTIC',
-          '',
-          run.projectName,
-          vb.winhoodVersion,
-          'HEURISTIC',
-          'INFO',
-          'DOCUMENTED',
-          'WinHood Veracity Engine',
-          'EPISTEMIC_HEURISTIC',
-          '',
-          0,
-          '',
-          '',
-          '',
-          vb.measuredCoveragePercent,
-          vb.evidenceChainHash,
-          'Inferência / Heurística',
-          heur,
-        ]
-          .map(escapeCsvCell)
-          .join(',')
-      );
+      pushEpistemicCsvNote('INFERENCE_HEURISTIC', 'HEURISTIC', 'DOCUMENTED', 'EPISTEMIC_HEURISTIC', 'Inferência / Heurística', heur);
     }
-
     for (const unm of vb.epistemicSeparation.unmeasuredDimensions) {
-      lines.push(
-        [
-          'EPISTEMIC_NOTE',
-          'NOT_MEASURED_OR_UNAVAILABLE',
-          '',
-          run.projectName,
-          vb.winhoodVersion,
-          'UNMEASURED',
-          'INFO',
-          'NOT_MEASURED',
-          'WinHood Veracity Engine',
-          'EPISTEMIC_UNMEASURED',
-          '',
-          0,
-          '',
-          '',
-          '',
-          vb.measuredCoveragePercent,
-          vb.evidenceChainHash,
-          'Não Medido (NOT_MEASURED / UNAVAILABLE)',
-          unm,
-        ]
-          .map(escapeCsvCell)
-          .join(',')
-      );
+      pushEpistemicCsvNote('NOT_MEASURED_OR_UNAVAILABLE', 'UNMEASURED', 'NOT_MEASURED', 'EPISTEMIC_UNMEASURED', 'Não Medido (NOT_MEASURED / UNAVAILABLE)', unm);
     }
 
     return lines.join('\n');

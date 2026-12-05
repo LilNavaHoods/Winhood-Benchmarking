@@ -272,8 +272,8 @@ export class ProjectBackupService {
       let targetPath: string;
       try {
         targetPath = this.resolveSafeChildPath(backupDir, relPath).absPath;
-      } catch (err: any) {
-        errors.push(err?.message || `PATH_TRAVERSAL_BLOCKED: ${relPath}`);
+      } catch (err: unknown) {
+        errors.push(err instanceof Error ? err.message : `PATH_TRAVERSAL_BLOCKED: ${relPath}`);
         continue;
       }
 
@@ -291,8 +291,9 @@ export class ProjectBackupService {
             `HASH_MISMATCH: O arquivo ${relPath} foi modificado ou corrompido (esperado ${expectedHash.slice(0, 10)}..., obtido ${actualHash.slice(0, 10)}...).`
           );
         }
-      } catch (err: any) {
-        errors.push(`READ_ERROR: Falha ao ler arquivo ${relPath}: ${err?.message}`);
+      } catch (err: unknown) {
+        const errMsg = err instanceof Error ? err.message : String(err);
+        errors.push(`READ_ERROR: Falha ao ler arquivo ${relPath}: ${errMsg}`);
       }
     }
 

@@ -100,98 +100,100 @@ export function parseIpv6ToHextets(rawIp: string): number[] | null {
   return full;
 }
 
+const DISALLOWED_IPV4_CIDRS: ReadonlyArray<{
+  base: readonly [number, number, number, number];
+  maskBits: number;
+  label: string;
+}> = [
+  { base: [10, 0, 0, 0], maskBits: 8, label: 'Rede privada RFC1918 bloqueada' },
+  { base: [172, 16, 0, 0], maskBits: 12, label: 'Rede privada RFC1918 bloqueada' },
+  { base: [192, 168, 0, 0], maskBits: 16, label: 'Rede privada RFC1918 bloqueada' },
+  { base: [0, 0, 0, 0], maskBits: 8, label: 'Endereço 0.0.0.0/8 bloqueado' },
+  { base: [100, 64, 0, 0], maskBits: 10, label: 'CGNAT RFC6598 bloqueado' },
+  { base: [224, 0, 0, 0], maskBits: 4, label: 'Multicast bloqueado' },
+  { base: [240, 0, 0, 0], maskBits: 4, label: 'Reservado/Broadcast bloqueado' },
+];
+
+function checkIpv4Disallowed(
+  ip: string,
+  allowLoopbackExplicit: boolean
+): { blocked: boolean; reason?: string } {
+  if (inCidr4Octets(ip, [127, 0, 0, 0], 8)) {
+    return allowLoopbackExplicit
+      ? { blocked: false }
+      : { blocked: true, reason: `Loopback IPv4 bloqueado (${ip}).` };
+  }
+  if (inCidr4Octets(ip, [169, 254, 0, 0], 16)) {
+    return { blocked: true, reason: `Link-local / Cloud Metadata bloqueado (${ip}).` };
+  }
+  for (const rule of DISALLOWED_IPV4_CIDRS) {
+    if (inCidr4Octets(ip, rule.base, rule.maskBits)) {
+      return { blocked: true, reason: `${rule.label} (${ip}).` };
+    }
+  }
+  return { blocked: false };
+}
+
+function checkIpv6SpecialRanges(ip: string, h: number[]): { blocked: boolean; reason?: string } {
+  if (h[0] === 0x0064 && h[1] === 0xff9b) {
+    return { blocked: true, reason: `NAT64 prefix bloqueado (${ip}).` };
+  }
+  if ((h[0]! & 0xffc0) === 0xfe80) {
+    return { blocked: true, reason: `Link-local IPv6 bloqueado (${ip}).` };
+  }
+  if ((h[0]! & 0xfe00) === 0xfc00) {
+    return { blocked: true, reason: `Unique-Local IPv6 (fc00::/7) bloqueado (${ip}).` };
+  }
+  if ((h[0]! & 0xff00) === 0xff00) {
+    return { blocked: true, reason: `Multicast IPv6 bloqueado (${ip}).` };
+  }
+  if (h[0] === 0x2001 && h[1] === 0x0db8) {
+    return { blocked: true, reason: `Documentação IPv6 (2001:db8::/32) bloqueado (${ip}).` };
+  }
+  return { blocked: false };
+}
+
+function checkIpv6Disallowed(
+  ip: string,
+  allowLoopbackExplicit: boolean
+): { blocked: boolean; reason?: string } {
+  const h = parseIpv6ToHextets(ip);
+  if (!h) {
+    return { blocked: true, reason: `Formato de IPv6 inválido ou malformado (${ip}).` };
+  }
+
+  const prefixZero0to3 = h[0] === 0 && h[1] === 0 && h[2] === 0 && h[3] === 0;
+  const prefixZero0to4 = prefixZero0to3 && h[4] === 0;
+  const prefixZero0to5 = prefixZero0to4 && h[5] === 0;
+
+  if (prefixZero0to5 && h[6] === 0 && h[7] === 0) {
+    return { blocked: true, reason: `Unspecified IPv6 bloqueado (${ip}).` };
+  }
+  if (prefixZero0to5 && h[6] === 0 && h[7] === 1) {
+    return allowLoopbackExplicit
+      ? { blocked: false }
+      : { blocked: true, reason: `Loopback IPv6 bloqueado (${ip}).` };
+  }
+  if (prefixZero0to4 && h[5] === 0xffff) {
+    return isDisallowedIpAddress(hextetsToIpv4(h[6]!, h[7]!), allowLoopbackExplicit);
+  }
+  if (prefixZero0to3 && h[4] === 0xffff && h[5] === 0) {
+    return isDisallowedIpAddress(hextetsToIpv4(h[6]!, h[7]!), allowLoopbackExplicit);
+  }
+  if (prefixZero0to5) {
+    return isDisallowedIpAddress(hextetsToIpv4(h[6]!, h[7]!), allowLoopbackExplicit);
+  }
+  return checkIpv6SpecialRanges(ip, h);
+}
+
 export function isDisallowedIpAddress(
   rawIp: string,
   allowLoopbackExplicit = false
 ): { blocked: boolean; reason?: string } {
   const ip = rawIp.trim().toLowerCase().replace(/^\[|\]$/g, '');
   if (!ip) return { blocked: true, reason: 'Endereço IP vazio.' };
-
-  if (net.isIPv4(ip)) {
-    if (inCidr4Octets(ip, [127, 0, 0, 0], 8)) {
-      return allowLoopbackExplicit
-        ? { blocked: false }
-        : { blocked: true, reason: `Loopback IPv4 bloqueado (${ip}).` };
-    }
-    if (inCidr4Octets(ip, [10, 0, 0, 0], 8)) return { blocked: true, reason: `Rede privada RFC1918 bloqueada (${ip}).` };
-    if (inCidr4Octets(ip, [172, 16, 0, 0], 12)) return { blocked: true, reason: `Rede privada RFC1918 bloqueada (${ip}).` };
-    if (inCidr4Octets(ip, [192, 168, 0, 0], 16)) return { blocked: true, reason: `Rede privada RFC1918 bloqueada (${ip}).` };
-    if (inCidr4Octets(ip, [169, 254, 0, 0], 16)) return { blocked: true, reason: `Link-local / Cloud Metadata bloqueado (${ip}).` };
-    if (inCidr4Octets(ip, [0, 0, 0, 0], 8)) return { blocked: true, reason: `Endereço 0.0.0.0/8 bloqueado (${ip}).` };
-    if (inCidr4Octets(ip, [100, 64, 0, 0], 10)) return { blocked: true, reason: `CGNAT RFC6598 bloqueado (${ip}).` };
-    if (inCidr4Octets(ip, [224, 0, 0, 0], 4)) return { blocked: true, reason: `Multicast bloqueado (${ip}).` };
-    if (inCidr4Octets(ip, [240, 0, 0, 0], 4)) return { blocked: true, reason: `Reservado/Broadcast bloqueado (${ip}).` };
-    return { blocked: false };
-  }
-
-  if (ip.includes(':')) {
-    const h = parseIpv6ToHextets(ip);
-    if (!h) {
-      return { blocked: true, reason: `Formato de IPv6 inválido ou malformado (${ip}).` };
-    }
-
-    const prefixZero0to3 = h[0] === 0 && h[1] === 0 && h[2] === 0 && h[3] === 0;
-    const prefixZero0to4 = prefixZero0to3 && h[4] === 0;
-    const prefixZero0to5 = prefixZero0to4 && h[5] === 0;
-
-    // Unspecified (::)
-    if (prefixZero0to5 && h[6] === 0 && h[7] === 0) {
-      return { blocked: true, reason: `Unspecified IPv6 bloqueado (${ip}).` };
-    }
-
-    // Loopback (::1 or 0:0:0:0:0:0:0:1)
-    if (prefixZero0to5 && h[6] === 0 && h[7] === 1) {
-      return allowLoopbackExplicit
-        ? { blocked: false }
-        : { blocked: true, reason: `Loopback IPv6 bloqueado (${ip}).` };
-    }
-
-    // IPv4-mapped IPv6 (::ffff:0:0/96, including expanded 0:0:0:0:0:ffff:...)
-    if (prefixZero0to4 && h[5] === 0xffff) {
-      const mappedV4 = hextetsToIpv4(h[6]!, h[7]!);
-      return isDisallowedIpAddress(mappedV4, allowLoopbackExplicit);
-    }
-
-    // IPv4-translated IPv6 (::ffff:0:0:0/96, RFC 2765)
-    if (prefixZero0to3 && h[4] === 0xffff && h[5] === 0) {
-      const translatedV4 = hextetsToIpv4(h[6]!, h[7]!);
-      return isDisallowedIpAddress(translatedV4, allowLoopbackExplicit);
-    }
-
-    // IPv4-compatible IPv6 (::/96, deprecated RFC 4291 — e.g., ::127.0.0.1, ::169.254.169.254, 0:0:0:0:0:0:7f00:1)
-    if (prefixZero0to5) {
-      const compatibleV4 = hextetsToIpv4(h[6]!, h[7]!);
-      return isDisallowedIpAddress(compatibleV4, allowLoopbackExplicit);
-    }
-
-    // NAT64 Well-Known Prefix (64:ff9b::/96) and Local-Use (64:ff9b:1::/48)
-    if (h[0] === 0x0064 && h[1] === 0xff9b) {
-      return { blocked: true, reason: `NAT64 prefix bloqueado (${ip}).` };
-    }
-
-    // Link-local IPv6 (fe80::/10)
-    if ((h[0]! & 0xffc0) === 0xfe80) {
-      return { blocked: true, reason: `Link-local IPv6 bloqueado (${ip}).` };
-    }
-
-    // Unique-Local IPv6 (fc00::/7)
-    if ((h[0]! & 0xfe00) === 0xfc00) {
-      return { blocked: true, reason: `Unique-Local IPv6 (fc00::/7) bloqueado (${ip}).` };
-    }
-
-    // Multicast IPv6 (ff00::/8)
-    if ((h[0]! & 0xff00) === 0xff00) {
-      return { blocked: true, reason: `Multicast IPv6 bloqueado (${ip}).` };
-    }
-
-    // Documentation IPv6 (2001:db8::/32)
-    if (h[0] === 0x2001 && h[1] === 0x0db8) {
-      return { blocked: true, reason: `Documentação IPv6 (2001:db8::/32) bloqueado (${ip}).` };
-    }
-
-    return { blocked: false };
-  }
-
+  if (net.isIPv4(ip)) return checkIpv4Disallowed(ip, allowLoopbackExplicit);
+  if (ip.includes(':')) return checkIpv6Disallowed(ip, allowLoopbackExplicit);
   return { blocked: true, reason: `Formato de IP inválido ou desconhecido (${ip}).` };
 }
 
@@ -237,44 +239,25 @@ export class SsrfGuard {
     }
   }
 
-  public static async validateUrl(params: {
-    targetUrl: string;
-    authorizedTargets?: AuthorizedPerfTarget[];
-    requireRegisteredTarget?: boolean;
-    allowExplicitLoopback?: boolean;
-    dnsResolver?: DnsResolverFn;
-  }): Promise<SsrfValidationResult> {
+  private static checkUrlStructureAndOrigin(
+    targetUrl: string,
+    requireRegisteredTarget?: boolean,
+    authorizedTargets?: AuthorizedPerfTarget[]
+  ): { parsed?: URL; errorReason?: string } {
     let parsed: URL;
     try {
-      parsed = new URL(params.targetUrl);
+      parsed = new URL(targetUrl);
     } catch {
-      return { allowed: false, reason: 'URL malformada.', resolvedIps: [] };
+      return { errorReason: 'URL malformada.' };
     }
-
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-      return {
-        allowed: false,
-        reason: `Protocolo proibido (${parsed.protocol}): apenas http/https autorizados.`,
-        resolvedIps: [],
-      };
+      return { errorReason: `Protocolo proibido (${parsed.protocol}): apenas http/https autorizados.` };
     }
-
     if (parsed.username || parsed.password) {
-      return {
-        allowed: false,
-        reason: 'Credenciais embutidas na URL não são permitidas.',
-        resolvedIps: [],
-      };
+      return { errorReason: 'Credenciais embutidas na URL não são permitidas.' };
     }
-
-    const hostname = parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase();
-    if (!hostname) {
-      return { allowed: false, reason: 'Hostname ausente.', resolvedIps: [] };
-    }
-
-    // Check explicit target registration
-    if (params.requireRegisteredTarget) {
-      const list = params.authorizedTargets || [];
+    if (requireRegisteredTarget) {
+      const list = authorizedTargets || [];
       const match = list.find((t) => {
         try {
           return new URL(t.origin).origin === parsed.origin;
@@ -284,15 +267,35 @@ export class SsrfGuard {
       });
       if (!match) {
         return {
-          allowed: false,
-          reason: `Destino não autorizado (${parsed.origin}): cadastre o ambiente previamente no registro de destinos autorizados.`,
-          resolvedIps: [],
+          errorReason: `Destino não autorizado (${parsed.origin}): cadastre o ambiente previamente no registro de destinos autorizados.`,
         };
       }
     }
+    return { parsed };
+  }
+
+  public static async validateUrl(params: {
+    targetUrl: string;
+    authorizedTargets?: AuthorizedPerfTarget[];
+    requireRegisteredTarget?: boolean;
+    allowExplicitLoopback?: boolean;
+    dnsResolver?: DnsResolverFn;
+  }): Promise<SsrfValidationResult> {
+    const structCheck = SsrfGuard.checkUrlStructureAndOrigin(
+      params.targetUrl,
+      params.requireRegisteredTarget,
+      params.authorizedTargets
+    );
+    if (!structCheck.parsed) {
+      return { allowed: false, reason: structCheck.errorReason || 'URL inválida.', resolvedIps: [] };
+    }
+    const parsed = structCheck.parsed;
+    const hostname = parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+    if (!hostname) {
+      return { allowed: false, reason: 'Hostname ausente.', resolvedIps: [] };
+    }
 
     const allowLoopback = Boolean(params.allowExplicitLoopback);
-
     if (!allowLoopback && BLOCKED_HOSTNAMES.has(hostname)) {
       return {
         allowed: false,
@@ -301,7 +304,6 @@ export class SsrfGuard {
       };
     }
 
-    // If literal IP, validate directly (including canonical IPv6 forms)
     if (net.isIP(hostname) !== 0 || hostname.includes(':')) {
       const check = isDisallowedIpAddress(hostname, allowLoopback);
       if (check.blocked) {
@@ -316,7 +318,6 @@ export class SsrfGuard {
       };
     }
 
-    // Resolve DNS and check ALL returned A/AAAA records
     const resolver = params.dnsResolver || defaultDnsResolver;
     let records: Array<{ address: string; family: number }>;
     try {
@@ -355,6 +356,178 @@ export class SsrfGuard {
     };
   }
 
+  private static executeSinglePinnedHop(params: {
+    parsed: URL;
+    pinnedIp: string;
+    family: 4 | 6;
+    method: string;
+    timeoutMs: number;
+    maxResponseBytes: number;
+    requestHeaders: Record<string, string>;
+    bodyBuffer?: Buffer;
+  }): Promise<{
+    statusCode: number;
+    location?: string;
+    headers: Record<string, string>;
+    bodyText: string;
+  }> {
+    const { parsed, pinnedIp, family, method, timeoutMs, maxResponseBytes, requestHeaders, bodyBuffer } =
+      params;
+    return new Promise((resolve, reject) => {
+      const transport = parsed.protocol === 'https:' ? https : http;
+      const cleanHost = parsed.hostname.replace(/^\[|\]$/g, '');
+      const reqOptions: https.RequestOptions = {
+        hostname: cleanHost,
+        port: parsed.port || (parsed.protocol === 'https:' ? 443 : 80),
+        path: `${parsed.pathname}${parsed.search}`,
+        method,
+        timeout: timeoutMs,
+        lookup: (_host, opts, cb) => {
+          if (typeof opts === 'object' && opts !== null && opts.all) {
+            (
+              cb as unknown as (
+                err: NodeJS.ErrnoException | null,
+                addresses: dns.LookupAddress[]
+              ) => void
+            )(null, [{ address: pinnedIp, family }]);
+          } else {
+            cb(null, pinnedIp, family);
+          }
+        },
+        headers: requestHeaders,
+      };
+      if (parsed.protocol === 'https:' && net.isIP(cleanHost) === 0) {
+        reqOptions.servername = cleanHost;
+      }
+
+      const req = transport.request(reqOptions, (res) => {
+        const loc = typeof res.headers.location === 'string' ? res.headers.location : undefined;
+        const normalizedHeaders: Record<string, string> = {};
+        for (const [hk, hv] of Object.entries(res.headers)) {
+          if (typeof hv === 'string') {
+            normalizedHeaders[hk.toLowerCase()] = hv;
+          } else if (Array.isArray(hv)) {
+            normalizedHeaders[hk.toLowerCase()] = hv.join(', ');
+          }
+        }
+        const chunks: Buffer[] = [];
+        let totalBytes = 0;
+        let abortedForSize = false;
+
+        res.on('data', (chunk: Buffer | string) => {
+          if (abortedForSize) return;
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+          totalBytes += buf.byteLength;
+          if (totalBytes > maxResponseBytes) {
+            abortedForSize = true;
+            res.destroy();
+            reject(new Error(`RESPONSE_TOO_LARGE: Resposta excedeu limite de ${maxResponseBytes} bytes.`));
+            return;
+          }
+          chunks.push(buf);
+        });
+        res.on('end', () => {
+          if (abortedForSize) return;
+          resolve({
+            statusCode: res.statusCode || 0,
+            location: loc,
+            headers: normalizedHeaders,
+            bodyText: Buffer.concat(chunks).toString('utf8'),
+          });
+        });
+        res.on('error', reject);
+      });
+      req.on('timeout', () => {
+        req.destroy(new Error(`Timeout after ${timeoutMs}ms`));
+      });
+      req.on('error', reject);
+      if (bodyBuffer) {
+        req.write(bodyBuffer);
+      }
+      req.end();
+    });
+  }
+
+  private static buildHopHeadersAndBody(params: {
+    parsed: URL;
+    hop: number;
+    initialOrigin: string;
+    headers?: Record<string, string>;
+    currentBody?: string | Buffer;
+  }): { requestHeaders: Record<string, string>; bodyBuffer?: Buffer } {
+    const requestHeaders: Record<string, string> = {
+      Host: params.parsed.host,
+      'User-Agent': 'WinHood-Perf-Validator/4.4',
+    };
+    if (params.headers) {
+      for (const [k, v] of Object.entries(params.headers)) {
+        if (v === undefined) continue;
+        if (params.hop > 0 && params.parsed.origin !== params.initialOrigin && k.toLowerCase() === 'authorization') {
+          continue;
+        }
+        requestHeaders[k] = v;
+      }
+    }
+
+    const bodyBuffer =
+      params.currentBody === undefined
+        ? undefined
+        : Buffer.isBuffer(params.currentBody)
+          ? params.currentBody
+          : Buffer.from(params.currentBody, 'utf8');
+    if (bodyBuffer && !Object.keys(requestHeaders).some((k) => k.toLowerCase() === 'content-length')) {
+      requestHeaders['Content-Length'] = String(bodyBuffer.byteLength);
+    }
+    return { requestHeaders, bodyBuffer };
+  }
+
+  private static resolveInitialOrigin(targetUrl: string): string {
+    try {
+      return new URL(targetUrl).origin;
+    } catch {
+      return '';
+    }
+  }
+
+  private static resolveNextRedirectState(params: {
+    statusCode: number;
+    location?: string;
+    followRedirects: boolean;
+    maxRedirects: number;
+    hop: number;
+    parsed: URL;
+    currentMethod: string;
+    currentBody?: string | Buffer;
+  }): { nextUrl: string; nextMethod: string; nextBody?: string | Buffer } | null {
+    const {
+      statusCode,
+      location,
+      followRedirects,
+      maxRedirects,
+      hop,
+      parsed,
+      currentMethod,
+      currentBody,
+    } = params;
+    if (statusCode < 300 || statusCode >= 400) return null;
+    if (!followRedirects || maxRedirects === 0) {
+      throw new Error(`SSRF_REDIRECT_BLOCKED: Redirecionamento HTTP ${statusCode} bloqueado.`);
+    }
+    if (!location) return null;
+    if (hop >= maxRedirects) {
+      throw new Error('SSRF_BLOCKED: Limite máximo de redirecionamentos excedido.');
+    }
+    const nextUrl = new URL(location, parsed.toString()).toString();
+    const shouldDowngradeToGet =
+      statusCode === 303 ||
+      ((statusCode === 301 || statusCode === 302) && currentMethod === 'POST');
+    return {
+      nextUrl,
+      nextMethod: shouldDowngradeToGet ? 'GET' : currentMethod,
+      nextBody: shouldDowngradeToGet ? undefined : currentBody,
+    };
+  }
+
   /**
    * Executa requisição HTTP(S) com IP pinado (proteção contra DNS rebinding TOCTOU)
    * e revalidação de cada salto de redirecionamento HTTP (ou bloqueio estrito quando followRedirects=false).
@@ -366,13 +539,7 @@ export class SsrfGuard {
     const maxRedirects = followRedirects ? (params.maxRedirects ?? 3) : 0;
     const timeoutMs = params.timeoutMs ?? 4000;
     const maxResponseBytes = params.maxResponseBytes ?? 5 * 1024 * 1024;
-    const initialOrigin = (() => {
-      try {
-        return new URL(params.targetUrl).origin;
-      } catch {
-        return '';
-      }
-    })();
+    const initialOrigin = SsrfGuard.resolveInitialOrigin(params.targetUrl);
 
     let currentUrl = params.targetUrl;
     let currentMethod = (params.method || 'GET').toUpperCase();
@@ -393,132 +560,43 @@ export class SsrfGuard {
 
       const parsed = validation.parsedUrl;
       const pinnedIp = validation.pinnedIp;
-      const family = net.isIPv6(pinnedIp) ? 6 : 4;
+      const family: 4 | 6 = net.isIPv6(pinnedIp) ? 6 : 4;
       const start = performance.now();
+      const { requestHeaders, bodyBuffer } = SsrfGuard.buildHopHeadersAndBody({
+        parsed,
+        hop,
+        initialOrigin,
+        headers: params.headers,
+        currentBody,
+      });
 
-      const requestHeaders: Record<string, string> = {
-        Host: parsed.host,
-        'User-Agent': 'WinHood-Perf-Validator/4.4',
-      };
-      if (params.headers) {
-        for (const [k, v] of Object.entries(params.headers)) {
-          if (v === undefined) continue;
-          // Strip sensitive credentials if following a cross-origin redirect
-          if (hop > 0 && parsed.origin !== initialOrigin && k.toLowerCase() === 'authorization') {
-            continue;
-          }
-          requestHeaders[k] = v;
-        }
-      }
-
-      const bodyBuffer =
-        currentBody === undefined
-          ? undefined
-          : Buffer.isBuffer(currentBody)
-            ? currentBody
-            : Buffer.from(currentBody, 'utf8');
-      if (bodyBuffer && !Object.keys(requestHeaders).some((k) => k.toLowerCase() === 'content-length')) {
-        requestHeaders['Content-Length'] = String(bodyBuffer.byteLength);
-      }
-
-      const resp = await new Promise<{
-        statusCode: number;
-        location?: string;
-        headers: Record<string, string>;
-        bodyText: string;
-      }>((resolve, reject) => {
-        const transport = parsed.protocol === 'https:' ? https : http;
-        const cleanHost = parsed.hostname.replace(/^\[|\]$/g, '');
-        const reqOptions: https.RequestOptions = {
-          hostname: cleanHost,
-          port: parsed.port || (parsed.protocol === 'https:' ? 443 : 80),
-          path: `${parsed.pathname}${parsed.search}`,
-          method: currentMethod,
-          timeout: timeoutMs,
-          lookup: (_host, opts, cb) => {
-            if (typeof opts === 'object' && opts !== null && opts.all) {
-              (
-                cb as unknown as (
-                  err: NodeJS.ErrnoException | null,
-                  addresses: dns.LookupAddress[]
-                ) => void
-              )(null, [{ address: pinnedIp, family }]);
-            } else {
-              cb(null, pinnedIp, family);
-            }
-          },
-          headers: requestHeaders,
-        };
-        if (parsed.protocol === 'https:' && net.isIP(cleanHost) === 0) {
-          reqOptions.servername = cleanHost;
-        }
-
-        const req = transport.request(reqOptions, (res) => {
-          const loc = typeof res.headers.location === 'string' ? res.headers.location : undefined;
-          const normalizedHeaders: Record<string, string> = {};
-          for (const [hk, hv] of Object.entries(res.headers)) {
-            if (typeof hv === 'string') {
-              normalizedHeaders[hk.toLowerCase()] = hv;
-            } else if (Array.isArray(hv)) {
-              normalizedHeaders[hk.toLowerCase()] = hv.join(', ');
-            }
-          }
-          const chunks: Buffer[] = [];
-          let totalBytes = 0;
-          let abortedForSize = false;
-
-          res.on('data', (chunk: Buffer | string) => {
-            if (abortedForSize) return;
-            const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-            totalBytes += buf.byteLength;
-            if (totalBytes > maxResponseBytes) {
-              abortedForSize = true;
-              res.destroy();
-              reject(new Error(`RESPONSE_TOO_LARGE: Resposta excedeu limite de ${maxResponseBytes} bytes.`));
-              return;
-            }
-            chunks.push(buf);
-          });
-          res.on('end', () => {
-            if (abortedForSize) return;
-            resolve({
-              statusCode: res.statusCode || 0,
-              location: loc,
-              headers: normalizedHeaders,
-              bodyText: Buffer.concat(chunks).toString('utf8'),
-            });
-          });
-          res.on('error', reject);
-        });
-        req.on('timeout', () => {
-          req.destroy(new Error(`Timeout after ${timeoutMs}ms`));
-        });
-        req.on('error', reject);
-        if (bodyBuffer) {
-          req.write(bodyBuffer);
-        }
-        req.end();
+      const resp = await SsrfGuard.executeSinglePinnedHop({
+        parsed,
+        pinnedIp,
+        family,
+        method: currentMethod,
+        timeoutMs,
+        maxResponseBytes,
+        requestHeaders,
+        bodyBuffer,
       });
 
       const latencyMs = performance.now() - start;
-
-      if (resp.statusCode >= 300 && resp.statusCode < 400) {
-        if (!followRedirects || maxRedirects === 0) {
-          throw new Error(
-            `SSRF_REDIRECT_BLOCKED: Redirecionamento HTTP ${resp.statusCode} bloqueado.`
-          );
-        }
-        if (resp.location) {
-          if (hop >= maxRedirects) {
-            throw new Error('SSRF_BLOCKED: Limite máximo de redirecionamentos excedido.');
-          }
-          currentUrl = new URL(resp.location, parsed.toString()).toString();
-          if (resp.statusCode === 303 || ((resp.statusCode === 301 || resp.statusCode === 302) && currentMethod === 'POST')) {
-            currentMethod = 'GET';
-            currentBody = undefined;
-          }
-          continue;
-        }
+      const redirectState = SsrfGuard.resolveNextRedirectState({
+        statusCode: resp.statusCode,
+        location: resp.location,
+        followRedirects,
+        maxRedirects,
+        hop,
+        parsed,
+        currentMethod,
+        currentBody,
+      });
+      if (redirectState) {
+        currentUrl = redirectState.nextUrl;
+        currentMethod = redirectState.nextMethod;
+        currentBody = redirectState.nextBody;
+        continue;
       }
 
       const bodyText = resp.bodyText;

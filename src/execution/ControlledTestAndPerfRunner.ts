@@ -365,8 +365,8 @@ export class ControlledTestAndPerfRunner {
           latencies.push(resp.latencyMs);
           if (resp.ok) okCount += 1;
           else httpErrorCount += 1;
-        } catch (err: any) {
-          const msg = err?.message || '';
+        } catch (err: unknown) {
+          const msg = err instanceof Error ? err.message : '';
           if (msg.startsWith('SSRF_BLOCKED:')) {
             ssrfRedirectBlocked = true;
             ssrfBlockReason = msg;

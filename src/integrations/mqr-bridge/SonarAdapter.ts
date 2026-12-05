@@ -13,6 +13,7 @@ import type {
   SonarMeasuresRecord,
   SonarProjectRecord,
   SonarQualityGateRecord,
+  SonarTaskRecord,
 } from '../../types/benchmark';
 import { computeSha256 } from '../../engine/scoringEngine';
 import { executeRealStaticAnalysisOnSource } from '../../engine/staticAnalyzer';
@@ -353,7 +354,7 @@ export class MqrBridgeIntegrationService {
     toolsDb: SonarAndToolsDatabaseBundle;
   }): Promise<{
     project: SonarProjectRecord;
-    task: any;
+    task: SonarTaskRecord;
     measures: SonarMeasuresRecord;
     qualityGate: SonarQualityGateRecord;
     issues: SonarIssueRecord[];
@@ -440,7 +441,7 @@ export class MqrBridgeIntegrationService {
 
         const cached = this.cacheManager.get<{
           project: SonarProjectRecord;
-          task: any;
+          task: SonarTaskRecord;
           measures: SonarMeasuresRecord;
           qualityGate: SonarQualityGateRecord;
           issues: SonarIssueRecord[];

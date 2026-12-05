@@ -81,6 +81,117 @@ export function normalizeFindingSeverityBucket(severity: SeverityLevel): CoreSev
   }
 }
 
+const VALIDATION_TO_LIFECYCLE_MAP: Record<VulnerabilityValidationState, FindingValidationLifecycleState> = {
+  CONFIRMADA: 'CONFIRMED',
+  PROVAVEL: 'PROBABLE',
+  FALSO_POSITIVO: 'FALSE_POSITIVE',
+  NAO_REPRODUZIVEL: 'NOT_REPRODUCIBLE',
+  INCONCLUSIVA: 'INCONCLUSIVE',
+  NAO_TESTADA: 'NOT_TESTED',
+};
+
+const VALIDATION_STATUS_TO_LIFECYCLE_MAP: Record<string, FindingValidationLifecycleState> = {
+  ACCEPTED: 'ACCEPTED_RISK',
+  ACCEPTED_RISK: 'ACCEPTED_RISK',
+  FALSE_POSITIVE_REVIEWED: 'FALSE_POSITIVE',
+  FALSE_POSITIVE: 'FALSE_POSITIVE',
+  FIXED_PENDING_RETEST: 'FIXED_PENDING_RETEST',
+  VERIFIED_RESOLVED: 'VERIFIED_RESOLVED',
+  NOT_REPRODUCIBLE: 'NOT_REPRODUCIBLE',
+  INCONCLUSIVE: 'INCONCLUSIVE',
+  NOT_TESTED: 'NOT_TESTED',
+  UNVERIFIED: 'NOT_TESTED',
+  PROBABLE: 'PROBABLE',
+  CONFIRMED: 'CONFIRMED',
+  VALIDATED: 'CONFIRMED',
+};
+
+const LIFECYCLE_TO_VALIDATION6_MAP: Record<FindingValidationLifecycleState, VulnerabilityValidationState> = {
+  OPEN: 'PROVAVEL',
+  CORRELATED_DEDUPLICATED: 'FALSO_POSITIVO',
+  UNVERIFIED: 'NAO_TESTADA',
+  WONT_FIX: 'CONFIRMADA',
+  CONFIRMED: 'CONFIRMADA',
+  FIXED_PENDING_RETEST: 'CONFIRMADA',
+  VERIFIED_RESOLVED: 'CONFIRMADA',
+  ACCEPTED_RISK: 'CONFIRMADA',
+  VALIDATED: 'CONFIRMADA',
+  ACCEPTED: 'CONFIRMADA',
+  PROBABLE: 'PROVAVEL',
+  FALSE_POSITIVE: 'FALSO_POSITIVO',
+  FALSE_POSITIVE_REVIEWED: 'FALSO_POSITIVO',
+  NOT_REPRODUCIBLE: 'NAO_REPRODUZIVEL',
+  INCONCLUSIVE: 'INCONCLUSIVA',
+  NOT_TESTED: 'NAO_TESTADA',
+};
+
+const LIFECYCLE_TO_BUCKET_MAP: Record<
+  FindingValidationLifecycleState,
+  ResolvedFindingRemediationInfo['remediationBucket']
+> = {
+  OPEN: 'OPEN_PENDING',
+  CORRELATED_DEDUPLICATED: 'DISMISSED_FP',
+  UNVERIFIED: 'OPEN_PENDING',
+  WONT_FIX: 'RISK_ACCEPTED',
+  FIXED_PENDING_RETEST: 'IN_REMEDIATION',
+  VERIFIED_RESOLVED: 'REMEDIATED',
+  ACCEPTED_RISK: 'RISK_ACCEPTED',
+  ACCEPTED: 'RISK_ACCEPTED',
+  FALSE_POSITIVE: 'DISMISSED_FP',
+  FALSE_POSITIVE_REVIEWED: 'DISMISSED_FP',
+  NOT_REPRODUCIBLE: 'DISMISSED_FP',
+  INCONCLUSIVE: 'DISMISSED_FP',
+  CONFIRMED: 'OPEN_PENDING',
+  VALIDATED: 'OPEN_PENDING',
+  PROBABLE: 'OPEN_PENDING',
+  NOT_TESTED: 'OPEN_PENDING',
+};
+
+const LIFECYCLE_TO_LABEL_MAP: Record<FindingValidationLifecycleState, string> = {
+  OPEN: 'Aberto / Pendente de Remediação',
+  CORRELATED_DEDUPLICATED: 'Correlacionado / Deduplicado',
+  UNVERIFIED: 'Pendente de Triagem (Não Verificado)',
+  WONT_FIX: 'Não Será Corrigido (Won\'t Fix)',
+  FIXED_PENDING_RETEST: 'Em Remediação (Aguardando Reteste)',
+  VERIFIED_RESOLVED: 'Remediado & Verificado (Resolvido)',
+  ACCEPTED_RISK: 'Risco Aceito (Exceção Governança)',
+  ACCEPTED: 'Risco Aceito (Exceção Governança)',
+  FALSE_POSITIVE: 'Descartado (Falso Positivo)',
+  FALSE_POSITIVE_REVIEWED: 'Descartado (Falso Positivo)',
+  NOT_REPRODUCIBLE: 'Não Reproduzível',
+  INCONCLUSIVE: 'Inconclusivo',
+  NOT_TESTED: 'Pendente de Triagem (Não Testado)',
+  PROBABLE: 'Aberto / Pendente (Provável)',
+  CONFIRMED: 'Aberto / Pendente de Remediação',
+  VALIDATED: 'Aberto / Pendente de Remediação',
+};
+
+const EXEMPT_LIFECYCLE_STATES = new Set<FindingValidationLifecycleState>([
+  'VERIFIED_RESOLVED',
+  'ACCEPTED_RISK',
+  'ACCEPTED',
+  'FALSE_POSITIVE',
+  'FALSE_POSITIVE_REVIEWED',
+  'NOT_REPRODUCIBLE',
+  'INCONCLUSIVE',
+]);
+
+function normalizeEffectiveLifecycle(
+  finding: Pick<NormalizedFinding, 'validationStatus' | 'lifecycleState'>,
+  validationOverride?: VulnerabilityValidationState,
+  lifecycleOverride?: FindingValidationLifecycleState
+): FindingValidationLifecycleState {
+  if (lifecycleOverride) return lifecycleOverride;
+  if (validationOverride) return VALIDATION_TO_LIFECYCLE_MAP[validationOverride];
+  if (finding.lifecycleState) {
+    if (finding.lifecycleState === 'VALIDATED') return 'CONFIRMED';
+    if (finding.lifecycleState === 'ACCEPTED') return 'ACCEPTED_RISK';
+    if (finding.lifecycleState === 'FALSE_POSITIVE_REVIEWED') return 'FALSE_POSITIVE';
+    return finding.lifecycleState;
+  }
+  return VALIDATION_STATUS_TO_LIFECYCLE_MAP[finding.validationStatus || ''] || 'CONFIRMED';
+}
+
 /**
  * Resolves the 6-state validation state, 9-state lifecycle state, and high-level
  * remediation bucket for a NormalizedFinding.
@@ -90,129 +201,13 @@ export function resolveFindingRemediationInfo(
   validationOverride?: VulnerabilityValidationState,
   lifecycleOverride?: FindingValidationLifecycleState
 ): ResolvedFindingRemediationInfo {
-  const effectiveLifecycle: FindingValidationLifecycleState = (() => {
-    if (lifecycleOverride) return lifecycleOverride;
-    if (validationOverride) {
-      switch (validationOverride) {
-        case 'CONFIRMADA':
-          return 'CONFIRMED';
-        case 'PROVAVEL':
-          return 'PROBABLE';
-        case 'FALSO_POSITIVO':
-          return 'FALSE_POSITIVE';
-        case 'NAO_REPRODUZIVEL':
-          return 'NOT_REPRODUCIBLE';
-        case 'INCONCLUSIVA':
-          return 'INCONCLUSIVE';
-        case 'NAO_TESTADA':
-          return 'NOT_TESTED';
-      }
-    }
-    if (finding.lifecycleState) {
-      if (finding.lifecycleState === 'VALIDATED') return 'CONFIRMED';
-      if (finding.lifecycleState === 'ACCEPTED') return 'ACCEPTED_RISK';
-      if (finding.lifecycleState === 'FALSE_POSITIVE_REVIEWED') return 'FALSE_POSITIVE';
-      return finding.lifecycleState;
-    }
-    switch (finding.validationStatus) {
-      case 'ACCEPTED':
-      case 'ACCEPTED_RISK':
-        return 'ACCEPTED_RISK';
-      case 'FALSE_POSITIVE_REVIEWED':
-      case 'FALSE_POSITIVE':
-        return 'FALSE_POSITIVE';
-      case 'FIXED_PENDING_RETEST':
-        return 'FIXED_PENDING_RETEST';
-      case 'VERIFIED_RESOLVED':
-        return 'VERIFIED_RESOLVED';
-      case 'NOT_REPRODUCIBLE':
-        return 'NOT_REPRODUCIBLE';
-      case 'INCONCLUSIVE':
-        return 'INCONCLUSIVE';
-      case 'NOT_TESTED':
-      case 'UNVERIFIED':
-        return 'NOT_TESTED';
-      case 'PROBABLE':
-        return 'PROBABLE';
-      case 'CONFIRMED':
-      case 'VALIDATED':
-      default:
-        return 'CONFIRMED';
-    }
-  })();
-
-  const validationState6: VulnerabilityValidationState = (() => {
-    if (validationOverride) return validationOverride;
-    switch (effectiveLifecycle) {
-      case 'CONFIRMED':
-      case 'FIXED_PENDING_RETEST':
-      case 'VERIFIED_RESOLVED':
-      case 'ACCEPTED_RISK':
-        return 'CONFIRMADA';
-      case 'PROBABLE':
-        return 'PROVAVEL';
-      case 'FALSE_POSITIVE':
-        return 'FALSO_POSITIVO';
-      case 'NOT_REPRODUCIBLE':
-        return 'NAO_REPRODUZIVEL';
-      case 'INCONCLUSIVE':
-        return 'INCONCLUSIVA';
-      case 'NOT_TESTED':
-      default:
-        return 'NAO_TESTADA';
-    }
-  })();
-
-  const remediationBucket: ResolvedFindingRemediationInfo['remediationBucket'] = (() => {
-    switch (effectiveLifecycle) {
-      case 'FIXED_PENDING_RETEST':
-        return 'IN_REMEDIATION';
-      case 'VERIFIED_RESOLVED':
-        return 'REMEDIATED';
-      case 'ACCEPTED_RISK':
-        return 'RISK_ACCEPTED';
-      case 'FALSE_POSITIVE':
-      case 'NOT_REPRODUCIBLE':
-      case 'INCONCLUSIVE':
-        return 'DISMISSED_FP';
-      case 'CONFIRMED':
-      case 'PROBABLE':
-      case 'NOT_TESTED':
-      default:
-        return 'OPEN_PENDING';
-    }
-  })();
-
-  const remediationLabel: string = (() => {
-    switch (effectiveLifecycle) {
-      case 'FIXED_PENDING_RETEST':
-        return 'Em Remediação (Aguardando Reteste)';
-      case 'VERIFIED_RESOLVED':
-        return 'Remediado & Verificado (Resolvido)';
-      case 'ACCEPTED_RISK':
-        return 'Risco Aceito (Exceção Governança)';
-      case 'FALSE_POSITIVE':
-        return 'Descartado (Falso Positivo)';
-      case 'NOT_REPRODUCIBLE':
-        return 'Não Reproduzível';
-      case 'INCONCLUSIVE':
-        return 'Inconclusivo';
-      case 'NOT_TESTED':
-        return 'Pendente de Triagem (Não Testado)';
-      case 'PROBABLE':
-        return 'Aberto / Pendente (Provável)';
-      case 'CONFIRMED':
-      default:
-        return 'Aberto / Pendente de Remediação';
-    }
-  })();
-
-  const isExempt =
-    effectiveLifecycle === 'VERIFIED_RESOLVED' ||
-    effectiveLifecycle === 'ACCEPTED_RISK' ||
-    effectiveLifecycle === 'FALSE_POSITIVE' ||
-    effectiveLifecycle === 'NOT_REPRODUCIBLE' ||
-    effectiveLifecycle === 'INCONCLUSIVE';
+  const effectiveLifecycle = normalizeEffectiveLifecycle(finding, validationOverride, lifecycleOverride);
+  const validationState6 =
+    validationOverride || LIFECYCLE_TO_VALIDATION6_MAP[effectiveLifecycle] || 'NAO_TESTADA';
+  const remediationBucket = LIFECYCLE_TO_BUCKET_MAP[effectiveLifecycle] || 'OPEN_PENDING';
+  const remediationLabel =
+    LIFECYCLE_TO_LABEL_MAP[effectiveLifecycle] || 'Aberto / Pendente de Remediação';
+  const isExempt = EXEMPT_LIFECYCLE_STATES.has(effectiveLifecycle);
 
   return {
     validationState6,
@@ -240,6 +235,21 @@ export function matchesRemediationStatusFilter(
   return info.lifecycleState === filter;
 }
 
+function findingMatchesSearchQuery(f: NormalizedFinding, query: string): boolean {
+  const fields = [
+    f.title,
+    f.filePath,
+    f.originalRuleId,
+    f.toolName,
+    f.softwareName,
+    f.evidenceSha256,
+    f.cwe || '',
+    f.cve || '',
+    f.remediation || '',
+  ];
+  return fields.some((val) => val.toLowerCase().includes(query));
+}
+
 export function filterSecuritySuiteFindings(
   findings: NormalizedFinding[],
   filters: SecuritySuiteFilterState,
@@ -252,19 +262,10 @@ export function filterSecuritySuiteFindings(
   const query = filters.searchQuery.trim().toLowerCase();
 
   return findings.filter((f) => {
-    if (filters.softwareId !== 'ALL' && f.softwareId !== filters.softwareId) {
+    if (filters.softwareId !== 'ALL' && f.softwareId !== filters.softwareId) return false;
+    if (filters.category !== 'ALL' && f.category !== filters.category) return false;
+    if (activeSeverities.length > 0 && !activeSeverities.includes(normalizeFindingSeverityBucket(f.severity))) {
       return false;
-    }
-
-    if (filters.category !== 'ALL' && f.category !== filters.category) {
-      return false;
-    }
-
-    if (activeSeverities.length > 0) {
-      const bucket = normalizeFindingSeverityBucket(f.severity);
-      if (!activeSeverities.includes(bucket)) {
-        return false;
-      }
     }
 
     const remInfo = resolveFindingRemediationInfo(
@@ -273,31 +274,11 @@ export function filterSecuritySuiteFindings(
       overrides?.lifecycleMap?.[f.id]
     );
 
-    if (!matchesRemediationStatusFilter(remInfo, filters.remediationStatus)) {
-      return false;
-    }
-
+    if (!matchesRemediationStatusFilter(remInfo, filters.remediationStatus)) return false;
     if (filters.validationState !== 'ALL' && remInfo.validationState6 !== filters.validationState) {
       return false;
     }
-
-    if (query.length > 0) {
-      const matchesText =
-        f.title.toLowerCase().includes(query) ||
-        f.filePath.toLowerCase().includes(query) ||
-        f.originalRuleId.toLowerCase().includes(query) ||
-        f.toolName.toLowerCase().includes(query) ||
-        f.softwareName.toLowerCase().includes(query) ||
-        f.evidenceSha256.toLowerCase().includes(query) ||
-        Boolean(f.cwe && f.cwe.toLowerCase().includes(query)) ||
-        Boolean(f.cve && f.cve.toLowerCase().includes(query)) ||
-        Boolean(f.remediation && f.remediation.toLowerCase().includes(query));
-
-      if (!matchesText) {
-        return false;
-      }
-    }
-
+    if (query.length > 0 && !findingMatchesSearchQuery(f, query)) return false;
     return true;
   });
 }

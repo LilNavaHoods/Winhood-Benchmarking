@@ -259,10 +259,12 @@ export default function App() {
       setBackendErrorDetail(null);
       setBackendState('ONLINE');
       return data;
-    } catch (err: any) {
+    } catch (err: unknown) {
       setBackendState('OFFLINE');
       setBackendErrorDetail(
-        err?.message || 'Não foi possível estabelecer conexão HTTP com o servidor backend local.'
+        err instanceof Error && err.message
+          ? err.message
+          : 'Não foi possível estabelecer conexão HTTP com o servidor backend local.'
       );
       return null;
     }
@@ -305,10 +307,12 @@ export default function App() {
       setProfiles(data.profiles || []);
       setAdapters(data.adapters || []);
       setAuditLogs(data.auditLogs || []);
-    } catch (err: any) {
+    } catch (err: unknown) {
       setBackendState('OFFLINE');
       setBackendErrorDetail(
-        err?.message || 'Conexão recusada ou interrompida com o servidor backend.'
+        err instanceof Error && err.message
+          ? err.message
+          : 'Conexão recusada ou interrompida com o servidor backend.'
       );
       notify('Falha de conexão com o servidor backend (OFFLINE).', 'error');
     } finally {
@@ -554,9 +558,9 @@ export default function App() {
         body: JSON.stringify({ source: 'ui_one_click' }),
       });
       const text = await res.text();
-      let data: Record<string, any> = {};
+      let data: { message?: string; error?: string } = {};
       try {
-        data = text ? JSON.parse(text) : {};
+        data = text ? (JSON.parse(text) as { message?: string; error?: string }) : {};
       } catch {
         data = {};
       }
@@ -574,9 +578,9 @@ export default function App() {
       );
       await fetchAllBackendState();
       setActiveNav('dashboard');
-    } catch (err: any) {
+    } catch (err: unknown) {
       notify(
-        err?.message
+        err instanceof Error && err.message
           ? `Erro ao inicializar workspace real: ${err.message}`
           : 'Erro ao inicializar workspace real.',
         'error'
@@ -592,9 +596,9 @@ export default function App() {
         body: JSON.stringify({ source: 'ui_reset' }),
       });
       const text = await res.text();
-      let data: Record<string, any> = {};
+      let data: { message?: string; error?: string } = {};
       try {
-        data = text ? JSON.parse(text) : {};
+        data = text ? (JSON.parse(text) as { message?: string; error?: string }) : {};
       } catch {
         data = {};
       }

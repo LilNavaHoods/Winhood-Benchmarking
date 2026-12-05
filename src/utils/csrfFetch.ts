@@ -8,11 +8,12 @@ declare global {
     __WINHOOD_CSRF_TOKEN__?: string;
     __WINHOOD_SESSION_TOKEN__?: string;
     __WINHOOD_BACKEND_ORIGIN__?: string;
+    __WINHOOD_FETCH_PATCHED__?: boolean;
     winhoodDesktop?: {
       isElectron: boolean;
       platform: string;
       getBackendOrigin?: () => string;
-      getRuntimeStatus?: () => Promise<any>;
+      getRuntimeStatus?: () => Promise<Record<string, unknown>>;
     };
   }
 }
@@ -130,6 +131,35 @@ const initialNativeFetch: typeof globalThis.fetch | null =
       ? globalThis.fetch.bind(globalThis)
       : null;
 
+function applyHybridAuthAndCsrfHeaders(init?: RequestInit): RequestInit {
+  const nextInit: RequestInit = { ...(init || {}) };
+  if (!nextInit.credentials) {
+    nextInit.credentials = 'include';
+  }
+  const headers = new Headers(nextInit.headers || {});
+
+  const sessionTok = getGlobalSessionToken();
+  if (sessionTok) {
+    if (!headers.has('Authorization') && !headers.has('authorization')) {
+      headers.set('Authorization', `Bearer ${sessionTok}`);
+    }
+    if (!headers.has('X-WinHood-Session') && !headers.has('x-winhood-session')) {
+      headers.set('X-WinHood-Session', sessionTok);
+    }
+  }
+
+  const method = (nextInit.method || 'GET').toUpperCase();
+  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
+    const csrf = getCsrfTokenFromCookie();
+    if (csrf && !headers.has('X-CSRF-Token') && !headers.has('x-csrf-token')) {
+      headers.set('X-CSRF-Token', csrf);
+    }
+  }
+
+  nextInit.headers = headers;
+  return nextInit;
+}
+
 export async function csrfFetch(
   input: RequestInfo | URL,
   init?: RequestInit
@@ -157,35 +187,9 @@ export async function csrfFetch(
   const isApiCall = urlStr.startsWith('/api/') || urlStr.includes('/api/');
 
   if (isApiCall) {
-    const nextInit: RequestInit = { ...(init || {}) };
-    if (!nextInit.credentials) {
-      nextInit.credentials = 'include';
-    }
-    const headers = new Headers(nextInit.headers || {});
-
-    // Injeta token de sessão via header para funcionar mesmo quando o navegador bloqueia cookies em iframe
-    const sessionTok = getGlobalSessionToken();
-    if (sessionTok) {
-      if (!headers.has('Authorization') && !headers.has('authorization')) {
-        headers.set('Authorization', `Bearer ${sessionTok}`);
-      }
-      if (!headers.has('X-WinHood-Session') && !headers.has('x-winhood-session')) {
-        headers.set('X-WinHood-Session', sessionTok);
-      }
-    }
-
-    const method = (nextInit.method || 'GET').toUpperCase();
-    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
-      const csrf = getCsrfTokenFromCookie();
-      if (csrf && !headers.has('X-CSRF-Token') && !headers.has('x-csrf-token')) {
-        headers.set('X-CSRF-Token', csrf);
-      }
-    }
-
-    nextInit.headers = headers;
+    const nextInit = applyHybridAuthAndCsrfHeaders(init);
     const response = await currentWinFetch(input, nextInit);
 
-    // Captura automática de novos tokens caso venham nos headers de resposta
     const respSession = response.headers.get('x-winhood-session-token');
     const respCsrf = response.headers.get('x-winhood-csrf-token');
     if (respSession) setGlobalSessionToken(respSession);
@@ -198,10 +202,10 @@ export async function csrfFetch(
 }
 
 export function installGlobalCsrfFetchInterceptor(): void {
-  if (typeof window === 'undefined' || (window as any).__WINHOOD_FETCH_PATCHED__) {
+  if (typeof window === 'undefined' || window.__WINHOOD_FETCH_PATCHED__) {
     return;
   }
-  (window as any).__WINHOOD_FETCH_PATCHED__ = true;
+  window.__WINHOOD_FETCH_PATCHED__ = true;
 
   try {
     const ownDesc = Object.getOwnPropertyDescriptor(window, 'fetch');

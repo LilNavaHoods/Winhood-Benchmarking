@@ -442,73 +442,77 @@ export function buildFull21SecurityAdaptersCatalog(): ToolAdapterInfo[] {
     },
   ];
 
-  return definitions.map((d) => {
-    const check = d.binaryOrEnvCheck();
-    const isNativeInProcess = d.executionMethod === 'NATIVE_AST_ENGINE';
-    const availabilityState: ToolAdapterInfo['availabilityState'] = isNativeInProcess
+  const resolveAdapterRuntimeStates = (
+    isNativeInProcess: boolean,
+    check: { detected: boolean; configured: boolean; detectedVersion?: string | null }
+  ) => {
+    const isOperational = isNativeInProcess || check.detected;
+    const availabilityState: ToolAdapterInfo['availabilityState'] = isOperational
       ? 'AVAILABLE'
-      : check.detected
-        ? 'AVAILABLE'
-        : 'UNAVAILABLE';
-    const configurationState: ToolAdapterInfo['configurationState'] = isNativeInProcess
-      ? 'CONFIGURED'
-      : check.configured
-        ? 'CONFIGURED'
-        : 'UNCONFIGURED';
+      : 'UNAVAILABLE';
+    const configurationState: ToolAdapterInfo['configurationState'] =
+      isNativeInProcess || check.configured ? 'CONFIGURED' : 'UNCONFIGURED';
     const readinessState: ToolAdapterInfo['readinessState'] =
       availabilityState === 'AVAILABLE' && configurationState === 'CONFIGURED'
         ? 'READY'
         : configurationState === 'CONFIGURED'
           ? 'PARTIAL'
           : 'NOT_READY';
-
-    const status: ToolAdapterInfo['status'] = check.detected || isNativeInProcess
+    const status: ToolAdapterInfo['status'] = isOperational
       ? 'OPERATIONAL'
       : check.configured
         ? 'INTEGRAÇÃO CONFIGURADA'
         : 'FERRAMENTA NÃO INSTALADA';
-
-    // Política Anti-Mock: nunca exibir versão hardcoded de ferramenta externa não detectada no host
-    const resolvedVersion = isNativeInProcess
+    const version = isNativeInProcess
       ? check.detectedVersion || '4.4.0-native'
       : check.detected
         ? check.detectedVersion || 'DETECTED_VERSION_UNKNOWN'
         : 'UNAVAILABLE';
-
     const executionStatus: ToolAdapterInfo['executionStatus'] =
-      isNativeInProcess || check.detected
-        ? 'NOT_MEASURED'
-        : check.configured
-          ? 'NOT_MEASURED'
-          : 'NOT_INSTALLED';
+      isOperational || check.configured ? 'NOT_MEASURED' : 'NOT_INSTALLED';
+    const unavailableReason = isOperational
+      ? null
+      : check.configured
+        ? 'Integração configurada via ambiente, porém binário/daemon local não detectado neste host.'
+        : 'Binário CLI ou integração externa não instalada/configurada no host atual.';
 
-    const unavailableReason =
-      !isNativeInProcess && !check.detected
-        ? check.configured
-          ? 'Integração configurada via ambiente, porém binário/daemon local não detectado neste host.'
-          : 'Binário CLI ou integração externa não instalada/configurada no host atual.'
-        : null;
+    return {
+      isOperational,
+      availabilityState,
+      configurationState,
+      readinessState,
+      status,
+      version,
+      executionStatus,
+      unavailableReason,
+    };
+  };
+
+  return definitions.map((d) => {
+    const check = d.binaryOrEnvCheck();
+    const isNativeInProcess = d.executionMethod === 'NATIVE_AST_ENGINE';
+    const resolved = resolveAdapterRuntimeStates(isNativeInProcess, check);
 
     return {
       id: d.id,
       name: d.name,
       vendor: d.vendor,
-      version: resolvedVersion,
+      version: resolved.version,
       category: d.category,
       analysisType: d.analysisType,
       executionMethod: d.executionMethod,
       canonicalFormat: d.canonicalFormat,
-      status,
-      executionStatus,
-      unavailableReason,
-      availabilityState,
-      configurationState,
-      readinessState,
+      status: resolved.status,
+      executionStatus: resolved.executionStatus,
+      unavailableReason: resolved.unavailableReason,
+      availabilityState: resolved.availabilityState,
+      configurationState: resolved.configurationState,
+      readinessState: resolved.readinessState,
       executionState: 'NOT_EXECUTED',
       binaryDetected: check.detected,
       configured: check.configured,
-      signatureHash: check.detected || isNativeInProcess
-        ? computeSha256(`${d.id}:${resolvedVersion}:detected`)
+      signatureHash: resolved.isOperational
+        ? computeSha256(`${d.id}:${resolved.version}:detected`)
         : null,
       description: d.description,
       supportedLanguages: d.supportedLanguages,
@@ -539,6 +543,226 @@ export function isExposedEntryPointLine(line: string): boolean {
   );
 }
 
+function scanSoftwareAttackSurface(
+  sw: Software,
+  filesMap: Record<string, string>,
+  swFindings: NormalizedFinding[]
+): AttackSurfaceProfile {
+  const exposedEntryPoints: string[] = [];
+  const publicApisAndControllers: string[] = [];
+  const databaseConnectors: string[] = [];
+  const externalProcessInvocations: string[] = [];
+  const networkEndpoints: string[] = [];
+  const privilegedOperations: string[] = [];
+
+  for (const [filePath, content] of Object.entries(filesMap)) {
+    const lines = content.split(/\r?\n/);
+    lines.forEach((line, idx) => {
+      const ln = idx + 1;
+      if (isExposedEntryPointLine(line)) exposedEntryPoints.push(`${filePath}:${ln}`);
+      if (/controller|router|endpoint|handle|Controller/i.test(`${filePath} ${line}`)) {
+        publicApisAndControllers.push(`${filePath}:${ln}`);
+      }
+      if (/SELECT\s+|CREATE\s+TABLE|sqlite3|preparedStore|memoryStore/i.test(line)) {
+        databaseConnectors.push(`${filePath}:${ln}`);
+      }
+      if (/execSync|spawn|child_process|os\.system|Runtime\.getRuntime/i.test(line)) {
+        externalProcessInvocations.push(`${filePath}:${ln}`);
+        privilegedOperations.push(`Invocação de Shell/Processo em ${filePath}:${ln}`);
+      }
+      const urlMatch = line.match(/https?:\/\/[^\s'"]+/i);
+      if (urlMatch) networkEndpoints.push(urlMatch[0]);
+    });
+  }
+
+  const criticalCount = swFindings.filter(
+    (f) => f.severity === 'BLOCKER' || f.severity === 'CRITICAL'
+  ).length;
+  const surfaceRiskIndex = Math.min(
+    10,
+    Math.round(
+      (exposedEntryPoints.length * 0.35 +
+        externalProcessInvocations.length * 2.8 +
+        criticalCount * 1.6) *
+        10
+    ) / 10
+  );
+
+  return {
+    softwareId: sw.id,
+    softwareName: sw.name,
+    exposedEntryPoints: exposedEntryPoints.slice(0, 12),
+    publicApisAndControllers: publicApisAndControllers.slice(0, 8),
+    databaseConnectors: databaseConnectors.slice(0, 8),
+    externalProcessInvocations,
+    networkEndpoints,
+    privilegedOperations,
+    surfaceRiskIndex,
+  };
+}
+
+function collectSoftwareAttackPaths(
+  runId: string,
+  sw: Software,
+  swFindings: NormalizedFinding[]
+): AttackPathChain[] {
+  const paths: AttackPathChain[] = [];
+  for (const f of swFindings) {
+    if (f.executionFlows && f.executionFlows.length >= 2) {
+      const chainHash = computeSha256(`${runId}|${sw.id}|${f.id}|ATTACK_PATH`);
+      paths.push({
+        id: `path-${chainHash.slice(0, 10)}`,
+        softwareId: sw.id,
+        softwareName: sw.name,
+        title: f.title,
+        severity: f.severity === 'BLOCKER' ? 'CRITICAL' : f.severity,
+        validationState: 'PROVAVEL',
+        reproducibilityEase: f.confidence === 'HIGH' ? 'ALTA' : 'MEDIA',
+        potentialImpact: f.description,
+        nodes: f.executionFlows.map((step, idx) => ({
+          stepOrder: idx + 1,
+          layer:
+            step.nodeType === 'SOURCE'
+              ? 'ENTRY_POINT'
+              : step.nodeType === 'SINK'
+                ? 'PERSISTENCE_OS_SINK'
+                : 'CONTROLLER_UI',
+          component: step.symbolName,
+          filePath: step.filePath,
+          lineNumber: step.lineNumber,
+          weaknessCwe: f.cwe || f.originalRuleId,
+          evidenceSnippet: maskSecretsInText(step.snippet || step.codeSnippet || ''),
+        })),
+        mitigationControl: f.remediation,
+        evidenceSha256: chainHash,
+      });
+    } else if (f.category === 'SECRETS' || f.cwe === 'CWE-798') {
+      const chainHash = computeSha256(`${runId}|${sw.id}|${f.id}|SECRET_PATH`);
+      paths.push({
+        id: `path-${chainHash.slice(0, 10)}`,
+        softwareId: sw.id,
+        softwareName: sw.name,
+        title: f.title,
+        severity: 'HIGH',
+        validationState: 'PROVAVEL',
+        reproducibilityEase: 'ALTA',
+        potentialImpact: f.description,
+        nodes: [
+          {
+            stepOrder: 1,
+            layer: 'SERVICE_DOMAIN',
+            component: f.originalRuleId,
+            filePath: f.filePath,
+            lineNumber: f.lineNumber,
+            weaknessCwe: f.cwe || 'CWE-798',
+            evidenceSnippet: maskSecretsInText(f.snippet),
+          },
+        ],
+        mitigationControl: f.remediation,
+        evidenceSha256: chainHash,
+      });
+    }
+  }
+  return paths;
+}
+
+function classifyFindingValidationState(f: NormalizedFinding): VulnerabilityValidationState {
+  const isExempted =
+    f.validationStatus === 'FALSE_POSITIVE_REVIEWED' ||
+    f.validationStatus === 'ACCEPTED' ||
+    f.lifecycleState === 'FALSE_POSITIVE';
+  if (isExempted) return 'FALSO_POSITIVO';
+  if (f.detectionMethod === 'RUNTIME_EXECUTION' || f.originType === 'RUNTIME_REPRODUCED') {
+    return 'CONFIRMADA';
+  }
+  return f.confidence === 'HIGH' ? 'PROVAVEL' : 'INCONCLUSIVA';
+}
+
+function resolveFindingSecurityModuleKey(f: NormalizedFinding): SecurityAssessmentModuleKey {
+  if (f.category === 'SECRETS' || f.originalRuleId.includes('crypto')) {
+    return 'CRYPTOGRAPHY_ASSESSMENT';
+  }
+  if (f.category === 'SCA') return 'DEPENDENCY_SUPPLY_CHAIN';
+  if (f.category === 'DATABASE') return 'DATABASE_SECURITY_ASSESSMENT';
+  return 'VULNERABILITY_VALIDATION';
+}
+
+function buildSoftwareSecurityRecords(params: {
+  runId: string;
+  sw: Software;
+  swFindings: NormalizedFinding[];
+  allowlist: string[];
+  nowIso: string;
+}): {
+  records: StandardizedExecutionRecord[];
+  confirmedCount: number;
+  probableCount: number;
+  fpCount: number;
+  inconclusiveCount: number;
+} {
+  const { runId, sw, swFindings, allowlist, nowIso } = params;
+  const records: StandardizedExecutionRecord[] = [];
+  let confirmedCount = 0;
+  let probableCount = 0;
+  let fpCount = 0;
+  let inconclusiveCount = 0;
+  const configHash = computeSha256(JSON.stringify(allowlist));
+
+  for (const f of swFindings) {
+    const recStart = performance.now();
+    const initialValidationState = classifyFindingValidationState(f);
+    if (initialValidationState === 'CONFIRMADA') confirmedCount += 1;
+    else if (initialValidationState === 'PROVAVEL') probableCount += 1;
+    else if (initialValidationState === 'FALSO_POSITIVO') fpCount += 1;
+    else inconclusiveCount += 1;
+
+    const recHash = computeSha256(`${runId}|${sw.id}|${f.id}|${initialValidationState}`);
+    const recDurationMs = Math.max(1, Math.round((performance.now() - recStart) * 100) / 100);
+
+    records.push({
+      id: `sec-rec-${recHash.slice(0, 10)}`,
+      sha256: recHash,
+      softwareId: sw.id,
+      softwareName: sw.name,
+      softwareVersion: sw.version,
+      environmentDescriptor: `Análise Estática AST/Taint (${f.detectionMethod || 'AST_ANALYSIS'}) — sem reprodução dinâmica`,
+      configurationHash: configHash,
+      toolId: f.toolId,
+      toolName: f.toolName,
+      toolVersion: f.toolVersion,
+      moduleKey: resolveFindingSecurityModuleKey(f),
+      scenarioExecuted: `[${f.originalRuleId}] Inspeção estrutural estática em ${f.filePath}:${f.lineNumber}`,
+      startedAt: f.collectedAt,
+      completedAt: nowIso,
+      durationMs: recDurationMs,
+      resultStatus: 'EXECUTED_STATIC_ONLY',
+      technicalEvidence: `${f.filePath}:${f.lineNumber} -> ${maskSecretsInText(f.snippet)}`,
+      logs: [
+        `[${nowIso}] Escopo validado (${allowlist[0]})`,
+        `[${nowIso}] Achado estático (${f.cwe || f.originalRuleId}) classificado como ${initialValidationState} (não reproduzido dinamicamente)`,
+      ],
+      severity: f.severity,
+      impactDescription: f.description,
+      reproducibility:
+        initialValidationState === 'CONFIRMADA' ? 'ALTA_DETERMINISTICA' : 'STATIC_ANALYSIS_ONLY',
+      validationState: initialValidationState,
+      reexecutionHistory: [
+        {
+          timestamp: nowIso,
+          actor: 'WinHood Static & Veracity Validator',
+          previousState: 'NAO_TESTADA',
+          newState: initialValidationState,
+          verificationNote:
+            'Regra P0-5: Achado estático classificado como PROVAVEL até execução dinâmica controlada.',
+          evidenceHash: f.evidenceSha256,
+        },
+      ],
+    });
+  }
+
+  return { records, confirmedCount, probableCount, fpCount, inconclusiveCount };
+}
+
 /**
  * Executa os 15 módulos de avaliação comparativa de segurança (A vs. B)
  * aplicando regras estritas de veracidade:
@@ -548,303 +772,96 @@ export function isExposedEntryPointLine(line: string): boolean {
  * - Cobertura de testes é lida apenas de relatórios reais (LCOV/JaCoCo/Cobertura/Istanbul).
  * - Durações são medidas com performance.now() real.
  */
-export function executeSecurityAssessmentSuite(params: {
-  runId: string;
-  softwares: Software[];
-  findings: NormalizedFinding[];
-  scopeAllowlist?: string[];
-  emergencyStopTriggered?: boolean;
-  deterministicTimestamp?: string;
-}): SecurityAssessmentSuiteBundle {
-  const suiteStart = performance.now();
-  const nowIso = params.deterministicTimestamp || new Date().toISOString();
-  const allowlist = params.scopeAllowlist?.length
-    ? params.scopeAllowlist
-    : ['sandbox://local-isolated-worker/*', '127.0.0.1:3000/isolated-bench/*'];
+function computeSoftwareComparisonMetric(params: {
+  sw: Software;
+  filesMap: Record<string, string>;
+  swFindings: NormalizedFinding[];
+  surface: AttackSurfaceProfile;
+  confirmedCount: number;
+  probableCount: number;
+  fpCount: number;
+  inconclusiveCount: number;
+  externalToolsNotInstalledCount: number;
+  swStart: number;
+}): SoftwareSecurityComparisonMetrics {
+  const {
+    sw,
+    filesMap,
+    swFindings,
+    surface,
+    confirmedCount,
+    probableCount,
+    fpCount,
+    inconclusiveCount,
+    externalToolsNotInstalledCount,
+    swStart,
+  } = params;
+  const eligibleFiles = sw.inventory?.eligibleFiles ?? Object.keys(filesMap).length;
+  const parsedCov = CoverageReportParser.parseFromFilesMap(filesMap);
+  const realCoveragePercent =
+    parsedCov.found && parsedCov.lineCoveragePercent !== null
+      ? parsedCov.lineCoveragePercent
+      : null;
 
-  const adaptersCatalog = buildFull21SecurityAdaptersCatalog();
-  const externalToolsNotInstalledCount = adaptersCatalog.filter(
-    (t) => t.status === 'FERRAMENTA NÃO INSTALADA'
-  ).length;
-  const isWindowsHost = os.platform() === 'win32';
+  const comparisonConfidencePercent =
+    eligibleFiles === 0
+      ? 0
+      : Math.max(
+          20,
+          Math.round(
+            (parsedCov.found ? 85 : 55) -
+              inconclusiveCount * 4 -
+              externalToolsNotInstalledCount * 1.5
+          )
+        );
 
-  const sandboxControl: ExecutionSandboxControl = SandboxExecutor.buildControlDescriptor({
-    allowlist,
-    emergencyStopTriggered: params.emergencyStopTriggered,
-    emergencyStopAt: params.emergencyStopTriggered ? nowIso : null,
-    emergencyStopActor: params.emergencyStopTriggered ? 'Operador SecOps' : null,
-  });
+  const rawMaturity =
+    eligibleFiles === 0
+      ? 0
+      : Math.max(
+          0.5,
+          Math.min(
+            5.0,
+            5.0 -
+              confirmedCount * 1.2 -
+              probableCount * 0.65 -
+              (parsedCov.found ? 0 : 0.4)
+          )
+        );
 
-  const attackSurfaces: AttackSurfaceProfile[] = [];
-  const attackPaths: AttackPathChain[] = [];
-  const executionRecords: StandardizedExecutionRecord[] = [];
-  const comparisonMetrics: SoftwareSecurityComparisonMetrics[] = [];
+  return {
+    softwareId: sw.id,
+    softwareName: sw.name,
+    softwareVersion: sw.version,
+    vulnerabilitiesFound: swFindings.length,
+    vulnerabilitiesConfirmed: confirmedCount,
+    vulnerabilitiesProbable: probableCount,
+    falsePositivesCount: fpCount,
+    inconclusiveCount,
+    notTestedCount: externalToolsNotInstalledCount,
+    reproducibilityScore: confirmedCount > 0 ? 4.6 : 0,
+    potentialImpactIndex: surface.surfaceRiskIndex,
+    testCoveragePercent: realCoveragePercent,
+    comparisonConfidencePercent,
+    totalExecutionTimeMs: Math.max(1, Math.round(performance.now() - swStart)),
+    securityFailuresCount: confirmedCount + probableCount,
+    recoveryCapabilityScore: null,
+    performanceUnderStressScore: null,
+    overallSecurityMaturityScore: Math.round(rawMaturity * 100) / 100,
+  };
+}
 
-  for (const sw of params.softwares) {
-    const swStart = performance.now();
-    const filesMap = sw.sourceFilesContent || {};
-    const swFindings = params.findings.filter((f) => f.softwareId === sw.id);
-
-    const exposedEntryPoints: string[] = [];
-    const publicApisAndControllers: string[] = [];
-    const databaseConnectors: string[] = [];
-    const externalProcessInvocations: string[] = [];
-    const networkEndpoints: string[] = [];
-    const privilegedOperations: string[] = [];
-
-    for (const [filePath, content] of Object.entries(filesMap)) {
-      const lines = content.split(/\r?\n/);
-      lines.forEach((line, idx) => {
-        const ln = idx + 1;
-        if (isExposedEntryPointLine(line)) {
-          exposedEntryPoints.push(`${filePath}:${ln}`);
-        }
-        if (/controller|router|endpoint|handle|Controller/i.test(filePath + ' ' + line)) {
-          publicApisAndControllers.push(`${filePath}:${ln}`);
-        }
-        if (/SELECT\s+|CREATE\s+TABLE|sqlite3|preparedStore|memoryStore/i.test(line)) {
-          databaseConnectors.push(`${filePath}:${ln}`);
-        }
-        if (/execSync|spawn|child_process|os\.system|Runtime\.getRuntime/i.test(line)) {
-          externalProcessInvocations.push(`${filePath}:${ln}`);
-          privilegedOperations.push(`Invocação de Shell/Processo em ${filePath}:${ln}`);
-        }
-        const urlMatch = line.match(/https?:\/\/[^\s'"]+/i);
-        if (urlMatch) {
-          networkEndpoints.push(urlMatch[0]);
-        }
-      });
-    }
-
-    const surfaceRiskIndex = Math.min(
-      10,
-      Math.round(
-        (exposedEntryPoints.length * 0.35 +
-          externalProcessInvocations.length * 2.8 +
-          swFindings.filter((f) => f.severity === 'BLOCKER' || f.severity === 'CRITICAL').length * 1.6) *
-          10
-      ) / 10
-    );
-
-    attackSurfaces.push({
-      softwareId: sw.id,
-      softwareName: sw.name,
-      exposedEntryPoints: exposedEntryPoints.slice(0, 12),
-      publicApisAndControllers: publicApisAndControllers.slice(0, 8),
-      databaseConnectors: databaseConnectors.slice(0, 8),
-      externalProcessInvocations,
-      networkEndpoints,
-      privilegedOperations,
-      surfaceRiskIndex,
-    });
-
-    // Construir Attack Paths exclusivamente a partir dos fluxos reais de Taint/AST detectados nos achados
-    for (const f of swFindings) {
-      if (f.executionFlows && f.executionFlows.length >= 2) {
-        const chainHash = computeSha256(`${params.runId}|${sw.id}|${f.id}|ATTACK_PATH`);
-        attackPaths.push({
-          id: `path-${chainHash.slice(0, 10)}`,
-          softwareId: sw.id,
-          softwareName: sw.name,
-          title: f.title,
-          severity: f.severity === 'BLOCKER' ? 'CRITICAL' : f.severity,
-          validationState: 'PROVAVEL', // Achado estático/taint não reproduzido dinamicamente é PROVAVEL
-          reproducibilityEase: f.confidence === 'HIGH' ? 'ALTA' : 'MEDIA',
-          potentialImpact: f.description,
-          nodes: f.executionFlows.map((step, idx) => ({
-            stepOrder: idx + 1,
-            layer:
-              step.nodeType === 'SOURCE'
-                ? 'ENTRY_POINT'
-                : step.nodeType === 'SINK'
-                  ? 'PERSISTENCE_OS_SINK'
-                  : 'CONTROLLER_UI',
-            component: step.symbolName,
-            filePath: step.filePath,
-            lineNumber: step.lineNumber,
-            weaknessCwe: f.cwe || f.originalRuleId,
-            evidenceSnippet: maskSecretsInText(step.snippet || step.codeSnippet || ''),
-          })),
-          mitigationControl: f.remediation,
-          evidenceSha256: chainHash,
-        });
-      } else if (f.category === 'SECRETS' || f.cwe === 'CWE-798') {
-        const chainHash = computeSha256(`${params.runId}|${sw.id}|${f.id}|SECRET_PATH`);
-        attackPaths.push({
-          id: `path-${chainHash.slice(0, 10)}`,
-          softwareId: sw.id,
-          softwareName: sw.name,
-          title: f.title,
-          severity: 'HIGH',
-          validationState: 'PROVAVEL',
-          reproducibilityEase: 'ALTA',
-          potentialImpact: f.description,
-          nodes: [
-            {
-              stepOrder: 1,
-              layer: 'SERVICE_DOMAIN',
-              component: f.originalRuleId,
-              filePath: f.filePath,
-              lineNumber: f.lineNumber,
-              weaknessCwe: f.cwe || 'CWE-798',
-              evidenceSnippet: maskSecretsInText(f.snippet),
-            },
-          ],
-          mitigationControl: f.remediation,
-          evidenceSha256: chainHash,
-        });
-      }
-    }
-
-    // Regra 5: Achado estático NUNCA é classificado como vulnerabilidade reproduzida ("CONFIRMADA") sem execução dinâmica real
-    let confirmedCount = 0;
-    let probableCount = 0;
-    let fpCount = 0;
-    let inconclusiveCount = 0;
-
-    for (const f of swFindings) {
-      const recStart = performance.now();
-      const isExempted =
-        f.validationStatus === 'FALSE_POSITIVE_REVIEWED' ||
-        f.validationStatus === 'ACCEPTED' ||
-        f.lifecycleState === 'FALSE_POSITIVE';
-
-      const initialValidationState: VulnerabilityValidationState = isExempted
-        ? 'FALSO_POSITIVO'
-        : f.detectionMethod === 'RUNTIME_EXECUTION' || f.originType === 'RUNTIME_REPRODUCED'
-          ? 'CONFIRMADA'
-          : f.confidence === 'HIGH'
-            ? 'PROVAVEL'
-            : 'INCONCLUSIVA';
-
-      if (initialValidationState === 'CONFIRMADA') confirmedCount += 1;
-      else if (initialValidationState === 'PROVAVEL') probableCount += 1;
-      else if (initialValidationState === 'FALSO_POSITIVO') fpCount += 1;
-      else inconclusiveCount += 1;
-
-      const recHash = computeSha256(
-        `${params.runId}|${sw.id}|${f.id}|${initialValidationState}`
-      );
-      const recDurationMs = Math.max(1, Math.round((performance.now() - recStart) * 100) / 100);
-
-      executionRecords.push({
-        id: `sec-rec-${recHash.slice(0, 10)}`,
-        sha256: recHash,
-        softwareId: sw.id,
-        softwareName: sw.name,
-        softwareVersion: sw.version,
-        environmentDescriptor: `Análise Estática AST/Taint (${f.detectionMethod || 'AST_ANALYSIS'}) — sem reprodução dinâmica`,
-        configurationHash: computeSha256(JSON.stringify(allowlist)),
-        toolId: f.toolId,
-        toolName: f.toolName,
-        toolVersion: f.toolVersion,
-        moduleKey:
-          f.category === 'SECRETS' || f.originalRuleId.includes('crypto')
-            ? 'CRYPTOGRAPHY_ASSESSMENT'
-            : f.category === 'SCA'
-              ? 'DEPENDENCY_SUPPLY_CHAIN'
-              : f.category === 'DATABASE'
-                ? 'DATABASE_SECURITY_ASSESSMENT'
-                : 'VULNERABILITY_VALIDATION',
-        scenarioExecuted: `[${f.originalRuleId}] Inspeção estrutural estática em ${f.filePath}:${f.lineNumber}`,
-        startedAt: f.collectedAt,
-        completedAt: nowIso,
-        durationMs: recDurationMs,
-        resultStatus: 'EXECUTED_STATIC_ONLY',
-        technicalEvidence: `${f.filePath}:${f.lineNumber} -> ${maskSecretsInText(f.snippet)}`,
-        logs: [
-          `[${nowIso}] Escopo validado (${allowlist[0]})`,
-          `[${nowIso}] Achado estático (${f.cwe || f.originalRuleId}) classificado como ${initialValidationState} (não reproduzido dinamicamente)`,
-        ],
-        severity: f.severity,
-        impactDescription: f.description,
-        reproducibility:
-          initialValidationState === 'CONFIRMADA'
-            ? 'ALTA_DETERMINISTICA'
-            : 'STATIC_ANALYSIS_ONLY',
-        validationState: initialValidationState,
-        reexecutionHistory: [
-          {
-            timestamp: nowIso,
-            actor: 'WinHood Static & Veracity Validator',
-            previousState: 'NAO_TESTADA',
-            newState: initialValidationState,
-            verificationNote:
-              'Regra P0-5: Achado estático classificado como PROVAVEL até execução dinâmica controlada.',
-            evidenceHash: f.evidenceSha256,
-          },
-        ],
-      });
-    }
-
-    const eligibleFiles =
-      sw.inventory?.eligibleFiles ?? Object.keys(sw.sourceFilesContent || {}).length;
-    const parsedCov = CoverageReportParser.parseFromFilesMap(filesMap);
-    const realCoveragePercent =
-      parsedCov.found && parsedCov.lineCoveragePercent !== null
-        ? parsedCov.lineCoveragePercent
-        : null;
-
-    const comparisonConfidencePercent =
-      eligibleFiles === 0
-        ? 0
-        : Math.max(
-            20,
-            Math.round(
-              (parsedCov.found ? 85 : 55) -
-                inconclusiveCount * 4 -
-                externalToolsNotInstalledCount * 1.5
-            )
-          );
-
-    // Recovery & Stress capabilities are NOT measured without real dynamic stress/failover execution
-    const recoveryCapabilityScore: number | null = null;
-    const performanceUnderStressScore: number | null = null;
-
-    const rawMaturity =
-      eligibleFiles === 0
-        ? 0
-        : Math.max(
-            0.5,
-            Math.min(
-              5.0,
-              5.0 -
-                confirmedCount * 1.2 -
-                probableCount * 0.65 -
-                (parsedCov.found ? 0 : 0.4)
-            )
-          );
-
-    const swElapsedMs = Math.max(1, Math.round(performance.now() - swStart));
-
-    comparisonMetrics.push({
-      softwareId: sw.id,
-      softwareName: sw.name,
-      softwareVersion: sw.version,
-      vulnerabilitiesFound: swFindings.length,
-      vulnerabilitiesConfirmed: confirmedCount,
-      vulnerabilitiesProbable: probableCount,
-      falsePositivesCount: fpCount,
-      inconclusiveCount,
-      notTestedCount: externalToolsNotInstalledCount,
-      reproducibilityScore: confirmedCount > 0 ? 4.6 : 0, // 0 quando nenhuma vulnerabilidade foi reproduzida dinamicamente
-      potentialImpactIndex: surfaceRiskIndex,
-      testCoveragePercent: realCoveragePercent,
-      comparisonConfidencePercent,
-      totalExecutionTimeMs: swElapsedMs,
-      securityFailuresCount: confirmedCount + probableCount,
-      recoveryCapabilityScore,
-      performanceUnderStressScore,
-      overallSecurityMaturityScore: Math.round(rawMaturity * 100) / 100,
-    });
-  }
-
+function buildSecurityModulesCatalog(params: {
+  adaptersCatalog: ReturnType<typeof buildFull21SecurityAdaptersCatalog>;
+  hasSoftwares: boolean;
+  isWindowsHost: boolean;
+}): SecurityAssessmentSuiteBundle['modulesCatalog'] {
+  const { adaptersCatalog, hasSoftwares, isWindowsHost } = params;
   const zapReady = adaptersCatalog.some((a) => a.id === 'owasp-zap' && a.status === 'OPERATIONAL');
   const pwReady = adaptersCatalog.some((a) => a.id === 'playwright-e2e' && a.status === 'OPERATIONAL');
   const newmanReady = adaptersCatalog.some((a) => a.id === 'postman-newman' && a.status === 'OPERATIONAL');
-  const hasSoftwares = params.softwares.length > 0;
   const staticCoveragePct = hasSoftwares ? 100 : null;
-  const staticExecState = hasSoftwares ? 'EXECUTED_STATIC' as const : 'NOT_EXECUTED' as const;
+  const staticExecState = hasSoftwares ? ('EXECUTED_STATIC' as const) : ('NOT_EXECUTED' as const);
 
   type SuiteModuleEntry = SecurityAssessmentSuiteBundle['modulesCatalog'][number];
   const makeOperationalModule = (
@@ -887,7 +904,7 @@ export function executeSecurityAssessmentSuite(params: {
     ...(cfg.limitations ? { limitations: cfg.limitations } : {}),
   });
 
-  const modulesCatalog: SecurityAssessmentSuiteBundle['modulesCatalog'] = [
+  return [
     makeOperationalModule('SECURITY_ASSESSMENT', '01. Security Assessment'),
     makeExternalModule('AUTOMATED_PENTEST', '02. Automated Pentest (DAST Externo)', {
       ready: zapReady,
@@ -940,6 +957,74 @@ export function executeSecurityAssessmentSuite(params: {
     ),
     makeOperationalModule('SECURITY_BENCHMARK_COMPARISON', '15. Security Benchmark Comparison'),
   ];
+}
+
+export function executeSecurityAssessmentSuite(params: {
+  runId: string;
+  softwares: Software[];
+  findings: NormalizedFinding[];
+  scopeAllowlist?: string[];
+  emergencyStopTriggered?: boolean;
+  deterministicTimestamp?: string;
+}): SecurityAssessmentSuiteBundle {
+  const suiteStart = performance.now();
+  const nowIso = params.deterministicTimestamp || new Date().toISOString();
+  const allowlist = params.scopeAllowlist?.length
+    ? params.scopeAllowlist
+    : ['sandbox://local-isolated-worker/*', '127.0.0.1:3000/isolated-bench/*'];
+
+  const adaptersCatalog = buildFull21SecurityAdaptersCatalog();
+  const externalToolsNotInstalledCount = adaptersCatalog.filter(
+    (t) => t.status === 'FERRAMENTA NÃO INSTALADA'
+  ).length;
+  const isWindowsHost = os.platform() === 'win32';
+
+  const sandboxControl: ExecutionSandboxControl = SandboxExecutor.buildControlDescriptor({
+    allowlist,
+    emergencyStopTriggered: params.emergencyStopTriggered,
+    emergencyStopAt: params.emergencyStopTriggered ? nowIso : null,
+    emergencyStopActor: params.emergencyStopTriggered ? 'Operador SecOps' : null,
+  });
+
+  const attackSurfaces: AttackSurfaceProfile[] = [];
+  const attackPaths: AttackPathChain[] = [];
+  const executionRecords: StandardizedExecutionRecord[] = [];
+  const comparisonMetrics: SoftwareSecurityComparisonMetrics[] = [];
+
+  for (const sw of params.softwares) {
+    const swStart = performance.now();
+    const filesMap = sw.sourceFilesContent || {};
+    const swFindings = params.findings.filter((f) => f.softwareId === sw.id);
+
+    const surface = scanSoftwareAttackSurface(sw, filesMap, swFindings);
+    attackSurfaces.push(surface);
+    attackPaths.push(...collectSoftwareAttackPaths(params.runId, sw, swFindings));
+
+    const { records, confirmedCount, probableCount, fpCount, inconclusiveCount } =
+      buildSoftwareSecurityRecords({ runId: params.runId, sw, swFindings, allowlist, nowIso });
+    executionRecords.push(...records);
+
+    comparisonMetrics.push(
+      computeSoftwareComparisonMetric({
+        sw,
+        filesMap,
+        swFindings,
+        surface,
+        confirmedCount,
+        probableCount,
+        fpCount,
+        inconclusiveCount,
+        externalToolsNotInstalledCount,
+        swStart,
+      })
+    );
+  }
+
+  const modulesCatalog = buildSecurityModulesCatalog({
+    adaptersCatalog,
+    hasSoftwares: params.softwares.length > 0,
+    isWindowsHost,
+  });
 
   // Keep reference to suiteStart to ensure measurement consistency
   void suiteStart;

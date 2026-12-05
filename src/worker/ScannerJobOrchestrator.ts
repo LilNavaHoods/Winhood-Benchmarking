@@ -318,6 +318,35 @@ export class ScannerJobOrchestrator {
     this.loadPersistedJobsAndRecover();
   }
 
+  private recoverSinglePersistedJob(job: ScannerJobRecord): boolean {
+    let mutated = false;
+    if (Array.isArray(job.results)) {
+      for (const r of job.results) {
+        if (r && 'normalizedPayload' in r && r.normalizedPayload !== undefined) {
+          const existing = this.encryptedPayloadsCache.get(job.jobId) || {};
+          existing[r.toolId] = r.normalizedPayload;
+          this.encryptedPayloadsCache.set(job.jobId, existing);
+          delete r.normalizedPayload;
+          mutated = true;
+        }
+      }
+    }
+    if (job.state === 'RUNNING' || job.state === 'QUEUED' || job.state === 'CANCELLING') {
+      job.state = 'FAILED';
+      job.analysisVerdict = 'FAILED';
+      job.recoveredFromInterruption = true;
+      job.completedAt = new Date().toISOString();
+      job.errorMessage =
+        'JOB_INTERRUPTED_ON_RESTART: Execução interrompida por reinicialização do serviço; payload em memória não persistido em texto puro. Reenvie o job se necessário.';
+      mutated = true;
+    }
+    if (!job.analysisVerdict) {
+      job.analysisVerdict = computeAnalysisVerdict(job.state, job.results || []);
+    }
+    this.jobs.set(job.jobId, job);
+    return mutated;
+  }
+
   private loadPersistedJobsAndRecover(): void {
     if (!this.storePath || !fs.existsSync(this.storePath)) return;
     try {
@@ -327,31 +356,9 @@ export class ScannerJobOrchestrator {
       let mutated = false;
       for (const job of parsed.jobs) {
         if (!job?.jobId) continue;
-        // Strip any legacy plaintext normalizedPayload discovered from older versions
-        if (Array.isArray(job.results)) {
-          for (const r of job.results) {
-            if (r && 'normalizedPayload' in r && r.normalizedPayload !== undefined) {
-              const existing = this.encryptedPayloadsCache.get(job.jobId) || {};
-              existing[r.toolId] = r.normalizedPayload;
-              this.encryptedPayloadsCache.set(job.jobId, existing);
-              delete r.normalizedPayload;
-              mutated = true;
-            }
-          }
-        }
-        if (job.state === 'RUNNING' || job.state === 'QUEUED' || job.state === 'CANCELLING') {
-          job.state = 'FAILED';
-          job.analysisVerdict = 'FAILED';
-          job.recoveredFromInterruption = true;
-          job.completedAt = new Date().toISOString();
-          job.errorMessage =
-            'JOB_INTERRUPTED_ON_RESTART: Execução interrompida por reinicialização do serviço; payload em memória não persistido em texto puro. Reenvie o job se necessário.';
+        if (this.recoverSinglePersistedJob(job)) {
           mutated = true;
         }
-        if (!job.analysisVerdict) {
-          job.analysisVerdict = computeAnalysisVerdict(job.state, job.results || []);
-        }
-        this.jobs.set(job.jobId, job);
       }
       if (mutated) {
         this.persistJobs();
@@ -782,6 +789,47 @@ export class ScannerJobOrchestrator {
     }
   }
 
+  private finalizeSuccessfulJobExecution(
+    job: ScannerJobRecord,
+    results: ScannerToolJobOutput[],
+    startMs: number
+  ): void {
+    const payloadMap: Record<string, unknown> = {};
+    let hasPayloads = false;
+    const sanitizedResults: ScannerToolJobOutput[] = [];
+    for (const r of results) {
+      if (r.normalizedPayload !== undefined) {
+        payloadMap[r.toolId] = r.normalizedPayload;
+        hasPayloads = true;
+      }
+      sanitizedResults.push(sanitizeToolOutputForPlaintextMetadata(r));
+    }
+    if (hasPayloads) {
+      this.encryptedPayloadsCache.set(job.jobId, payloadMap);
+      job.encryptedPayloadRef = SCANNER_JOB_PAYLOADS_FILENAME;
+    }
+
+    job.results = sanitizedResults;
+    job.outputSha256 = sha256Json(results);
+    job.completedAt = new Date().toISOString();
+    job.durationMs = Math.max(1, Math.round(performance.now() - startMs));
+
+    const allBlocked = results.length > 0 && results.every((r) => r.state === 'BLOCKED');
+    const allCancelled = results.length > 0 && results.every((r) => r.state === 'CANCELLED');
+    const allTimedOut = results.length > 0 && results.every((r) => r.state === 'TIMED_OUT');
+    if (allCancelled) {
+      job.state = 'CANCELLED';
+    } else if (allTimedOut) {
+      job.state = 'TIMED_OUT';
+    } else if (allBlocked) {
+      job.state = 'BLOCKED';
+    } else {
+      job.state = 'COMPLETED';
+    }
+    job.analysisVerdict = computeAnalysisVerdict(job.state, sanitizedResults);
+    job.errorMessage = null;
+  }
+
   private async executeSingleJob(job: ScannerJobRecord): Promise<void> {
     const startMs = performance.now();
     job.state = 'RUNNING';
@@ -855,41 +903,7 @@ export class ScannerJobOrchestrator {
           return;
         }
 
-        // Separate confidential normalizedPayload into encrypted-at-rest cache
-        const payloadMap: Record<string, unknown> = {};
-        let hasPayloads = false;
-        const sanitizedResults: ScannerToolJobOutput[] = [];
-        for (const r of results) {
-          if (r.normalizedPayload !== undefined) {
-            payloadMap[r.toolId] = r.normalizedPayload;
-            hasPayloads = true;
-          }
-          sanitizedResults.push(sanitizeToolOutputForPlaintextMetadata(r));
-        }
-        if (hasPayloads) {
-          this.encryptedPayloadsCache.set(job.jobId, payloadMap);
-          job.encryptedPayloadRef = SCANNER_JOB_PAYLOADS_FILENAME;
-        }
-
-        job.results = sanitizedResults;
-        job.outputSha256 = sha256Json(results);
-        job.completedAt = new Date().toISOString();
-        job.durationMs = Math.max(1, Math.round(performance.now() - startMs));
-
-        const allBlocked = results.length > 0 && results.every((r) => r.state === 'BLOCKED');
-        const allCancelled = results.length > 0 && results.every((r) => r.state === 'CANCELLED');
-        const allTimedOut = results.length > 0 && results.every((r) => r.state === 'TIMED_OUT');
-        if (allCancelled) {
-          job.state = 'CANCELLED';
-        } else if (allTimedOut) {
-          job.state = 'TIMED_OUT';
-        } else if (allBlocked) {
-          job.state = 'BLOCKED';
-        } else {
-          job.state = 'COMPLETED';
-        }
-        job.analysisVerdict = computeAnalysisVerdict(job.state, sanitizedResults);
-        job.errorMessage = null;
+        this.finalizeSuccessfulJobExecution(job, results, startMs);
         return;
       } catch (err: unknown) {
         clearTimeout(timeoutHandle);

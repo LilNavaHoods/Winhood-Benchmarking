@@ -14,7 +14,10 @@ export type CoverageDomainId =
   | 'src/reports/'
   | 'src/components/'
   | 'src/desktop/'
-  | 'packages/vscode-extension/';
+  | 'packages/vscode-extension/'
+  | 'src/server/'
+  | 'src/worker/'
+  | 'cli/';
 
 export interface CoverageDomainDescriptor {
   id: CoverageDomainId;
@@ -253,7 +256,39 @@ export const OFFICIAL_13_COVERAGE_DOMAINS: readonly CoverageDomainDescriptor[] =
       ],
     }
   ),
+  createCoverageDomain(
+    'src/server/',
+    'Servidor HTTP/API, Middlewares de Segurança e Routers de Domínio',
+    'Roteadores Express modularizados por domínio, contexto de servidor tipado, extração segura de arquivos ZIP e middlewares de proteção HTTP/API.',
+    'Testes de integração de rotas HTTP, validação de contratos de API, proteção anti-ZipSlip e autenticação.',
+    'CORE_SECURITY_ENGINE',
+    {
+      thresholds: [75, 75, 65, 75],
+    }
+  ),
+  createCoverageDomain(
+    'src/worker/',
+    'Orquestrador Isolado de Scanners Reais (Scanner Worker)',
+    'Execução em container/processo dedicado dos 8 motores reais de mercado (Ruff, Bandit, Semgrep, Gitleaks, ESLint, Syft, Grype, OSV-Scanner) com autenticação HMAC-SHA256.',
+    'Testes de integração do ScannerJobOrchestrator e scannerWorkerServer com validação de assinatura HMAC e normalização.',
+    'CORE_SECURITY_ENGINE',
+    {
+      thresholds: [75, 75, 65, 75],
+    }
+  ),
+  createCoverageDomain(
+    'cli/',
+    'CLI Oficial WinHood e Integração CI/CD (GitHub Action)',
+    'Execução standalone e em pipeline CI/CD com suporte a scanner-worker remoto, ingestão LCOV/JaCoCo/Cobertura/Istanbul, filtro New Code (Clean as You Code) e publicação no servidor local.',
+    'Testes de integração da CLI exercitando Quality Gates, SARIF 2.1.0, cobertura, diff New Code e publicação HTTP.',
+    'INTEGRATION_AND_UI',
+    {
+      thresholds: [75, 75, 65, 75],
+    }
+  ),
 ];
+
+export const OFFICIAL_16_COVERAGE_DOMAINS = OFFICIAL_13_COVERAGE_DOMAINS;
 
 export function scanOfficial13DomainsInventory(rootDir = process.cwd()): DomainInventoryFileScan[] {
   return OFFICIAL_13_COVERAGE_DOMAINS.map((descriptor) => {
@@ -307,6 +342,54 @@ export function scanOfficial13DomainsInventory(rootDir = process.cwd()): DomainI
   });
 }
 
+function resolveIngestionStatus(
+  eligibleFilesCount: number,
+  failedIngestionFilesCount: number,
+  ingestedFilesCount: number
+): SeparatedIngestionCoverageMetric['status'] {
+  if (eligibleFilesCount === 0) return 'NOT_INGESTED';
+  if (failedIngestionFilesCount > 0 && ingestedFilesCount === 0) return 'FAILED';
+  return ingestedFilesCount >= eligibleFilesCount ? 'COMPLETE' : 'PARTIAL';
+}
+
+function resolveAnalysisStatus(
+  eligibleFilesCount: number,
+  analyzedFilesCount: number,
+  failedParseFilesCount: number,
+  partialRecoveryFilesCount: number
+): SeparatedAnalysisCoverageMetric['status'] {
+  if (eligibleFilesCount === 0 || analyzedFilesCount === 0) {
+    return failedParseFilesCount > 0 ? 'FAILED' : 'NOT_ANALYZED';
+  }
+  if (
+    analyzedFilesCount >= eligibleFilesCount &&
+    failedParseFilesCount === 0 &&
+    partialRecoveryFilesCount === 0
+  ) {
+    return 'COMPLETE';
+  }
+  return 'PARTIAL';
+}
+
+function buildSeparatedTestCoverageBlock(
+  testCoverage: Partial<SeparatedTestCoverageMetric> | null | undefined,
+  eligibleFilesCount: number
+): SeparatedTestCoverageMetric {
+  const emptyCount = { total: 0, covered: 0, pct: null };
+  return {
+    indicatorType: 'TEST_COVERAGE',
+    methodology: 'V8_SOURCEMAP_CONVENTIONAL',
+    sourceMapValidated: testCoverage?.sourceMapValidated ?? false,
+    instrumentedFilesCount: testCoverage?.instrumentedFilesCount ?? 0,
+    uninstrumentedFilesCount: testCoverage?.uninstrumentedFilesCount ?? eligibleFilesCount,
+    uninstrumentedFiles: testCoverage?.uninstrumentedFiles ?? [],
+    statements: testCoverage?.statements ?? emptyCount,
+    lines: testCoverage?.lines ?? emptyCount,
+    functions: testCoverage?.functions ?? emptyCount,
+    branches: testCoverage?.branches ?? emptyCount,
+  };
+}
+
 export function computeThreeWaySeparatedCoverage(params: {
   testCoverage?: Partial<SeparatedTestCoverageMetric> | null;
   discoveredFilesCount: number;
@@ -351,39 +434,10 @@ export function computeThreeWaySeparatedCoverage(params: {
       ? Math.min(100, Math.round((fullAstFilesCount / analyzedFilesCount) * 1000) / 10)
       : null;
 
-  const ingestionStatus: SeparatedIngestionCoverageMetric['status'] =
-    eligibleFilesCount === 0
-      ? 'NOT_INGESTED'
-      : failedIngestionFilesCount > 0 && ingestedFilesCount === 0
-        ? 'FAILED'
-        : ingestedFilesCount >= eligibleFilesCount
-          ? 'COMPLETE'
-          : 'PARTIAL';
-
-  const analysisStatus: SeparatedAnalysisCoverageMetric['status'] =
-    eligibleFilesCount === 0 || analyzedFilesCount === 0
-      ? failedParseFilesCount > 0
-        ? 'FAILED'
-        : 'NOT_ANALYZED'
-      : analyzedFilesCount >= eligibleFilesCount && failedParseFilesCount === 0 && partialRecoveryFilesCount === 0
-        ? 'COMPLETE'
-        : 'PARTIAL';
-
   return {
     separatedIndicatorsNote:
       'Indicadores estritamente independentes: (A) testCoverage mede execução em testes automatizados; (B) ingestionCoverage mede arquivos elegíveis recebidos/ingeridos; (C) analysisCoverage mede arquivos efetivamente interpretados pelo motor analítico.',
-    testCoverage: {
-      indicatorType: 'TEST_COVERAGE',
-      methodology: 'V8_SOURCEMAP_CONVENTIONAL',
-      sourceMapValidated: testCoverage?.sourceMapValidated ?? false,
-      instrumentedFilesCount: testCoverage?.instrumentedFilesCount ?? 0,
-      uninstrumentedFilesCount: testCoverage?.uninstrumentedFilesCount ?? eligibleFilesCount,
-      uninstrumentedFiles: testCoverage?.uninstrumentedFiles ?? [],
-      statements: testCoverage?.statements ?? { total: 0, covered: 0, pct: null },
-      lines: testCoverage?.lines ?? { total: 0, covered: 0, pct: null },
-      functions: testCoverage?.functions ?? { total: 0, covered: 0, pct: null },
-      branches: testCoverage?.branches ?? { total: 0, covered: 0, pct: null },
-    },
+    testCoverage: buildSeparatedTestCoverageBlock(testCoverage, eligibleFilesCount),
     ingestionCoverage: {
       indicatorType: 'INGESTION_COVERAGE',
       discoveredFilesCount,
@@ -392,7 +446,7 @@ export function computeThreeWaySeparatedCoverage(params: {
       excludedFilesCount,
       failedIngestionFilesCount,
       ingestionCoveragePct: ingestionPct,
-      status: ingestionStatus,
+      status: resolveIngestionStatus(eligibleFilesCount, failedIngestionFilesCount, ingestedFilesCount),
     },
     analysisCoverage: {
       indicatorType: 'ANALYSIS_COVERAGE',
@@ -405,7 +459,12 @@ export function computeThreeWaySeparatedCoverage(params: {
       unsupportedFilesCount,
       analysisCoveragePct: analysisPct,
       fullAstRatioPct,
-      status: analysisStatus,
+      status: resolveAnalysisStatus(
+        eligibleFilesCount,
+        analyzedFilesCount,
+        failedParseFilesCount,
+        partialRecoveryFilesCount
+      ),
     },
   };
 }

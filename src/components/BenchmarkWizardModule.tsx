@@ -406,9 +406,9 @@ export const BenchmarkWizardModule: React.FC<BenchmarkWizardModuleProps> = ({
       });
 
       const rawText = await res.text();
-      let payload: any = {};
+      let payload: { error?: string; message?: string; run?: { id?: string } } = {};
       try {
-        payload = rawText ? JSON.parse(rawText) : {};
+        payload = rawText ? (JSON.parse(rawText) as typeof payload) : {};
       } catch {
         payload = { error: rawText || `Erro HTTP ${res.status}` };
       }
@@ -506,7 +506,7 @@ export const BenchmarkWizardModule: React.FC<BenchmarkWizardModuleProps> = ({
             <button
               key={item.num}
               type="button"
-              onClick={() => setStep(item.num as any)}
+              onClick={() => setStep(item.num as 1 | 2 | 3 | 4 | 5)}
               className={`text-left p-3.5 rounded-lg border transition-colors cursor-pointer ${
                 active
                   ? 'border-[#31d6c4] bg-[#31d6c4]/10'
@@ -1651,7 +1651,7 @@ export const BenchmarkWizardModule: React.FC<BenchmarkWizardModuleProps> = ({
           <button
             type="button"
             disabled={step === 1}
-            onClick={() => setStep((s) => Math.max(1, s - 1) as any)}
+            onClick={() => setStep((s) => Math.max(1, s - 1) as 1 | 2 | 3 | 4 | 5)}
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-medium border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 disabled:opacity-40 cursor-pointer"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
@@ -1661,7 +1661,7 @@ export const BenchmarkWizardModule: React.FC<BenchmarkWizardModuleProps> = ({
           {step < 5 && (
             <button
               type="button"
-              onClick={() => setStep((s) => Math.min(5, s + 1) as any)}
+              onClick={() => setStep((s) => Math.min(5, s + 1) as 1 | 2 | 3 | 4 | 5)}
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold bg-[#31d6c4] text-slate-950 hover:bg-[#28bfb0] cursor-pointer"
             >
               Próxima Etapa

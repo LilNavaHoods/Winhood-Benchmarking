@@ -58,6 +58,141 @@ export function computeCanonicalEvidenceHash(
   return sha256Hex(canonicalPayload);
 }
 
+interface EvidenceChainCursor {
+  evidenceChain: EvidenceRecord[];
+  previousHash: string;
+  immutableIndex: number;
+}
+
+function pushChainedEvidenceRecord(
+  cursor: EvidenceChainCursor,
+  baseWithoutChain: Omit<EvidenceRecord, 'sha256' | 'immutableIndex' | 'previousRecordSha256'>
+): void {
+  const baseRecord: Omit<EvidenceRecord, 'sha256'> = {
+    ...baseWithoutChain,
+    immutableIndex: cursor.immutableIndex,
+    previousRecordSha256: cursor.previousHash,
+  };
+  const recordHash = computeCanonicalEvidenceHash(baseRecord, cursor.previousHash);
+  cursor.evidenceChain.push({ ...baseRecord, sha256: recordHash });
+  cursor.previousHash = recordHash;
+  cursor.immutableIndex += 1;
+}
+
+function buildVeracityEvidenceBase(
+  vr: VeracityCheckResult,
+  sw: Software | undefined,
+  runId: string,
+  immutableIndex: number,
+  responsibleActor: string,
+  deterministicTimestamp?: string
+): Omit<EvidenceRecord, 'sha256' | 'immutableIndex' | 'previousRecordSha256'> {
+  return {
+    id: `ev-veracity-${runId}-${vr.softwareId}-${immutableIndex}`,
+    runId,
+    softwareId: vr.softwareId,
+    softwareName: vr.softwareName,
+    version: sw?.version || 'unknown',
+    commitHash: sw?.commitHash || 'NOT_DECLARED',
+    sourceHash: sw?.packageSha256 || 'UNVERIFIED',
+    criterionId: 'VERACITY-19-CHECKS',
+    evidenceType: 'VERACITY_ATTESTATION',
+    origin: sw?.dataOrigin || 'USER_SOURCE',
+    responsibleActor,
+    category: 'VERACITY_AUDIT',
+    toolName: 'WinHood Veracity & Provenance Auditor',
+    toolVersion: '4.4.0',
+    timestamp: deterministicTimestamp || vr.auditedAt,
+    resultSummary: `Classificação=${vr.overallClassification} | Cobertura=${vr.overallCoveragePercent}% | Elegível=${vr.checks.eligibleForScoring}`,
+    severity: vr.checks.eligibleForScoring ? 'INFO' : 'HIGH',
+    fileOrComponent: 'SOURCE_MANIFEST',
+    validationStatus: vr.overallClassification,
+    rawPayloadPreview: JSON.stringify({
+      overallClassification: vr.overallClassification,
+      eligibleForScoring: vr.checks.eligibleForScoring,
+      warnings: vr.warnings,
+      blockingReasons: vr.blockingReasons,
+    }),
+  };
+}
+
+function resolveToolExecutionStatus(exec: ToolExecutionRecord): string {
+  if (exec.executionStatus) return exec.executionStatus;
+  if (exec.exitCode === 0) return 'MEASURED';
+  return exec.exitCode === null ? 'NOT_MEASURED' : 'FAILED';
+}
+
+function buildToolExecutionEvidenceBase(
+  exec: ToolExecutionRecord,
+  sw: Software | undefined,
+  runId: string,
+  immutableIndex: number,
+  responsibleActor: string,
+  deterministicTimestamp?: string
+): Omit<EvidenceRecord, 'sha256' | 'immutableIndex' | 'previousRecordSha256'> {
+  const resolvedExecStatus = resolveToolExecutionStatus(exec);
+  const execMethod = exec.executionMethod || 'NATIVE_AST_ENGINE';
+  const rawHashPrefix = (exec.rawOutputSha256 || '').slice(0, 16);
+  return {
+    id: `ev-exec-${runId}-${exec.id}-${immutableIndex}`,
+    runId,
+    softwareId: exec.softwareId,
+    softwareName: sw?.name || exec.softwareId,
+    version: sw?.version || 'unknown',
+    commitHash: exec.commitHash || sw?.commitHash || 'NOT_DECLARED',
+    sourceHash: exec.sourceHash || sw?.packageSha256 || 'UNVERIFIED',
+    criterionId: `TOOL-${exec.toolId}`,
+    evidenceType: 'TOOL_RAW_OUTPUT',
+    origin: execMethod,
+    responsibleActor,
+    category: exec.canonicalFormat,
+    toolName: exec.toolName,
+    toolVersion: exec.toolVersion,
+    timestamp: deterministicTimestamp || exec.completedAt,
+    resultSummary: `Status=${exec.veracityStatus} | ExecStatus=${resolvedExecStatus} | Método=${execMethod} | Arquivos=${exec.analyzedFilesCount}/${exec.eligibleFilesCount} | Exit=${exec.exitCode} | RawOutputSHA256=${rawHashPrefix}`,
+    severity: exec.veracityStatus === 'SUCCESS_VALIDATED' ? 'INFO' : 'LOW',
+    fileOrComponent: exec.workingDirectory || sw?.inventory?.isolatedStoragePath || 'workspace',
+    validationStatus: exec.veracityStatus,
+    rawPayloadPreview: (exec.stdout || exec.logs.join(' | ')).slice(0, 400),
+  };
+}
+
+function buildFindingEvidenceBase(
+  f: NormalizedFinding,
+  sw: Software | undefined,
+  runId: string,
+  immutableIndex: number,
+  responsibleActor: string,
+  deterministicTimestamp?: string
+): Omit<EvidenceRecord, 'sha256' | 'immutableIndex' | 'previousRecordSha256'> {
+  const inheritedSuffix = f.inheritedFromRunId
+    ? ` [inheritedFromRunId=${f.inheritedFromRunId}]`
+    : '';
+  return {
+    id: `ev-finding-${runId}-${f.id}-${immutableIndex}`,
+    runId,
+    softwareId: f.softwareId,
+    softwareName: f.softwareName,
+    version: f.softwareVersion,
+    commitHash: sw?.commitHash || 'NOT_DECLARED',
+    sourceHash: sw?.packageSha256 || 'UNVERIFIED',
+    criterionId: f.originalRuleId,
+    evidenceType: 'STATIC_AST_FINDING',
+    origin: f.originType || 'WINHOOD_NATIVE_STATIC',
+    responsibleActor,
+    category: f.category,
+    toolName: f.toolName,
+    toolVersion: f.toolVersion,
+    timestamp: deterministicTimestamp || f.collectedAt,
+    resultSummary: `[${f.severity}] ${f.originalRuleId}: ${f.title} (${f.filePath}:${f.lineNumber})${inheritedSuffix}`,
+    severity: f.severity,
+    fileOrComponent: `${f.filePath}:${f.lineNumber}`,
+    validationStatus: 'SUCCESS_VALIDATED',
+    rawPayloadPreview: f.snippet.slice(0, 320),
+    ...(f.inheritedFromRunId ? { inheritedFromRunId: f.inheritedFromRunId } : {}),
+  };
+}
+
 export function buildVerifiableEvidenceChain(params: {
   runId: string;
   softwares: Software[];
@@ -77,12 +212,7 @@ export function buildVerifiableEvidenceChain(params: {
     deterministicTimestamp,
   } = params;
 
-  const softwareById = new Map<string, Software>();
-  for (const sw of softwares) {
-    softwareById.set(sw.id, sw);
-  }
-
-  // Canonical ordering ensures identical snapshots always yield identical evidenceChain hashes
+  const softwareById = new Map<string, Software>(softwares.map((sw) => [sw.id, sw]));
   const sortedVeracityResults = [...veracityResults].sort((a, b) =>
     a.softwareId.localeCompare(b.softwareId)
   );
@@ -94,131 +224,55 @@ export function buildVerifiableEvidenceChain(params: {
   );
   const sortedFindings = [...findings].sort(compareFindingsCanonically);
 
-  const evidenceChain: EvidenceRecord[] = [];
-  let previousHash = GENESIS_EVIDENCE_HASH;
-  let immutableIndex = 0;
+  const cursor: EvidenceChainCursor = {
+    evidenceChain: [],
+    previousHash: GENESIS_EVIDENCE_HASH,
+    immutableIndex: 0,
+  };
 
-  // 1. Record Veracity Attestations for each Software
   for (const vr of sortedVeracityResults) {
-    const sw = softwareById.get(vr.softwareId);
-    const baseRecord: Omit<EvidenceRecord, 'sha256'> = {
-      id: `ev-veracity-${runId}-${vr.softwareId}-${immutableIndex}`,
-      runId,
-      softwareId: vr.softwareId,
-      softwareName: vr.softwareName,
-      version: sw?.version || 'unknown',
-      commitHash: sw?.commitHash || 'NOT_DECLARED',
-      sourceHash: sw?.packageSha256 || 'UNVERIFIED',
-      criterionId: 'VERACITY-19-CHECKS',
-      evidenceType: 'VERACITY_ATTESTATION',
-      origin: sw?.dataOrigin || 'USER_SOURCE',
-      responsibleActor,
-      category: 'VERACITY_AUDIT',
-      toolName: 'WinHood Veracity & Provenance Auditor',
-      toolVersion: '4.4.0',
-      timestamp: deterministicTimestamp || vr.auditedAt,
-      resultSummary: `Classificação=${vr.overallClassification} | Cobertura=${vr.overallCoveragePercent}% | Elegível=${vr.checks.eligibleForScoring}`,
-      severity: vr.checks.eligibleForScoring ? 'INFO' : 'HIGH',
-      fileOrComponent: 'SOURCE_MANIFEST',
-      validationStatus: vr.overallClassification,
-      rawPayloadPreview: JSON.stringify({
-        overallClassification: vr.overallClassification,
-        eligibleForScoring: vr.checks.eligibleForScoring,
-        warnings: vr.warnings,
-        blockingReasons: vr.blockingReasons,
-      }),
-      immutableIndex,
-      previousRecordSha256: previousHash,
-    };
-    const recordHash = computeCanonicalEvidenceHash(baseRecord, previousHash);
-    evidenceChain.push({
-      ...baseRecord,
-      sha256: recordHash,
-    });
-    previousHash = recordHash;
-    immutableIndex += 1;
+    pushChainedEvidenceRecord(
+      cursor,
+      buildVeracityEvidenceBase(
+        vr,
+        softwareById.get(vr.softwareId),
+        runId,
+        cursor.immutableIndex,
+        responsibleActor,
+        deterministicTimestamp
+      )
+    );
   }
 
-  // 2. Record Tool Execution Proofs (uses deterministic output hash rather than volatile wall-clock durationMs)
   for (const exec of sortedToolExecutions) {
-    const sw = softwareById.get(exec.softwareId);
-    const resolvedExecStatus =
-      exec.executionStatus ||
-      (exec.exitCode === 0
-        ? 'MEASURED'
-        : exec.exitCode === null
-          ? 'NOT_MEASURED'
-          : 'FAILED');
-    const baseRecord: Omit<EvidenceRecord, 'sha256'> = {
-      id: `ev-exec-${runId}-${exec.id}-${immutableIndex}`,
-      runId,
-      softwareId: exec.softwareId,
-      softwareName: sw?.name || exec.softwareId,
-      version: sw?.version || 'unknown',
-      commitHash: exec.commitHash || sw?.commitHash || 'NOT_DECLARED',
-      sourceHash: exec.sourceHash || sw?.packageSha256 || 'UNVERIFIED',
-      criterionId: `TOOL-${exec.toolId}`,
-      evidenceType: 'TOOL_RAW_OUTPUT',
-      origin: exec.executionMethod || 'NATIVE_AST_ENGINE',
-      responsibleActor,
-      category: exec.canonicalFormat,
-      toolName: exec.toolName,
-      toolVersion: exec.toolVersion,
-      timestamp: deterministicTimestamp || exec.completedAt,
-      resultSummary: `Status=${exec.veracityStatus} | ExecStatus=${resolvedExecStatus} | Método=${exec.executionMethod || 'NATIVE_AST_ENGINE'} | Arquivos=${exec.analyzedFilesCount}/${exec.eligibleFilesCount} | Exit=${exec.exitCode} | RawOutputSHA256=${(exec.rawOutputSha256 || '').slice(0, 16)}`,
-      severity: exec.veracityStatus === 'SUCCESS_VALIDATED' ? 'INFO' : 'LOW',
-      fileOrComponent: exec.workingDirectory || sw?.inventory?.isolatedStoragePath || 'workspace',
-      validationStatus: exec.veracityStatus,
-      rawPayloadPreview: (exec.stdout || exec.logs.join(' | ')).slice(0, 400),
-      immutableIndex,
-      previousRecordSha256: previousHash,
-    };
-    const recordHash = computeCanonicalEvidenceHash(baseRecord, previousHash);
-    evidenceChain.push({
-      ...baseRecord,
-      sha256: recordHash,
-    });
-    previousHash = recordHash;
-    immutableIndex += 1;
+    pushChainedEvidenceRecord(
+      cursor,
+      buildToolExecutionEvidenceBase(
+        exec,
+        softwareById.get(exec.softwareId),
+        runId,
+        cursor.immutableIndex,
+        responsibleActor,
+        deterministicTimestamp
+      )
+    );
   }
 
-  // 3. Record Individual Findings with Code Location & Hash
   for (const f of sortedFindings) {
-    const sw = softwareById.get(f.softwareId);
-    const baseRecord: Omit<EvidenceRecord, 'sha256'> = {
-      id: `ev-finding-${runId}-${f.id}-${immutableIndex}`,
-      runId,
-      softwareId: f.softwareId,
-      softwareName: f.softwareName,
-      version: f.softwareVersion,
-      commitHash: sw?.commitHash || 'NOT_DECLARED',
-      sourceHash: sw?.packageSha256 || 'UNVERIFIED',
-      criterionId: f.originalRuleId,
-      evidenceType: 'STATIC_AST_FINDING',
-      origin: f.originType || 'WINHOOD_NATIVE_STATIC',
-      responsibleActor,
-      category: f.category,
-      toolName: f.toolName,
-      toolVersion: f.toolVersion,
-      timestamp: deterministicTimestamp || f.collectedAt,
-      resultSummary: `[${f.severity}] ${f.originalRuleId}: ${f.title} (${f.filePath}:${f.lineNumber})`,
-      severity: f.severity,
-      fileOrComponent: `${f.filePath}:${f.lineNumber}`,
-      validationStatus: 'SUCCESS_VALIDATED',
-      rawPayloadPreview: f.snippet.slice(0, 320),
-      immutableIndex,
-      previousRecordSha256: previousHash,
-    };
-    const recordHash = computeCanonicalEvidenceHash(baseRecord, previousHash);
-    evidenceChain.push({
-      ...baseRecord,
-      sha256: recordHash,
-    });
-    previousHash = recordHash;
-    immutableIndex += 1;
+    pushChainedEvidenceRecord(
+      cursor,
+      buildFindingEvidenceBase(
+        f,
+        softwareById.get(f.softwareId),
+        runId,
+        cursor.immutableIndex,
+        responsibleActor,
+        deterministicTimestamp
+      )
+    );
   }
 
-  return evidenceChain;
+  return cursor.evidenceChain;
 }
 
 export const DEFAULT_CRYPTOGRAPHIC_SCOPE_DISCLAIMER =
@@ -471,16 +525,19 @@ export interface EvidenceChainVerificationResult {
   details: string[];
 }
 
-export function verifyEvidenceChainAndManifest(
+function verifyEvidenceChainLinks(
   evidenceChain: EvidenceRecord[],
-  signedManifest?: SignedEvidenceManifest,
-  secret?: string
-): EvidenceChainVerificationResult {
+  details: string[]
+): {
+  tamperedRecordIds: string[];
+  tamperedIndicesSet: Set<number>;
+  brokenLinkIndices: number[];
+  actualRootHash: string;
+  chainIntegrityValid: boolean;
+} {
   const tamperedRecordIds: string[] = [];
   const tamperedIndicesSet = new Set<number>();
   const brokenLinkIndices: number[] = [];
-  const details: string[] = [];
-
   let expectedPrevHash = GENESIS_EVIDENCE_HASH;
 
   for (let i = 0; i < evidenceChain.length; i++) {
@@ -512,7 +569,6 @@ export function verifyEvidenceChainAndManifest(
         `Adulteração detectada no registro ${rec.id} (índice ${i}): SHA-256 recalculado (${recomputedHash.slice(0, 12)}...) difere do armazenado (${sha256.slice(0, 12)}...).`
       );
     }
-
     expectedPrevHash = sha256;
   }
 
@@ -521,8 +577,176 @@ export function verifyEvidenceChainAndManifest(
       ? evidenceChain[evidenceChain.length - 1]!.sha256
       : GENESIS_EVIDENCE_HASH;
 
-  const chainIntegrityValid =
-    tamperedRecordIds.length === 0 && brokenLinkIndices.length === 0;
+  return {
+    tamperedRecordIds,
+    tamperedIndicesSet,
+    brokenLinkIndices,
+    actualRootHash,
+    chainIntegrityValid: tamperedRecordIds.length === 0 && brokenLinkIndices.length === 0,
+  };
+}
+
+function verifyManifestEd25519Signature(
+  signedManifest: SignedEvidenceManifest,
+  manifestPayloadSha256: string,
+  details: string[]
+): boolean | null {
+  if (!signedManifest.ed25519Signature) return null;
+  const trustCheck = KeyManagementService.verifyTrustedEd25519PublicKey(
+    signedManifest.ed25519KeyId ?? undefined,
+    signedManifest.ed25519PublicKeyPem ?? undefined,
+    signedManifest.generatedAt
+  );
+  if (!trustCheck.trusted || !trustCheck.publicKeyPem) {
+    details.push(`Falha de confiança na chave Ed25519: ${trustCheck.reason}`);
+    return false;
+  }
+  try {
+    const valid = crypto.verify(
+      null,
+      Buffer.from(manifestPayloadSha256, 'utf8'),
+      trustCheck.publicKeyPem,
+      Buffer.from(signedManifest.ed25519Signature, 'base64')
+    );
+    if (!valid) {
+      details.push('Assinatura criptográfica Ed25519 inválida para o payload do manifesto.');
+    }
+    return valid;
+  } catch {
+    details.push('Erro ao verificar assinatura Ed25519 com a chave pública registrada no Trust Store.');
+    return false;
+  }
+}
+
+function classifyManifestVerificationState(params: {
+  hmacValid: boolean;
+  ed25519SignatureValid: boolean | null;
+  hasResolvedSecret: boolean;
+  integrityChecksPassed: boolean;
+  expectedRootHash: string;
+  details: string[];
+}): {
+  manifestSignatureValid: boolean;
+  ed25519SignatureValid: boolean | null;
+  verificationState: ManifestVerificationState;
+  expectedRootHash: string;
+} {
+  const {
+    hmacValid,
+    ed25519SignatureValid,
+    hasResolvedSecret,
+    integrityChecksPassed,
+    expectedRootHash,
+    details,
+  } = params;
+  const asymOk = ed25519SignatureValid !== false;
+
+  if (hmacValid && asymOk && integrityChecksPassed) {
+    details.push(
+      ed25519SignatureValid
+        ? 'Cadeia SHA-256, HMAC-SHA256 e assinatura assimétrica Ed25519 verificadas com sucesso (0 adulterações).'
+        : 'Assinatura HMAC-SHA256 e cadeia de custódia SHA-256 verificadas com sucesso (0 adulterações).'
+    );
+    return { manifestSignatureValid: true, ed25519SignatureValid, verificationState: 'VERIFIED', expectedRootHash };
+  }
+  if (!integrityChecksPassed) {
+    details.push('Adulteração detectada na cadeia de evidências ou no payload do manifesto.');
+    return { manifestSignatureValid: false, ed25519SignatureValid, verificationState: 'TAMPERED', expectedRootHash };
+  }
+  if (!hasResolvedSecret && ed25519SignatureValid === null) {
+    return { manifestSignatureValid: false, ed25519SignatureValid, verificationState: 'UNVERIFIABLE', expectedRootHash };
+  }
+  details.push('Assinatura criptográfica (HMAC-SHA256 / Ed25519) inválida.');
+  return { manifestSignatureValid: false, ed25519SignatureValid, verificationState: 'INVALID', expectedRootHash };
+}
+
+function verifySignedManifestAgainstChain(params: {
+  signedManifest: SignedEvidenceManifest;
+  evidenceChain: EvidenceRecord[];
+  actualRootHash: string;
+  chainIntegrityValid: boolean;
+  secret?: string;
+  details: string[];
+}): {
+  manifestSignatureValid: boolean;
+  ed25519SignatureValid: boolean | null;
+  verificationState: ManifestVerificationState;
+  expectedRootHash: string;
+} {
+  const { signedManifest, evidenceChain, actualRootHash, chainIntegrityValid, secret, details } =
+    params;
+  const expectedRootHash = signedManifest.merkleOrChainRootSha256;
+  const countMatched = signedManifest.recordsCount === evidenceChain.length;
+  const rootMatched = signedManifest.merkleOrChainRootSha256 === actualRootHash;
+  if (!countMatched) {
+    details.push(
+      `Divergência na contagem de registros do manifesto: manifesto=${signedManifest.recordsCount}, cadeia=${evidenceChain.length}.`
+    );
+  }
+  if (!rootMatched) {
+    details.push(
+      `Raiz da cadeia no manifesto (${signedManifest.merkleOrChainRootSha256.slice(0, 12)}...) difere da raiz atual da cadeia (${actualRootHash.slice(0, 12)}...).`
+    );
+  }
+
+  const { manifestPayloadSha256 } = buildManifestPayloadSha256({
+    runId: signedManifest.runId,
+    algorithmVersion: signedManifest.algorithmVersion,
+    evidenceChain,
+    extendedGovernance: {
+      engineVersion: signedManifest.engineVersion,
+      rulePackVersions: signedManifest.rulePackVersions,
+      ruleCatalogSha256: signedManifest.ruleCatalogSha256,
+      artifactHashes: signedManifest.artifactHashes,
+      gateDecision: signedManifest.gateDecision,
+      gateVersion: signedManifest.gateVersion,
+      gateHash: signedManifest.gateHash,
+      provenanceMetadata: signedManifest.provenanceMetadata,
+    },
+  });
+
+  const resolvedSecret =
+    secret || KeyManagementService.getEvidenceSecretByKeyId(signedManifest.signingKeyId) || null;
+  let hmacValid = false;
+  if (!resolvedSecret) {
+    details.push(`Chave HMAC ${signedManifest.signingKeyId} indisponível para verificação.`);
+  } else {
+    const expectedHmac = hmacSha256Hex(manifestPayloadSha256, resolvedSecret);
+    const a = Buffer.from(expectedHmac, 'hex');
+    const b = Buffer.from(signedManifest.digitalSignatureHmacSha256 || '', 'hex');
+    hmacValid = a.length === b.length && crypto.timingSafeEqual(a, b);
+  }
+
+  const ed25519SignatureValid = verifyManifestEd25519Signature(
+    signedManifest,
+    manifestPayloadSha256,
+    details
+  );
+  const payloadMatched = manifestPayloadSha256 === signedManifest.manifestPayloadSha256;
+
+  return classifyManifestVerificationState({
+    hmacValid,
+    ed25519SignatureValid,
+    hasResolvedSecret: Boolean(resolvedSecret),
+    integrityChecksPassed: chainIntegrityValid && payloadMatched && rootMatched && countMatched,
+    expectedRootHash,
+    details,
+  });
+}
+
+export function verifyEvidenceChainAndManifest(
+  evidenceChain: EvidenceRecord[],
+  signedManifest?: SignedEvidenceManifest,
+  secret?: string
+): EvidenceChainVerificationResult {
+  const details: string[] = [];
+  const {
+    tamperedRecordIds,
+    tamperedIndicesSet,
+    brokenLinkIndices,
+    actualRootHash,
+    chainIntegrityValid,
+  } = verifyEvidenceChainLinks(evidenceChain, details);
 
   let manifestSignatureValid = false;
   let ed25519SignatureValid: boolean | null = null;
@@ -533,106 +757,22 @@ export function verifyEvidenceChainAndManifest(
     details.push('Manifesto assinado ausente na execução.');
     verificationState = chainIntegrityValid ? 'UNVERIFIABLE' : 'TAMPERED';
   } else {
-    expectedRootHash = signedManifest.merkleOrChainRootSha256;
-    if (signedManifest.recordsCount !== evidenceChain.length) {
-      details.push(
-        `Divergência na contagem de registros do manifesto: manifesto=${signedManifest.recordsCount}, cadeia=${evidenceChain.length}.`
-      );
-    }
-    if (signedManifest.merkleOrChainRootSha256 !== actualRootHash) {
-      details.push(
-        `Raiz da cadeia no manifesto (${signedManifest.merkleOrChainRootSha256.slice(0, 12)}...) difere da raiz atual da cadeia (${actualRootHash.slice(0, 12)}...).`
-      );
-    }
-
-    const { manifestPayloadSha256 } = buildManifestPayloadSha256({
-      runId: signedManifest.runId,
-      algorithmVersion: signedManifest.algorithmVersion,
+    const manifestOutcome = verifySignedManifestAgainstChain({
+      signedManifest,
       evidenceChain,
-      extendedGovernance: {
-        engineVersion: signedManifest.engineVersion,
-        rulePackVersions: signedManifest.rulePackVersions,
-        ruleCatalogSha256: signedManifest.ruleCatalogSha256,
-        artifactHashes: signedManifest.artifactHashes,
-        gateDecision: signedManifest.gateDecision,
-        gateVersion: signedManifest.gateVersion,
-        gateHash: signedManifest.gateHash,
-        provenanceMetadata: signedManifest.provenanceMetadata,
-      },
+      actualRootHash,
+      chainIntegrityValid,
+      secret,
+      details,
     });
-
-    const resolvedSecret =
-      secret ||
-      KeyManagementService.getEvidenceSecretByKeyId(signedManifest.signingKeyId) ||
-      null;
-
-    let hmacValid = false;
-    if (!resolvedSecret) {
-      details.push(`Chave HMAC ${signedManifest.signingKeyId} indisponível para verificação.`);
-    } else {
-      const expectedHmac = hmacSha256Hex(manifestPayloadSha256, resolvedSecret);
-      const a = Buffer.from(expectedHmac, 'hex');
-      const b = Buffer.from(signedManifest.digitalSignatureHmacSha256 || '', 'hex');
-      hmacValid = a.length === b.length && crypto.timingSafeEqual(a, b);
-    }
-
-    if (signedManifest.ed25519Signature) {
-      const trustCheck = KeyManagementService.verifyTrustedEd25519PublicKey(
-        signedManifest.ed25519KeyId ?? undefined,
-        signedManifest.ed25519PublicKeyPem ?? undefined,
-        signedManifest.generatedAt
-      );
-
-      if (!trustCheck.trusted || !trustCheck.publicKeyPem) {
-        ed25519SignatureValid = false;
-        details.push(`Falha de confiança na chave Ed25519: ${trustCheck.reason}`);
-      } else {
-        try {
-          ed25519SignatureValid = crypto.verify(
-            null,
-            Buffer.from(manifestPayloadSha256, 'utf8'),
-            trustCheck.publicKeyPem,
-            Buffer.from(signedManifest.ed25519Signature, 'base64')
-          );
-          if (!ed25519SignatureValid) {
-            details.push('Assinatura criptográfica Ed25519 inválida para o payload do manifesto.');
-          }
-        } catch {
-          ed25519SignatureValid = false;
-          details.push('Erro ao verificar assinatura Ed25519 com a chave pública registrada no Trust Store.');
-        }
-      }
-    }
-
-    const payloadMatched = manifestPayloadSha256 === signedManifest.manifestPayloadSha256;
-    const rootMatched = signedManifest.merkleOrChainRootSha256 === actualRootHash;
-    const countMatched = signedManifest.recordsCount === evidenceChain.length;
-    const asymOk = ed25519SignatureValid === null ? true : ed25519SignatureValid;
-
-    if (hmacValid && asymOk && payloadMatched && rootMatched && countMatched && chainIntegrityValid) {
-      manifestSignatureValid = true;
-      verificationState = 'VERIFIED';
-      details.push(
-        ed25519SignatureValid
-          ? 'Cadeia SHA-256, HMAC-SHA256 e assinatura assimétrica Ed25519 verificadas com sucesso (0 adulterações).'
-          : 'Assinatura HMAC-SHA256 e cadeia de custódia SHA-256 verificadas com sucesso (0 adulterações).'
-      );
-    } else if (!chainIntegrityValid || !payloadMatched || !rootMatched || !countMatched) {
-      verificationState = 'TAMPERED';
-      details.push('Adulteração detectada na cadeia de evidências ou no payload do manifesto.');
-    } else if (!resolvedSecret && ed25519SignatureValid === null) {
-      verificationState = 'UNVERIFIABLE';
-    } else {
-      verificationState = 'INVALID';
-      details.push('Assinatura criptográfica (HMAC-SHA256 / Ed25519) inválida.');
-    }
+    manifestSignatureValid = manifestOutcome.manifestSignatureValid;
+    ed25519SignatureValid = manifestOutcome.ed25519SignatureValid;
+    verificationState = manifestOutcome.verificationState;
+    expectedRootHash = manifestOutcome.expectedRootHash;
   }
 
-  const valid = chainIntegrityValid && manifestSignatureValid;
-  const tamperedIndices = Array.from(tamperedIndicesSet).sort((a, b) => a - b);
-
   return {
-    valid,
+    valid: chainIntegrityValid && manifestSignatureValid,
     verificationState,
     chainIntegrityValid,
     manifestSignatureValid,
@@ -640,7 +780,7 @@ export function verifyEvidenceChainAndManifest(
     ed25519SignatureValid,
     recordsChecked: evidenceChain.length,
     tamperedRecordIds,
-    tamperedIndices,
+    tamperedIndices: Array.from(tamperedIndicesSet).sort((a, b) => a - b),
     brokenLinkIndices,
     expectedRootHash,
     actualRootHash,

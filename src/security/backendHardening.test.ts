@@ -1465,4 +1465,21 @@ test('P0 Stabilization Regression: package-lock.json strict parity with package.
   assert.match(ciYml, /docker compose --env-file \.env\.docker\.example config -q/);
   assert.match(ciYml, /node scripts\/verify-scanner-assets\.mjs/);
   assert.match(ciYml, /npm ci --ignore-scripts/);
+  assert.match(ciYml, /needs:\s*\[linux-validation,\s*docker-first-validation,\s*windows-desktop-validation\]/);
+  assert.match(ciYml, /"dockerJobResult":\s*"\$\{\{\s*needs\.docker-first-validation\.result\s*\}\}"/);
+
+  // 4. Shell scripts must retain executable mode (0755) on POSIX systems
+  if (process.platform !== 'win32') {
+    const shellScripts = [
+      'scripts/docker-up.sh',
+      'scripts/docker-down.sh',
+      'scripts/docker-update-scanner-dbs.sh',
+      'scripts/install-external-scanner.sh',
+      'scripts/verify-external-scanner.sh',
+    ];
+    for (const relScript of shellScripts) {
+      const mode = fs.statSync(path.join(rootDir, relScript)).mode;
+      assert.ok((mode & 0o111) === 0o111, `${relScript} must have executable permissions (+x)`);
+    }
+  }
 });

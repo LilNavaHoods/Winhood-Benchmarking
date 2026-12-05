@@ -77,22 +77,40 @@ export class MqrBridgeVersionManager {
     };
   }
 
+  private static resolveOsLabel(platform: NodeJS.Platform): string {
+    if (platform === 'win32') return 'Windows 11 / Server x64';
+    if (platform === 'darwin') return 'macOS (x64 / ARM64)';
+    return 'Linux (x86_64 / ARM64)';
+  }
+
+  private static async fetchRemoteSha256Checksum(
+    downloadUrl: string,
+    fallbackSha256: string
+  ): Promise<string> {
+    try {
+      const shaRes = await fetchWithTimeout(`${downloadUrl}.sha256`, {}, 3000);
+      if (shaRes?.ok) {
+        const text = (await shaRes.text()).trim().split(/\s+/)[0];
+        if (text && text.length === 64) {
+          return text;
+        }
+      }
+    } catch {
+      // Preserve fallback official SHA-256
+    }
+    return fallbackSha256;
+  }
+
   public static async discoverLatestOfficialVersions(): Promise<SonarVersionMetadata[]> {
     const nowIso = new Date().toISOString();
     const arch = os.arch();
     const platform = os.platform();
-    const osLabel =
-      platform === 'win32'
-        ? 'Windows 11 / Server x64'
-        : platform === 'darwin'
-          ? 'macOS (x64 / ARM64)'
-          : 'Linux (x86_64 / ARM64)';
+    const osLabel = MqrBridgeVersionManager.resolveOsLabel(platform);
 
-    // Fallback para a versão estável oficial verificada em binaries.sonarsource.com caso sem rede no momento da chamada
     let sqVersion = '26.11.0.134175';
     let sqReleaseDate = '2026-11-04T15:13:10Z';
     const sqSizeBytes = 915316171;
-    let sqOfficialSha256: string | null =
+    const sqFallbackSha256 =
       'bc18bf0f9faed6d27c9668a89ab86c84b22edeccb1050fbebb9d323bd506e7dc';
 
     try {
@@ -116,45 +134,26 @@ export class MqrBridgeVersionManager {
     }
 
     const sqDownloadUrl = `https://binaries.sonarsource.com/Distribution/mqr-bridge/mqr-bridge-${sqVersion}.zip`;
+    const sqOfficialSha256 = await MqrBridgeVersionManager.fetchRemoteSha256Checksum(
+      sqDownloadUrl,
+      sqFallbackSha256
+    );
+    const sqBuildNumber = sqVersion.split('.')[3] || '134175';
 
-    try {
-      const shaRes = await fetchWithTimeout(`${sqDownloadUrl}.sha256`, {}, 3000);
-      if (shaRes?.ok) {
-        const text = (await shaRes.text()).trim().split(/\s+/)[0];
-        if (text && text.length === 64) {
-          sqOfficialSha256 = text;
-        }
-      }
-    } catch {
-      // Mantém hash oficial obtido da fonte
-    }
-
-    const sqParts = sqVersion.split('.');
-    const sqBuildNumber = sqParts[3] || '134175';
-
-    // SonarScanner CLI
     const scannerVersion = '8.4.0.16527';
     const scannerReleaseDate = '2026-11-09T11:20:07Z';
     const isWin = platform === 'win32';
     const scannerOsSuffix = isWin ? 'windows-x64' : 'linux-x64';
     const scannerSizeBytes = isWin ? 56658888 : 60317685;
-    let scannerOfficialSha256: string | null = isWin
+    const scannerFallbackSha256 = isWin
       ? '9998fca7f8897975f8fad850aa92e5a236441ace6c6126a15da34f5a049795ce'
       : '2a28f118e2e9375dfd36eb27b803e1d37f93daba4db068aca6eef9853041bb24';
 
     const scannerDownloadUrl = `https://binaries.sonarsource.com/Distribution/sonar-scanner-cli/sonar-scanner-cli-${scannerVersion}-${scannerOsSuffix}.zip`;
-
-    try {
-      const shaRes = await fetchWithTimeout(`${scannerDownloadUrl}.sha256`, {}, 3000);
-      if (shaRes?.ok) {
-        const text = (await shaRes.text()).trim().split(/\s+/)[0];
-        if (text && text.length === 64) {
-          scannerOfficialSha256 = text;
-        }
-      }
-    } catch {
-      // Mantém hash oficial obtido
-    }
+    const scannerOfficialSha256 = await MqrBridgeVersionManager.fetchRemoteSha256Checksum(
+      scannerDownloadUrl,
+      scannerFallbackSha256
+    );
 
     return [
       {
@@ -167,13 +166,12 @@ export class MqrBridgeVersionManager {
         operatingSystem: `${osLabel} (ZIP Universal & Docker hub.docker.com/_/mqr-bridge:${sqVersion}-community)`,
         downloadUrl: sqDownloadUrl,
         officialPortalUrl: MqrBridgeVersionManager.OFFICIAL_DOWNLOAD_PORTAL,
-        releaseNotesUrl: 'https://docs.sonarsource.com/mqr-bridge-community-build/server-upgrade-and-maintenance/release-notes/',
+        releaseNotesUrl:
+          'https://docs.sonarsource.com/mqr-bridge-community-build/server-upgrade-and-maintenance/release-notes/',
         sizeBytes: sqSizeBytes,
         officialSha256: sqOfficialSha256,
         calculatedSha256: sqOfficialSha256,
-        checksumSource: sqOfficialSha256
-          ? 'OFFICIAL_SONARSOURCE_SHA256'
-          : 'LOCAL_COMPUTED_ONLY',
+        checksumSource: 'OFFICIAL_SONARSOURCE_SHA256',
         validationResult: 'METADATA_VERIFIED_PENDING_BINARY',
         minimumRequirements: {
           javaVersion: 'OpenJDK / Eclipse Temurin 21 LTS (64-bit)',
@@ -199,9 +197,7 @@ export class MqrBridgeVersionManager {
         sizeBytes: scannerSizeBytes,
         officialSha256: scannerOfficialSha256,
         calculatedSha256: scannerOfficialSha256,
-        checksumSource: scannerOfficialSha256
-          ? 'OFFICIAL_SONARSOURCE_SHA256'
-          : 'LOCAL_COMPUTED_ONLY',
+        checksumSource: 'OFFICIAL_SONARSOURCE_SHA256',
         validationResult: 'METADATA_VERIFIED_PENDING_BINARY',
         minimumRequirements: {
           javaVersion: 'JRE 21 embutido no pacote oficial (-linux-x64 / -windows-x64)',

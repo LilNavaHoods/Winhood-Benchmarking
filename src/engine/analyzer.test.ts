@@ -1750,9 +1750,9 @@ test('Phase 2 & 3: Official 13-domain coverage inventory, 3-way coverage separat
     './benchmarkOrchestrator'
   );
 
-  assert.equal(OFFICIAL_13_COVERAGE_DOMAINS.length, 13);
+  assert.equal(OFFICIAL_13_COVERAGE_DOMAINS.length, 16);
   const inv = scanOfficial13DomainsInventory(process.cwd());
-  assert.equal(inv.length, 13);
+  assert.equal(inv.length, 16);
   const totalEligibleFiles = inv.reduce((sum, d) => sum + d.eligibleFiles.length, 0);
   assert.ok(totalEligibleFiles > 50);
 

@@ -360,8 +360,9 @@ export class AnalyzerPluginManager {
         outputs.push(res);
         candidates.push(...res.candidates);
         limitations.push(...res.limitations);
-      } catch (err: any) {
-        limitations.push(`Plugin ${plugin.id} falhou de forma isolada: ${err?.message || String(err)}`);
+      } catch (err: unknown) {
+        const errMsg = err instanceof Error ? err.message : String(err);
+        limitations.push(`Plugin ${plugin.id} falhou de forma isolada: ${errMsg}`);
       }
     }
 

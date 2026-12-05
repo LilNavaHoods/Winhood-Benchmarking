@@ -21,6 +21,7 @@ export type GateMetricKey =
   | 'iac_critical_findings'
   | 'sca_critical_findings'
   | 'scope_coverage_percent'
+  | 'test_coverage_percent'
   | 'evidence_confidence_score'
   | 'overall_score';
 
@@ -80,6 +81,7 @@ export interface QualityGateEvaluationResult {
   conditionsInconclusive: number;
   conditions: EvaluatedGateCondition[];
   reservations?: string[];
+  testCoveragePercent?: number | null;
   summary: string;
 }
 
@@ -245,6 +247,90 @@ export class QualityGateEngine {
     }
   }
 
+  private static evaluateDuplicationTier(
+    duplicatedLinesPercent: number,
+    dupTier: GateConditionRequirementTier,
+    failedConditions: string[],
+    reservations: string[]
+  ): void {
+    if (duplicatedLinesPercent <= 5) return;
+    if (dupTier === 'INFORMATIVE') {
+      reservations.push(`Nota informativa: Duplicação de Código ${duplicatedLinesPercent}% > 5.0%`);
+    } else if (dupTier === 'OPTIONAL') {
+      reservations.push(`Ressalva opcional: Duplicação de Código ${duplicatedLinesPercent}% > 5.0%`);
+    } else {
+      failedConditions.push(`Duplicação de Código: ${duplicatedLinesPercent}% > 5.0%`);
+    }
+  }
+
+  private static evaluateCoverageTier(
+    hasMeasuredCoverage: boolean,
+    testCoveragePercent: number,
+    covTier: GateConditionRequirementTier,
+    failedConditions: string[],
+    unmeasuredMandatoryConditions: string[],
+    reservations: string[]
+  ): void {
+    if (!hasMeasuredCoverage) {
+      if (covTier === 'REQUIRED') {
+        unmeasuredMandatoryConditions.push(
+          'Cobertura de Testes: NOT_MEASURED (obrigatório relatório LCOV/JaCoCo/Cobertura/Istanbul >= 80%)'
+        );
+      } else if (covTier === 'OPTIONAL') {
+        reservations.push('Ressalva opcional: Cobertura de Testes NOT_MEASURED');
+      } else {
+        reservations.push('Nota informativa: Cobertura de Testes NOT_MEASURED');
+      }
+      return;
+    }
+    if (testCoveragePercent < 80) {
+      if (covTier === 'INFORMATIVE') {
+        reservations.push(`Nota informativa: Cobertura de Testes ${testCoveragePercent.toFixed(1)}% < 80.0%`);
+      } else if (covTier === 'OPTIONAL') {
+        reservations.push(`Ressalva opcional: Cobertura de Testes ${testCoveragePercent.toFixed(1)}% < 80.0%`);
+      } else {
+        failedConditions.push(`Cobertura de Testes: ${testCoveragePercent.toFixed(1)}% < 80.0%`);
+      }
+    }
+  }
+
+  private static resolveSharedContractDecisions(
+    failedConditions: string[],
+    unmeasuredMandatoryConditions: string[],
+    reservations: string[]
+  ): {
+    qualityGateStatus: 'PASSED' | 'FAILED' | 'WARN' | 'INCONCLUSIVE';
+    executiveDecision: ExecutiveQualityGateDecision;
+    canonicalDecision: CanonicalGateDecision;
+  } {
+    if (failedConditions.length > 0) {
+      return {
+        qualityGateStatus: 'FAILED',
+        executiveDecision: 'REPROVADO',
+        canonicalDecision: 'BLOCKED',
+      };
+    }
+    if (unmeasuredMandatoryConditions.length > 0) {
+      return {
+        qualityGateStatus: 'INCONCLUSIVE',
+        executiveDecision: 'INCONCLUSIVE',
+        canonicalDecision: 'INCONCLUSIVE',
+      };
+    }
+    if (reservations.length > 0) {
+      return {
+        qualityGateStatus: 'WARN',
+        executiveDecision: 'APROVADO COM RESSALVAS',
+        canonicalDecision: 'APPROVED_WITH_RESERVATIONS',
+      };
+    }
+    return {
+      qualityGateStatus: 'PASSED',
+      executiveDecision: 'APROVADO',
+      canonicalDecision: 'APPROVED',
+    };
+  }
+
   /**
    * Unified Quality Gate Decision Contract shared by QualityGateEngine and scoringEngine.
    * Guarantees zero Fudge Factor suppression on REQUIRED conditions (< 20 lines never bypasses coverage or duplication).
@@ -298,37 +384,21 @@ export class QualityGateEngine {
       failedConditions.push(`Security Rating reprovado (${params.securityRating})`);
     }
 
-    const dupTier = params.duplicationRequirementTier || 'REQUIRED';
-    if (params.duplicatedLinesPercent > 5) {
-      if (dupTier === 'INFORMATIVE') {
-        reservations.push(`Nota informativa: Duplicação de Código ${params.duplicatedLinesPercent}% > 5.0%`);
-      } else if (dupTier === 'OPTIONAL') {
-        reservations.push(`Ressalva opcional: Duplicação de Código ${params.duplicatedLinesPercent}% > 5.0%`);
-      } else {
-        failedConditions.push(`Duplicação de Código: ${params.duplicatedLinesPercent}% > 5.0%`);
-      }
-    }
+    QualityGateEngine.evaluateDuplicationTier(
+      params.duplicatedLinesPercent,
+      params.duplicationRequirementTier || 'REQUIRED',
+      failedConditions,
+      reservations
+    );
 
-    const covTier = params.coverageRequirementTier || 'REQUIRED';
-    if (!params.hasMeasuredCoverage) {
-      if (covTier === 'REQUIRED') {
-        unmeasuredMandatoryConditions.push(
-          'Cobertura de Testes: NOT_MEASURED (obrigatório relatório LCOV/JaCoCo/Cobertura/Istanbul >= 80%)'
-        );
-      } else if (covTier === 'OPTIONAL') {
-        reservations.push('Ressalva opcional: Cobertura de Testes NOT_MEASURED');
-      } else {
-        reservations.push('Nota informativa: Cobertura de Testes NOT_MEASURED');
-      }
-    } else if (params.testCoveragePercent < 80) {
-      if (covTier === 'INFORMATIVE') {
-        reservations.push(`Nota informativa: Cobertura de Testes ${params.testCoveragePercent.toFixed(1)}% < 80.0%`);
-      } else if (covTier === 'OPTIONAL') {
-        reservations.push(`Ressalva opcional: Cobertura de Testes ${params.testCoveragePercent.toFixed(1)}% < 80.0%`);
-      } else {
-        failedConditions.push(`Cobertura de Testes: ${params.testCoveragePercent.toFixed(1)}% < 80.0%`);
-      }
-    }
+    QualityGateEngine.evaluateCoverageTier(
+      params.hasMeasuredCoverage,
+      params.testCoveragePercent,
+      params.coverageRequirementTier || 'REQUIRED',
+      failedConditions,
+      unmeasuredMandatoryConditions,
+      reservations
+    );
 
     if (params.scopeCoveragePercent < 50) {
       unmeasuredMandatoryConditions.push(
@@ -336,43 +406,147 @@ export class QualityGateEngine {
       );
     }
 
-    let qualityGateStatus: 'PASSED' | 'FAILED' | 'WARN' | 'INCONCLUSIVE' | 'NOT_EVALUATED';
-    if (failedConditions.length > 0) {
-      qualityGateStatus = 'FAILED';
-    } else if (unmeasuredMandatoryConditions.length > 0) {
-      qualityGateStatus = 'INCONCLUSIVE';
-    } else if (reservations.length > 0) {
-      qualityGateStatus = 'WARN';
-    } else {
-      qualityGateStatus = 'PASSED';
-    }
-
-    const executiveDecision: ExecutiveQualityGateDecision =
-      qualityGateStatus === 'INCONCLUSIVE'
-        ? 'INCONCLUSIVE'
-        : qualityGateStatus === 'PASSED'
-          ? 'APROVADO'
-          : qualityGateStatus === 'WARN'
-            ? 'APROVADO COM RESSALVAS'
-            : 'REPROVADO';
-
-    const canonicalDecision: CanonicalGateDecision =
-      qualityGateStatus === 'INCONCLUSIVE'
-        ? 'INCONCLUSIVE'
-        : qualityGateStatus === 'PASSED'
-          ? 'APPROVED'
-          : qualityGateStatus === 'WARN'
-            ? 'APPROVED_WITH_RESERVATIONS'
-            : 'BLOCKED';
+    const decisions = QualityGateEngine.resolveSharedContractDecisions(
+      failedConditions,
+      unmeasuredMandatoryConditions,
+      reservations
+    );
 
     return {
       failedConditions,
       unmeasuredMandatoryConditions,
       reservations,
-      qualityGateStatus,
-      executiveDecision,
-      canonicalDecision,
+      ...decisions,
     };
+  }
+
+  private static evaluateGateCondition(
+    cond: QualityGateDefinition['conditions'][number],
+    metricsMap: Record<GateMetricKey, number | null>,
+    reservations: string[]
+  ): EvaluatedGateCondition {
+    const tier: GateConditionRequirementTier = cond.requirementTier || 'REQUIRED';
+    const actual = metricsMap[cond.metricKey];
+    if (actual === null || actual === undefined || Number.isNaN(actual)) {
+      if (tier === 'OPTIONAL') {
+        const msg = `Métrica opcional "${cond.label}" não aplicável ou não mensurada (NOT_MEASURED) — registrada como ressalva sem reprovação automática.`;
+        reservations.push(msg);
+        return {
+          id: cond.id,
+          metricKey: cond.metricKey,
+          label: cond.label,
+          operator: cond.operator,
+          threshold: cond.threshold,
+          actualValue: null,
+          passed: true,
+          inconclusive: false,
+          severityOnFail: cond.severityOnFail,
+          requirementTier: tier,
+          reason: msg,
+        };
+      }
+      if (tier === 'INFORMATIVE') {
+        const msg = `Métrica informativa "${cond.label}" ausente (NOT_MEASURED) — nota informativa sem impacto bloqueante.`;
+        reservations.push(msg);
+        return {
+          id: cond.id,
+          metricKey: cond.metricKey,
+          label: cond.label,
+          operator: cond.operator,
+          threshold: cond.threshold,
+          actualValue: null,
+          passed: true,
+          inconclusive: false,
+          severityOnFail: 'RESERVATION',
+          requirementTier: tier,
+          reason: msg,
+        };
+      }
+      return {
+        id: cond.id,
+        metricKey: cond.metricKey,
+        label: cond.label,
+        operator: cond.operator,
+        threshold: cond.threshold,
+        actualValue: null,
+        passed: false,
+        inconclusive: true,
+        severityOnFail: cond.severityOnFail,
+        requirementTier: tier,
+        reason: `Métrica obrigatória "${cond.label}" não foi mensurada (NOT_MEASURED).`,
+      };
+    }
+
+    const rawPassed = evaluateOperator(actual, cond.operator, cond.threshold);
+    if (!rawPassed && tier === 'INFORMATIVE') {
+      const msg = `Condição informativa "${cond.label}": ${actual} fora da faixa ${cond.operator} ${cond.threshold} (registrada como ressalva).`;
+      reservations.push(msg);
+      return {
+        id: cond.id,
+        metricKey: cond.metricKey,
+        label: cond.label,
+        operator: cond.operator,
+        threshold: cond.threshold,
+        actualValue: actual,
+        passed: false,
+        inconclusive: false,
+        severityOnFail: 'RESERVATION',
+        requirementTier: tier,
+        reason: msg,
+      };
+    }
+    return {
+      id: cond.id,
+      metricKey: cond.metricKey,
+      label: cond.label,
+      operator: cond.operator,
+      threshold: cond.threshold,
+      actualValue: actual,
+      passed: rawPassed,
+      inconclusive: false,
+      severityOnFail: cond.severityOnFail,
+      requirementTier: tier,
+      reason: rawPassed
+        ? `${cond.label}: ${actual} atende ${cond.operator} ${cond.threshold}.`
+        : `${cond.label}: ${actual} viola ${cond.operator} ${cond.threshold}.`,
+    };
+  }
+
+  private static filterActiveGateFindings(findings: NormalizedFinding[]): NormalizedFinding[] {
+    const exempt = new Set([
+      'FALSE_POSITIVE',
+      'FALSE_POSITIVE_REVIEWED',
+      'ACCEPTED',
+      'ACCEPTED_RISK',
+      'WONT_FIX',
+      'VERIFIED_RESOLVED',
+      'NOT_REPRODUCIBLE',
+    ]);
+    return findings.filter((f) => !exempt.has(f.lifecycleState || f.validationStatus || ''));
+  }
+
+  private static resolveEvaluateGateDecision(params: {
+    requireVerifiedEvidence: boolean;
+    evidenceVerified?: boolean;
+    hasBlockerFailure: boolean;
+    blockerCount: number;
+    criticalCount: number;
+    conditionsInconclusive: number;
+    hasReservationFailure: boolean;
+  }): CanonicalGateDecision {
+    if (params.requireVerifiedEvidence && params.evidenceVerified === false) {
+      return 'INCONCLUSIVE';
+    }
+    if (params.hasBlockerFailure) {
+      return params.blockerCount > 0 && params.criticalCount > 0 ? 'REJECTED' : 'BLOCKED';
+    }
+    if (params.conditionsInconclusive > 0) {
+      return 'INCONCLUSIVE';
+    }
+    if (params.hasReservationFailure) {
+      return 'APPROVED_WITH_RESERVATIONS';
+    }
+    return 'APPROVED';
   }
 
   public static evaluate(params: {
@@ -381,6 +555,7 @@ export class QualityGateEngine {
     findings: NormalizedFinding[];
     scoreCard?: SoftwareScoreCard | null;
     scopeCoveragePercent?: number | null;
+    testCoveragePercent?: number | null;
     evidenceConfidence?: 'HIGH' | 'MEDIUM' | 'LOW';
     evidenceVerified?: boolean;
     deterministicTimestamp?: string;
@@ -388,18 +563,7 @@ export class QualityGateEngine {
     const gate = params.gate || QualityGateEngine.getGateById(params.gateId);
     const gateHash = QualityGateEngine.computeGateHash(gate);
     const evaluatedAt = params.deterministicTimestamp || new Date().toISOString();
-
-    const activeFindings = params.findings.filter((f) => {
-      const st = f.lifecycleState || f.validationStatus;
-      return (
-        st !== 'FALSE_POSITIVE' &&
-        st !== 'FALSE_POSITIVE_REVIEWED' &&
-        st !== 'ACCEPTED' &&
-        st !== 'ACCEPTED_RISK' &&
-        st !== 'VERIFIED_RESOLVED' &&
-        st !== 'NOT_REPRODUCIBLE'
-      );
-    });
+    const activeFindings = QualityGateEngine.filterActiveGateFindings(params.findings);
 
     const blockerCount = activeFindings.filter((f) => f.severity === 'BLOCKER').length;
     const criticalCount = activeFindings.filter((f) => f.severity === 'CRITICAL').length;
@@ -416,6 +580,10 @@ export class QualityGateEngine {
       params.scopeCoveragePercent ??
       params.scoreCard?.separatedIndicators?.scopeCoveragePercent ??
       null;
+    const testCoverageVal =
+      params.testCoveragePercent ??
+      params.scoreCard?.staticMetrics?.testCoveragePercent ??
+      null;
     const confScore = confidenceToNumeric(
       params.evidenceConfidence ?? params.scoreCard?.separatedIndicators?.evidenceConfidence
     );
@@ -429,98 +597,15 @@ export class QualityGateEngine {
       iac_critical_findings: iacCriticalCount,
       sca_critical_findings: scaCriticalCount,
       scope_coverage_percent: coverageVal,
+      test_coverage_percent: testCoverageVal,
       evidence_confidence_score: confScore,
       overall_score: overallScore,
     };
 
     const reservations: string[] = [];
-
-    const evaluatedConditions: EvaluatedGateCondition[] = gate.conditions.map((cond) => {
-      const tier: GateConditionRequirementTier = cond.requirementTier || 'REQUIRED';
-      const actual = metricsMap[cond.metricKey];
-      if (actual === null || actual === undefined || Number.isNaN(actual)) {
-        if (tier === 'OPTIONAL') {
-          const msg = `Métrica opcional "${cond.label}" não aplicável ou não mensurada (NOT_MEASURED) — registrada como ressalva sem reprovação automática.`;
-          reservations.push(msg);
-          return {
-            id: cond.id,
-            metricKey: cond.metricKey,
-            label: cond.label,
-            operator: cond.operator,
-            threshold: cond.threshold,
-            actualValue: null,
-            passed: true,
-            inconclusive: false,
-            severityOnFail: cond.severityOnFail,
-            requirementTier: tier,
-            reason: msg,
-          };
-        }
-        if (tier === 'INFORMATIVE') {
-          const msg = `Métrica informativa "${cond.label}" ausente (NOT_MEASURED) — nota informativa sem impacto bloqueante.`;
-          reservations.push(msg);
-          return {
-            id: cond.id,
-            metricKey: cond.metricKey,
-            label: cond.label,
-            operator: cond.operator,
-            threshold: cond.threshold,
-            actualValue: null,
-            passed: true,
-            inconclusive: false,
-            severityOnFail: 'RESERVATION',
-            requirementTier: tier,
-            reason: msg,
-          };
-        }
-        return {
-          id: cond.id,
-          metricKey: cond.metricKey,
-          label: cond.label,
-          operator: cond.operator,
-          threshold: cond.threshold,
-          actualValue: null,
-          passed: false,
-          inconclusive: true,
-          severityOnFail: cond.severityOnFail,
-          requirementTier: tier,
-          reason: `Métrica obrigatória "${cond.label}" não foi mensurada (NOT_MEASURED).`,
-        };
-      }
-      const rawPassed = evaluateOperator(actual, cond.operator, cond.threshold);
-      if (!rawPassed && tier === 'INFORMATIVE') {
-        const msg = `Condição informativa "${cond.label}": ${actual} fora da faixa ${cond.operator} ${cond.threshold} (registrada como ressalva).`;
-        reservations.push(msg);
-        return {
-          id: cond.id,
-          metricKey: cond.metricKey,
-          label: cond.label,
-          operator: cond.operator,
-          threshold: cond.threshold,
-          actualValue: actual,
-          passed: false,
-          inconclusive: false,
-          severityOnFail: 'RESERVATION',
-          requirementTier: tier,
-          reason: msg,
-        };
-      }
-      return {
-        id: cond.id,
-        metricKey: cond.metricKey,
-        label: cond.label,
-        operator: cond.operator,
-        threshold: cond.threshold,
-        actualValue: actual,
-        passed: rawPassed,
-        inconclusive: false,
-        severityOnFail: cond.severityOnFail,
-        requirementTier: tier,
-        reason: rawPassed
-          ? `${cond.label}: ${actual} atende ${cond.operator} ${cond.threshold}.`
-          : `${cond.label}: ${actual} viola ${cond.operator} ${cond.threshold}.`,
-      };
-    });
+    const evaluatedConditions = gate.conditions.map((cond) =>
+      QualityGateEngine.evaluateGateCondition(cond, metricsMap, reservations)
+    );
 
     const conditionsMet = evaluatedConditions.filter((c) => c.passed).length;
     const conditionsFailed = evaluatedConditions.filter((c) => !c.passed && !c.inconclusive).length;
@@ -539,18 +624,15 @@ export class QualityGateEngine {
         (c) => !c.passed && !c.inconclusive && c.severityOnFail === 'RESERVATION'
       );
 
-    let decision: CanonicalGateDecision;
-    if (gate.requireVerifiedEvidence && params.evidenceVerified === false) {
-      decision = 'INCONCLUSIVE';
-    } else if (hasBlockerFailure) {
-      decision = blockerCount > 0 && criticalCount > 0 ? 'REJECTED' : 'BLOCKED';
-    } else if (conditionsInconclusive > 0) {
-      decision = 'INCONCLUSIVE';
-    } else if (hasReservationFailure) {
-      decision = 'APPROVED_WITH_RESERVATIONS';
-    } else {
-      decision = 'APPROVED';
-    }
+    const decision = QualityGateEngine.resolveEvaluateGateDecision({
+      requireVerifiedEvidence: Boolean(gate.requireVerifiedEvidence),
+      evidenceVerified: params.evidenceVerified,
+      hasBlockerFailure,
+      blockerCount,
+      criticalCount,
+      conditionsInconclusive,
+      hasReservationFailure,
+    });
 
     const cliExitCode = QualityGateEngine.exitCodeForDecision(decision);
     const exitCodeNormalized: 0 | 1 | 2 = cliExitCode === 3 ? 2 : cliExitCode;
@@ -568,6 +650,7 @@ export class QualityGateEngine {
       conditionsInconclusive,
       conditions: evaluatedConditions,
       reservations,
+      testCoveragePercent: testCoverageVal,
       summary: `Gate "${gate.name}" v${gate.version} => ${decision} (exit=${exitCodeNormalized}; ${conditionsMet}/${evaluatedConditions.length} condições atendidas).`,
     };
   }
@@ -587,6 +670,7 @@ export class QualityGateEngine {
       findings: activeFindings,
       scoreCard: primaryCard,
       scopeCoveragePercent: primaryCard?.separatedIndicators?.scopeCoveragePercent ?? null,
+      testCoveragePercent: primaryCard?.staticMetrics?.testCoveragePercent ?? null,
       evidenceConfidence: primaryCard?.separatedIndicators?.evidenceConfidence,
       evidenceVerified: run.evidenceVerification?.valid ?? undefined,
       deterministicTimestamp,
@@ -761,14 +845,15 @@ export class QualityGateEngine {
             ? `Webhook entregue com assinatura HMAC-SHA256 (HTTP ${statusCode}).`
             : `Webhook respondido com HTTP ${statusCode}.`,
       };
-    } catch (err: any) {
+    } catch (err: unknown) {
+      const errMsg = err instanceof Error ? err.message : String(err);
       return {
         delivered: false,
         blockedBySsrf: false,
         statusCode: null,
         signatureHeader: signed.signatureHeader,
         payloadSha256: signed.payloadSha256,
-        message: `Falha ao entregar webhook: ${err?.message || String(err)}`,
+        message: `Falha ao entregar webhook: ${errMsg}`,
       };
     }
   }

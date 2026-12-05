@@ -844,139 +844,97 @@ export class KeyManagementService {
     fs.chmodSync(seqPath, 0o600);
   }
 
-  private static readVerifiedStoreFile(
-    storePath: string
-  ): { store: PersistedKeyStore; integrityVerified: boolean; rollbackVerified: boolean } | null {
-    if (!fs.existsSync(storePath)) return null;
-
-    const checksumPath = `${storePath}.sha256`;
-    const seqPath = `${storePath}.seq`;
-    const raw = fs.readFileSync(storePath, 'utf8');
-
-    if (fs.existsSync(checksumPath)) {
-      const expectedSha = fs.readFileSync(checksumPath, 'utf8').trim();
-      const actualSha = KeyManagementService.computeSha256(raw);
-      if (expectedSha !== actualSha) {
-        const backupPath = `${storePath}.bak`;
-        if (fs.existsSync(backupPath) && KeyManagementService.resolveOperatingMode() !== 'PRODUCTION_SECURE') {
-          const bakRaw = fs.readFileSync(backupPath, 'utf8');
-          const bakParsed = JSON.parse(bakRaw) as PersistedKeyStore;
-          if (bakParsed && bakParsed.keysHex && bakParsed.activeEvidenceKeyId && bakParsed.activeVaultKeyId) {
-            return { store: bakParsed, integrityVerified: false, rollbackVerified: false };
-          }
-        }
-        throw new Error(`KEYSTORE_INTEGRITY_VIOLATION: Checksum SHA-256 de ${storePath} não confere.`);
-      }
-    }
-
-    const parsed = JSON.parse(raw) as PersistedKeyStore;
-    if (!parsed || !parsed.keysHex || !parsed.activeEvidenceKeyId || !parsed.activeVaultKeyId) {
-      throw new Error(`KEYSTORE_CORRUPTED: Estrutura inválida em ${storePath}.`);
-    }
-
-    let rollbackVerified = true;
-    if (fs.existsSync(seqPath) && typeof parsed.monotonicSequence === 'number') {
-      const recordedSeq = Number.parseInt(fs.readFileSync(seqPath, 'utf8').trim(), 10);
-      if (Number.isFinite(recordedSeq) && parsed.monotonicSequence < recordedSeq) {
-        if (KeyManagementService.resolveOperatingMode() !== 'RECOVERY') {
-          throw new Error(
-            `KEYSTORE_ROLLBACK_DETECTED: Sequência monotônica do keystore (${parsed.monotonicSequence}) é anterior ao último estado confirmado (${recordedSeq}).`
-          );
-        }
-        rollbackVerified = false;
-      }
-    }
-
-    let upgraded = false;
-
-    // Upgrade legacy v1/v2 keystore or re-wrap DEK when migrating from local .kek to external master secret
-    if (
+  private static upgradeStoreEnvelopeIfNeeded(parsed: PersistedKeyStore, storePath: string): boolean {
+    const needsUpgrade =
       !parsed.wrappedDek ||
       parsed.envelopeVersion !== 'WINHOOD-ENVELOPE-V2' ||
       (parsed.wrappedDek.kekMechanism === 'HKDF_LOCAL_KEK_FILE' &&
-        (process.env.WINHOOD_KEYSTORE_MASTER_SECRET || '').trim().length >= 16)
+        (process.env.WINHOOD_KEYSTORE_MASTER_SECRET || '').trim().length >= 16);
+    if (!needsUpgrade) return false;
+
+    let dekBuffer: Buffer;
+    const kekFilePath = `${storePath}.kek`;
+    if (
+      parsed.wrappedDek &&
+      parsed.envelopeVersion === 'WINHOOD-ENVELOPE-V2' &&
+      fs.existsSync(kekFilePath) &&
+      parsed.wrappedDek.aesGcmWrappedDek
     ) {
-      let dekBuffer: Buffer;
-      if (parsed.wrappedDek && parsed.envelopeVersion === 'WINHOOD-ENVELOPE-V2') {
-        // Migrate existing DEK from local .kek file to external/OS KEK
-        const kekFilePath = `${storePath}.kek`;
-        if (fs.existsSync(kekFilePath) && parsed.wrappedDek.aesGcmWrappedDek) {
-          const rawKekSeed = Buffer.from(fs.readFileSync(kekFilePath, 'utf8').trim(), 'hex');
-          const oldKek = deriveHkdfPurposeKey(
-            rawKekSeed,
-            parsed.wrappedDek.hkdfSaltHex,
-            parsed.wrappedDek.hkdfInfo
-          );
-          const dekHex = decryptWithAes256GcmEnvelope(
-            parsed.wrappedDek.aesGcmWrappedDek,
-            oldKek,
-            'winhood:dek:wrap:v2'
-          );
-          dekBuffer = Buffer.from(dekHex, 'hex');
-        } else {
-          dekBuffer = crypto.randomBytes(32);
-        }
-      } else {
-        dekBuffer = crypto.randomBytes(32);
-      }
-
-      parsed.wrappedDek = KeyManagementService.wrapDekBuffer(dekBuffer, storePath);
-      parsed.envelopeVersion = 'WINHOOD-ENVELOPE-V2';
-      parsed.operatingMode = KeyManagementService.resolveOperatingMode();
-      parsed.monotonicSequence = (parsed.monotonicSequence || 0) + 1;
-
-      for (const [kId, entry] of Object.entries(parsed.keysHex)) {
-        if (!entry.envelopeCipher && entry.secretHex) {
-          const plainHex = tryDpapiUnprotectUtf8Legacy(entry.secretHex, entry.dpapiProtected);
-          entry.envelopeCipher = encryptWithAes256GcmEnvelope(
-            plainHex,
-            dekBuffer,
-            `winhood:key:${kId}:${entry.purpose}`
-          );
-          delete entry.secretHex;
-        }
-      }
-
-      if (!parsed.ed25519Keys || !parsed.activeEd25519KeyId) {
-        const now = new Date().toISOString();
-        const edId = `wh-ed25519-${now.slice(0, 10).replace(/-/g, '')}-${crypto.randomBytes(4).toString('hex')}`;
-        const pair = generateEd25519Pair();
-        parsed.ed25519Keys = {
-          [edId]: {
-            purpose: 'EVIDENCE_ED25519',
-            privateKeyEnvelope: encryptWithAes256GcmEnvelope(
-              pair.privateKeyPem,
-              dekBuffer,
-              `winhood:key:${edId}:EVIDENCE_ED25519`
-            ),
-            publicKeyPem: pair.publicKeyPem,
-            createdAt: now,
-            validFrom: now,
-            validUntil: null,
-            status: 'ACTIVE',
-            rotatedAt: null,
-            revokedAt: null,
-          },
-        };
-        parsed.activeEd25519KeyId = edId;
-      } else {
-        for (const [edId, edEntry] of Object.entries(parsed.ed25519Keys)) {
-          if (!edEntry.privateKeyEnvelope && edEntry.privateKeyPem) {
-            const plainPem = tryDpapiUnprotectUtf8Legacy(edEntry.privateKeyPem, edEntry.dpapiProtected);
-            edEntry.privateKeyEnvelope = encryptWithAes256GcmEnvelope(
-              plainPem,
-              dekBuffer,
-              `winhood:key:${edId}:EVIDENCE_ED25519`
-            );
-            delete edEntry.privateKeyPem;
-          }
-        }
-      }
-
-      parsed.version = 3;
-      upgraded = true;
+      const rawKekSeed = Buffer.from(fs.readFileSync(kekFilePath, 'utf8').trim(), 'hex');
+      const oldKek = deriveHkdfPurposeKey(
+        rawKekSeed,
+        parsed.wrappedDek.hkdfSaltHex,
+        parsed.wrappedDek.hkdfInfo
+      );
+      const dekHex = decryptWithAes256GcmEnvelope(
+        parsed.wrappedDek.aesGcmWrappedDek,
+        oldKek,
+        'winhood:dek:wrap:v2'
+      );
+      dekBuffer = Buffer.from(dekHex, 'hex');
+    } else {
+      dekBuffer = crypto.randomBytes(32);
     }
 
+    parsed.wrappedDek = KeyManagementService.wrapDekBuffer(dekBuffer, storePath);
+    parsed.envelopeVersion = 'WINHOOD-ENVELOPE-V2';
+    parsed.operatingMode = KeyManagementService.resolveOperatingMode();
+    parsed.monotonicSequence = (parsed.monotonicSequence || 0) + 1;
+
+    for (const [kId, entry] of Object.entries(parsed.keysHex)) {
+      if (!entry.envelopeCipher && entry.secretHex) {
+        const plainHex = tryDpapiUnprotectUtf8Legacy(entry.secretHex, entry.dpapiProtected);
+        entry.envelopeCipher = encryptWithAes256GcmEnvelope(
+          plainHex,
+          dekBuffer,
+          `winhood:key:${kId}:${entry.purpose}`
+        );
+        delete entry.secretHex;
+      }
+    }
+
+    if (!parsed.ed25519Keys || !parsed.activeEd25519KeyId) {
+      const now = new Date().toISOString();
+      const edId = `wh-ed25519-${now.slice(0, 10).replace(/-/g, '')}-${crypto.randomBytes(4).toString('hex')}`;
+      const pair = generateEd25519Pair();
+      parsed.ed25519Keys = {
+        [edId]: {
+          purpose: 'EVIDENCE_ED25519',
+          privateKeyEnvelope: encryptWithAes256GcmEnvelope(
+            pair.privateKeyPem,
+            dekBuffer,
+            `winhood:key:${edId}:EVIDENCE_ED25519`
+          ),
+          publicKeyPem: pair.publicKeyPem,
+          createdAt: now,
+          validFrom: now,
+          validUntil: null,
+          status: 'ACTIVE',
+          rotatedAt: null,
+          revokedAt: null,
+        },
+      };
+      parsed.activeEd25519KeyId = edId;
+    } else {
+      for (const [edId, edEntry] of Object.entries(parsed.ed25519Keys)) {
+        if (!edEntry.privateKeyEnvelope && edEntry.privateKeyPem) {
+          const plainPem = tryDpapiUnprotectUtf8Legacy(edEntry.privateKeyPem, edEntry.dpapiProtected);
+          edEntry.privateKeyEnvelope = encryptWithAes256GcmEnvelope(
+            plainPem,
+            dekBuffer,
+            `winhood:key:${edId}:EVIDENCE_ED25519`
+          );
+          delete edEntry.privateKeyPem;
+        }
+      }
+    }
+
+    parsed.version = 3;
+    return true;
+  }
+
+  private static syncTrustedPublicKeysInStore(parsed: PersistedKeyStore, storePath: string): boolean {
+    let upgraded = false;
     if (!parsed.trustedPublicKeys) {
       parsed.trustedPublicKeys = {};
       upgraded = true;
@@ -1002,7 +960,6 @@ export class KeyManagementService {
       }
     }
 
-    // Synchronize or verify separated Trust Store
     const trustStorePath = KeyManagementService.getTrustStorePath(storePath);
     if (!fs.existsSync(trustStorePath)) {
       KeyManagementService.persistSeparatedTrustStore(
@@ -1021,8 +978,73 @@ export class KeyManagementService {
       parsed.rotationHistory = [];
       upgraded = true;
     }
+    return upgraded;
+  }
 
-    if (upgraded || !fs.existsSync(checksumPath)) {
+  private static verifyStoreChecksumOrRecoverBackup(
+    storePath: string,
+    raw: string,
+    checksumPath: string
+  ): { store: PersistedKeyStore; integrityVerified: boolean; rollbackVerified: boolean } | null {
+    if (!fs.existsSync(checksumPath)) return null;
+    const expectedSha = fs.readFileSync(checksumPath, 'utf8').trim();
+    const actualSha = KeyManagementService.computeSha256(raw);
+    if (expectedSha === actualSha) return null;
+
+    const backupPath = `${storePath}.bak`;
+    if (fs.existsSync(backupPath) && KeyManagementService.resolveOperatingMode() !== 'PRODUCTION_SECURE') {
+      const bakParsed = JSON.parse(fs.readFileSync(backupPath, 'utf8')) as PersistedKeyStore;
+      if (bakParsed && bakParsed.keysHex && bakParsed.activeEvidenceKeyId && bakParsed.activeVaultKeyId) {
+        return { store: bakParsed, integrityVerified: false, rollbackVerified: false };
+      }
+    }
+    throw new Error(`KEYSTORE_INTEGRITY_VIOLATION: Checksum SHA-256 de ${storePath} não confere.`);
+  }
+
+  private static verifyStoreMonotonicSequence(parsed: PersistedKeyStore, seqPath: string): boolean {
+    if (!fs.existsSync(seqPath) || typeof parsed.monotonicSequence !== 'number') {
+      return true;
+    }
+    const recordedSeq = Number.parseInt(fs.readFileSync(seqPath, 'utf8').trim(), 10);
+    if (Number.isFinite(recordedSeq) && parsed.monotonicSequence < recordedSeq) {
+      if (KeyManagementService.resolveOperatingMode() !== 'RECOVERY') {
+        throw new Error(
+          `KEYSTORE_ROLLBACK_DETECTED: Sequência monotônica do keystore (${parsed.monotonicSequence}) é anterior ao último estado confirmado (${recordedSeq}).`
+        );
+      }
+      return false;
+    }
+    return true;
+  }
+
+  private static readVerifiedStoreFile(
+    storePath: string
+  ): { store: PersistedKeyStore; integrityVerified: boolean; rollbackVerified: boolean } | null {
+    if (!fs.existsSync(storePath)) return null;
+
+    const checksumPath = `${storePath}.sha256`;
+    const seqPath = `${storePath}.seq`;
+    const raw = fs.readFileSync(storePath, 'utf8');
+
+    const recoveredBackup = KeyManagementService.verifyStoreChecksumOrRecoverBackup(
+      storePath,
+      raw,
+      checksumPath
+    );
+    if (recoveredBackup) {
+      return recoveredBackup;
+    }
+
+    const parsed = JSON.parse(raw) as PersistedKeyStore;
+    if (!parsed || !parsed.keysHex || !parsed.activeEvidenceKeyId || !parsed.activeVaultKeyId) {
+      throw new Error(`KEYSTORE_CORRUPTED: Estrutura inválida em ${storePath}.`);
+    }
+
+    const rollbackVerified = KeyManagementService.verifyStoreMonotonicSequence(parsed, seqPath);
+    const envelopeUpgraded = KeyManagementService.upgradeStoreEnvelopeIfNeeded(parsed, storePath);
+    const trustUpgraded = KeyManagementService.syncTrustedPublicKeysInStore(parsed, storePath);
+
+    if (envelopeUpgraded || trustUpgraded || !fs.existsSync(checksumPath)) {
       KeyManagementService.persistStore(parsed, storePath);
     }
 
@@ -1189,9 +1211,10 @@ export class KeyManagementService {
       if (store.trustedPublicKeys) {
         KeyManagementService.persistSeparatedTrustStore(storePath, store.trustedPublicKeys, seq);
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
+      const errMsg = err instanceof Error ? err.message : String(err);
       throw new Error(
-        `KEYSTORE_PERSISTENCE_FAILED: Não foi possível persistir o keystore de forma segura em ${storePath}: ${err?.message || String(err)}`,
+        `KEYSTORE_PERSISTENCE_FAILED: Não foi possível persistir o keystore de forma segura em ${storePath}: ${errMsg}`,
         { cause: err }
       );
     }
@@ -1308,13 +1331,13 @@ export class KeyManagementService {
         const { store } = KeyManagementService.loadOrInitializeStore(customPath);
         trustMap = KeyManagementService.readSeparatedTrustStore(storePath) || store.trustedPublicKeys || {};
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       return {
         trusted: false,
         keyId: keyId || null,
         publicKeyPem: null,
         status: 'UNTRUSTED',
-        reason: err?.message || 'Falha de integridade no Trust Store separado.',
+        reason: err instanceof Error ? err.message : 'Falha de integridade no Trust Store separado.',
       };
     }
 
@@ -1653,6 +1676,40 @@ export class KeyManagementService {
     return a.length === b.length && crypto.timingSafeEqual(a, b);
   }
 
+  private static buildSecurityWarnings(
+    operatingMode: KeyManagementStatus['operatingMode'],
+    hasEnvEvidence: boolean,
+    hasEnvVault: boolean
+  ): string[] {
+    const securityWarnings: string[] = [];
+    if ((process.env.WINHOOD_MASTER_KEY_SECRET || '').trim().length >= 16) {
+      securityWarnings.push(
+        'Alias legado WINHOOD_MASTER_KEY_SECRET detectado; migre para o nome canônico WINHOOD_KEYSTORE_MASTER_SECRET.'
+      );
+    }
+    if ((process.env.SONAR_SECRET_SALT || '').trim().length >= 16 && !hasEnvVault) {
+      securityWarnings.push(
+        'SONAR_SECRET_SALT detectado apenas para leitura retrocompatível; configure WINHOOD_VAULT_SECRET para cifragem ativa.'
+      );
+    }
+    if (process.env.NODE_ENV === 'production' || operatingMode === 'PRODUCTION_SECURE') {
+      if (!hasEnvEvidence) {
+        securityWarnings.push(
+          'Produção utilizando keystore local para HMAC de evidências; configure WINHOOD_EVIDENCE_HMAC_SECRET.'
+        );
+      }
+      if (!hasEnvVault) {
+        securityWarnings.push(
+          'Produção utilizando keystore local para cofre AES-256; configure WINHOOD_VAULT_SECRET.'
+        );
+      }
+    }
+    securityWarnings.push(
+      'Limitação física local: sem TPM ou âncora remota independente, um atacante com escrita administrativa total no diretório local pode substituir simultaneamente keystore.json, .sha256, .seq e trust-store.json.'
+    );
+    return securityWarnings;
+  }
+
   public static getStatus(customPath?: string): KeyManagementStatus {
     const storePath = KeyManagementService.getStorePath(customPath);
     const trustStorePath = KeyManagementService.getTrustStorePath(customPath);
@@ -1696,32 +1753,10 @@ export class KeyManagementService {
     const trustedPublicKeys = Object.values(store.trustedPublicKeys || {});
     const operatingMode = store.operatingMode || KeyManagementService.resolveOperatingMode();
     const kekMechanism = store.wrappedDek?.kekMechanism || 'HKDF_LOCAL_KEK_FILE';
-
-    const securityWarnings: string[] = [];
-    if ((process.env.WINHOOD_MASTER_KEY_SECRET || '').trim().length >= 16) {
-      securityWarnings.push(
-        'Alias legado WINHOOD_MASTER_KEY_SECRET detectado; migre para o nome canônico WINHOOD_KEYSTORE_MASTER_SECRET.'
-      );
-    }
-    if ((process.env.SONAR_SECRET_SALT || '').trim().length >= 16 && !hasEnvVault) {
-      securityWarnings.push(
-        'SONAR_SECRET_SALT detectado apenas para leitura retrocompatível; configure WINHOOD_VAULT_SECRET para cifragem ativa.'
-      );
-    }
-    if (process.env.NODE_ENV === 'production' || operatingMode === 'PRODUCTION_SECURE') {
-      if (!hasEnvEvidence) {
-        securityWarnings.push(
-          'Produção utilizando keystore local para HMAC de evidências; configure WINHOOD_EVIDENCE_HMAC_SECRET.'
-        );
-      }
-      if (!hasEnvVault) {
-        securityWarnings.push(
-          'Produção utilizando keystore local para cofre AES-256; configure WINHOOD_VAULT_SECRET.'
-        );
-      }
-    }
-    securityWarnings.push(
-      'Limitação física local: sem TPM ou âncora remota independente, um atacante com escrita administrativa total no diretório local pode substituir simultaneamente keystore.json, .sha256, .seq e trust-store.json.'
+    const securityWarnings = KeyManagementService.buildSecurityWarnings(
+      operatingMode,
+      hasEnvEvidence,
+      hasEnvVault
     );
 
     return {

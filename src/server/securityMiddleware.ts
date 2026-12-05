@@ -14,6 +14,15 @@ export const DEFAULT_TRACKER_TTL_MS = 15 * 60_000;
 const IPV4_OR_CIDR_REGEX =
   /^(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\/(?:3[0-2]|[12]?\d))?$/;
 
+const FALSY_PROXY_TOKENS = new Set(['false', '0', 'off', 'no']);
+const NAMED_PROXY_SUBNETS = new Set(['loopback', 'linklocal', 'uniquelocal']);
+const VALID_DEPLOYMENT_MODES = new Set<DeploymentMode>([
+  'LOCAL_DESKTOP',
+  'LOCAL_WEB',
+  'REMOTE_DEPLOYMENT',
+]);
+const LOOPBACK_HOSTS = new Set(['', '127.0.0.1', 'localhost', '::1']);
+
 export function resolveTrustProxyConfig(
   rawValue?: string | number | boolean
 ): boolean | number | string | string[] {
@@ -23,11 +32,10 @@ export function resolveTrustProxyConfig(
     return Number.isInteger(rawValue) && rawValue >= 1 && rawValue <= 10 ? rawValue : false;
   }
   const trimmed = String(rawValue).trim();
-  if (!trimmed) return false;
   const lower = trimmed.toLowerCase();
-  if (lower === 'false' || lower === '0' || lower === 'off' || lower === 'no') return false;
+  if (!trimmed || FALSY_PROXY_TOKENS.has(lower)) return false;
   if (lower === 'true') return 1;
-  if (lower === 'loopback' || lower === 'linklocal' || lower === 'uniquelocal') return lower;
+  if (NAMED_PROXY_SUBNETS.has(lower)) return lower;
   if (/^\d+$/.test(trimmed)) {
     const hops = Number.parseInt(trimmed, 10);
     return hops >= 1 && hops <= 10 ? hops : false;
@@ -36,13 +44,10 @@ export function resolveTrustProxyConfig(
     .split(',')
     .map((p) => p.trim())
     .filter(Boolean);
-  if (
+  const allValidSubnets =
     parts.length > 0 &&
-    parts.every((p) => IPV4_OR_CIDR_REGEX.test(p) || p === '::1' || p === 'loopback')
-  ) {
-    return parts;
-  }
-  return false;
+    parts.every((p) => IPV4_OR_CIDR_REGEX.test(p) || p === '::1' || p === 'loopback');
+  return allValidSubnets ? parts : false;
 }
 
 export function resolveDeploymentMode(options?: {
@@ -52,23 +57,22 @@ export function resolveDeploymentMode(options?: {
 }): DeploymentMode {
   const explicit = (options?.deploymentMode || process.env.WINHOOD_DEPLOYMENT_MODE || '')
     .trim()
-    .toUpperCase();
-  if (explicit === 'LOCAL_DESKTOP' || explicit === 'LOCAL_WEB' || explicit === 'REMOTE_DEPLOYMENT') {
-    return explicit as DeploymentMode;
+    .toUpperCase() as DeploymentMode;
+  if (VALID_DEPLOYMENT_MODES.has(explicit)) {
+    return explicit;
   }
   if (options?.environment === 'REMOTE_DEPLOYMENT') {
     return 'REMOTE_DEPLOYMENT';
   }
-  if (
+  const isDesktopEnv =
     options?.environment === 'ELECTRON_DESKTOP' ||
     options?.environment === 'WINDOWS_PACKAGED' ||
-    process.env.WINHOOD_RUNTIME_ENV === 'ELECTRON_DESKTOP'
-  ) {
+    process.env.WINHOOD_RUNTIME_ENV === 'ELECTRON_DESKTOP';
+  if (isDesktopEnv) {
     return 'LOCAL_DESKTOP';
   }
   const host = (options?.host || '').trim().toLowerCase();
-  const isLoopback = !host || host === '127.0.0.1' || host === 'localhost' || host === '::1';
-  if (!isLoopback && process.env.NODE_ENV === 'production') {
+  if (!LOOPBACK_HOSTS.has(host) && process.env.NODE_ENV === 'production') {
     return 'REMOTE_DEPLOYMENT';
   }
   return 'LOCAL_WEB';

@@ -1221,7 +1221,12 @@ export const FindingsAndDevSecOpsModule: React.FC<FindingsAndDevSecOpsModuleProp
                         id="lifecycle-select"
                         disabled={isTriageLoading}
                         value={item.lifecycleState || 'CONFIRMED'}
-                        onChange={(e) => handleUpdateFindingStatus(item, e.target.value as any)}
+                        onChange={(e) =>
+                          handleUpdateFindingStatus(
+                            item,
+                            e.target.value as Parameters<typeof handleUpdateFindingStatus>[1]
+                          )
+                        }
                         className="rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0f141c] px-2 py-1 text-[11px] font-mono text-slate-900 dark:text-slate-100"
                       >
                         <option value="CONFIRMED">1. CONFIRMED (Confirmada)</option>

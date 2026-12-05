@@ -163,7 +163,8 @@ export function evaluateCleanAsYouCodeGate<T extends DiffFindingLike>(
 
 const isDirectExecution =
   typeof process !== 'undefined' &&
-  process.argv[1] &&
+  typeof process.argv[1] === 'string' &&
+  /(?:^|[\\/])NewCodeDiffEngine\.(?:ts|mts|js|mjs|cjs)$/i.test(process.argv[1]) &&
   import.meta.url === pathToFileURL(process.argv[1]).href;
 
 if (isDirectExecution) {

@@ -431,7 +431,11 @@ describe('Windows Desktop Architecture, Electron Security & Lifecycle Suite (FAS
           on: () => {},
           whenReady: async () => {},
         },
-        BrowserWindow: class {},
+        BrowserWindow: class {
+          webContents = {};
+          show() {}
+          async loadURL() {}
+        },
       };
 
       const secondaryResult = await bootstrapWindowsDesktop({

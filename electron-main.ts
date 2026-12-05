@@ -91,8 +91,8 @@ export async function waitForBackendHealth(params: {
       } else {
         lastError = `HTTP ${res.status} em ${healthUrl}`;
       }
-    } catch (err: any) {
-      lastError = err?.message || 'Falha de conexão local.';
+    } catch (err: unknown) {
+      lastError = err instanceof Error && err.message ? err.message : 'Falha de conexão local.';
     } finally {
       clearTimeout(timer);
     }
@@ -158,12 +158,69 @@ export function isAllowedExternalRepoUrl(rawUrl: string): boolean {
   }
 }
 
-function loadElectronRuntime(): any | null {
+export interface ElectronWebContentsLike {
+  getURL?: () => string;
+  setWindowOpenHandler?: (handler: (details: { url: string }) => { action: 'deny' | 'allow' }) => void;
+  on?: (event: string, listener: (event: { preventDefault: () => void }, url: string) => void) => void;
+}
+
+export interface ElectronIpcEventLike {
+  senderFrame?: { url?: string };
+}
+
+export interface ElectronRuntimeLike {
+  app: {
+    requestSingleInstanceLock?: () => boolean;
+    quit: () => void;
+    on: (event: string, listener: () => void) => void;
+    getPath: (name: string) => string;
+    whenReady: () => Promise<void>;
+  };
+  BrowserWindow: new (options: Record<string, unknown>) => {
+    isMinimized?: () => boolean;
+    restore?: () => void;
+    show: () => void;
+    focus?: () => void;
+    loadURL: (url: string) => Promise<void>;
+    webContents: ElectronWebContentsLike;
+  };
+  ipcMain?: {
+    handle?: (
+      channel: string,
+      listener: (event: ElectronIpcEventLike, payload?: { url?: string }) => unknown
+    ) => void;
+  };
+  session?: {
+    defaultSession?: {
+      setPermissionCheckHandler?: (
+        handler: (
+          webContents: ElectronWebContentsLike | null,
+          permission: string,
+          requestingOrigin: string
+        ) => boolean
+      ) => void;
+      setPermissionRequestHandler?: (
+        handler: (
+          webContents: ElectronWebContentsLike | null,
+          permission: string,
+          callback: (granted: boolean) => void,
+          details?: { requestingUrl?: string }
+        ) => void
+      ) => void;
+    };
+  };
+  shell?: {
+    openPath?: (folderPath: string) => Promise<string>;
+    openExternal?: (url: string) => Promise<void>;
+  };
+}
+
+function loadElectronRuntime(): ElectronRuntimeLike | null {
   try {
     const req = createRequire(import.meta.url);
-    const mod = req('electron');
-    if (mod && typeof mod === 'object' && mod.app) {
-      return mod;
+    const mod = req('electron') as Partial<ElectronRuntimeLike> | null;
+    if (mod && typeof mod === 'object' && mod.app && mod.BrowserWindow) {
+      return mod as ElectronRuntimeLike;
     }
   } catch {
     // Not running inside Electron binary
@@ -213,94 +270,170 @@ export function removeDesktopRuntimeStatus(logsDir: string): void {
   }
 }
 
-export async function bootstrapWindowsDesktop(options?: {
-  customDataDir?: string;
-  preferredPort?: number;
-  headlessCheckOnly?: boolean;
-  readyTimeoutMs?: number;
-  electronOverride?: any;
-}) {
-  process.env.WINHOOD_RUNTIME_ENV = 'ELECTRON_DESKTOP';
-  const electron = options?.electronOverride ?? loadElectronRuntime();
-  const isElectronBinary = Boolean(electron?.app && electron?.BrowserWindow);
+function resolveDesktopPreferredPort(explicitPort?: number): number {
+  if (explicitPort !== undefined) return explicitPort;
+  const envPreferredPort = Number.parseInt(process.env.WINHOOD_DESKTOP_PORT || '', 10);
+  if (Number.isInteger(envPreferredPort) && envPreferredPort >= 0 && envPreferredPort <= 65535) {
+    return envPreferredPort;
+  }
+  return 3000;
+}
 
-  // 0. Acquire Single-Instance Lock BEFORE initializing data dirs, starting backend, or touching runtime-status.json (WH-AUD-008)
-  let activeMainWindow: {
-    isMinimized?: () => boolean;
-    restore?: () => void;
-    show?: () => void;
-    focus?: () => void;
-  } | null = null;
-
-  if (isElectronBinary && !options?.headlessCheckOnly) {
-    const hasSingleInstanceLock = electron.app.requestSingleInstanceLock?.() ?? true;
-    if (!hasSingleInstanceLock) {
-      electron.app.quit?.();
-      return null;
+function configureElectronSessionPermissions(
+  session: ElectronRuntimeLike['session'],
+  backendUrl: string
+): void {
+  if (!session?.defaultSession) return;
+  const allowedPermissions = new Set(['clipboard-sanitized-write', 'clipboard-read']);
+  session.defaultSession.setPermissionCheckHandler?.(
+    (webContents: ElectronWebContentsLike | null, permission: string, requestingOrigin: string) => {
+      const originToCheck = requestingOrigin || webContents?.getURL?.() || '';
+      if (!isAuthorizedLoopbackSender(originToCheck, backendUrl)) return false;
+      return allowedPermissions.has(permission);
     }
-    electron.app.on?.('second-instance', () => {
-      if (activeMainWindow) {
-        if (activeMainWindow.isMinimized?.()) {
-          activeMainWindow.restore?.();
-        }
-        activeMainWindow.show?.();
-        activeMainWindow.focus?.();
-      }
-    });
-  }
-
-  // 1. Resolve writable userData directory (honors explicit customDataDir & WINHOOD_DATA_DIR, never Program Files)
-  const envDataDir = (process.env.WINHOOD_DATA_DIR || '').trim();
-  const rawUserData =
-    options?.customDataDir ||
-    envDataDir ||
-    (isElectronBinary ? electron.app.getPath('userData') : resolveWinHoodDataRoot());
-
-  if (isReadOnlyProgramFilesPath(rawUserData)) {
-    throw new Error(
-      `FATAL_STORAGE_POLICY: Diretório de dados não pode residir em Program Files (${rawUserData}).`
-    );
-  }
-
-  const layout = ensureWinHoodDirectories(rawUserData);
-  process.env.WINHOOD_DATA_DIR = layout.rootDataDir;
-  appendDesktopLog(
-    layout.logsDir,
-    `Starting WinHood Desktop bootstrap (pid=${process.pid}, electron=${isElectronBinary}, dataDir=${layout.rootDataDir})`
   );
+  session.defaultSession.setPermissionRequestHandler?.(
+    (
+      webContents: ElectronWebContentsLike | null,
+      permission: string,
+      callback: (granted: boolean) => void,
+      details?: { requestingUrl?: string }
+    ) => {
+      const originToCheck = details?.requestingUrl || webContents?.getURL?.() || '';
+      if (!isAuthorizedLoopbackSender(originToCheck, backendUrl)) {
+        callback(false);
+        return;
+      }
+      callback(allowedPermissions.has(permission));
+    }
+  );
+}
 
-  // 2. Resolve frontend dist directory
+function registerElectronIpcHandlers(params: {
+  ipcMain: ElectronRuntimeLike['ipcMain'];
+  shell: ElectronRuntimeLike['shell'];
+  startedBackend: StartedWinHoodServer;
+  desktopWindowUrl: string;
+  layout: ReturnType<typeof ensureWinHoodDirectories>;
+}): void {
+  const { ipcMain, shell, startedBackend, desktopWindowUrl, layout } = params;
+  if (!ipcMain?.handle) return;
+
+  const assertAuthorized = (event: ElectronIpcEventLike) => {
+    const senderUrl = event?.senderFrame?.url;
+    if (!isAuthorizedLoopbackSender(senderUrl, startedBackend.url)) {
+      throw new Error('UNAUTHORIZED_IPC_SENDER');
+    }
+  };
+
+  ipcMain.handle('winhood:get-runtime-info', (event: ElectronIpcEventLike) => {
+    assertAuthorized(event);
+    return {
+      platform: process.platform,
+      arch: process.arch,
+      electronVersion: process.versions.electron || null,
+      nodeVersion: process.versions.node,
+      backendUrl: desktopWindowUrl,
+      backendPort: startedBackend.port,
+      userDataDir: layout.rootDataDir,
+    };
+  });
+
+  ipcMain.handle('winhood:get-backend-health', async (event: ElectronIpcEventLike) => {
+    assertAuthorized(event);
+    return waitForBackendHealth({
+      baseUrl: startedBackend.url,
+      port: startedBackend.port,
+      maxAttempts: 3,
+      intervalMs: 100,
+    });
+  });
+
+  ipcMain.handle('winhood:open-logs-folder', async (event: ElectronIpcEventLike) => {
+    assertAuthorized(event);
+    if (shell?.openPath) {
+      await shell.openPath(layout.logsDir);
+    }
+    return { opened: true, logsDir: layout.logsDir };
+  });
+
+  ipcMain.handle(
+    'winhood:open-external-url',
+    async (event: ElectronIpcEventLike, payload?: { url?: string }) => {
+      assertAuthorized(event);
+      const targetUrl = typeof payload?.url === 'string' ? payload.url.trim() : '';
+      if (!isAllowedExternalRepoUrl(targetUrl)) {
+        throw new Error(
+          'EXTERNAL_URL_FORBIDDEN: Apenas URLs HTTPS de repositórios públicos do GitHub são permitidas.'
+        );
+      }
+      if (shell?.openExternal) {
+        await shell.openExternal(targetUrl);
+      }
+      return { opened: true };
+    }
+  );
+}
+
+interface DesktopMainWindowRef {
+  isMinimized?: () => boolean;
+  restore?: () => void;
+  show?: () => void;
+  focus?: () => void;
+}
+
+function acquireSingleInstanceLockOrQuit(
+  electron: ElectronRuntimeLike | null,
+  isElectronBinary: boolean,
+  headlessCheckOnly: boolean | undefined,
+  getMainWindow: () => DesktopMainWindowRef | null
+): boolean {
+  if (!isElectronBinary || headlessCheckOnly || !electron) return true;
+  const hasLock = electron.app.requestSingleInstanceLock?.() ?? true;
+  if (!hasLock) {
+    electron.app.quit?.();
+    return false;
+  }
+  electron.app.on?.('second-instance', () => {
+    const win = getMainWindow();
+    if (!win) return;
+    if (win.isMinimized?.()) win.restore?.();
+    win.show?.();
+    win.focus?.();
+  });
+  return true;
+}
+
+function resolveDesktopDistPath(): string {
   const candidateDistPaths = [
     path.resolve(__dirname, 'dist'),
     path.resolve(__dirname, '..', 'dist'),
     path.resolve(process.cwd(), 'dist'),
   ];
-  const resolvedDistPath =
+  return (
     candidateDistPaths.find((p) => fs.existsSync(path.join(p, 'index.html'))) ||
-    candidateDistPaths[0];
+    candidateDistPaths[0]
+  );
+}
 
-  // 3. Start embedded backend on loopback 127.0.0.1
-  const envPreferredPort = Number.parseInt(process.env.WINHOOD_DESKTOP_PORT || '', 10);
-  const preferredPort =
-    options?.preferredPort !== undefined
-      ? options.preferredPort
-      : Number.isInteger(envPreferredPort) && envPreferredPort >= 0 && envPreferredPort <= 65535
-        ? envPreferredPort
-        : 3000;
-
+async function startAndVerifyDesktopBackend(params: {
+  layout: ReturnType<typeof ensureWinHoodDirectories>;
+  preferredPort: number;
+  readyTimeoutMs?: number;
+}) {
+  const { layout, preferredPort, readyTimeoutMs } = params;
   const startedBackend: StartedWinHoodServer = await startServer({
     dataDir: layout.rootDataDir,
     host: '127.0.0.1',
     port: preferredPort,
-    distPath: resolvedDistPath,
+    distPath: resolveDesktopDistPath(),
     deploymentMode: 'LOCAL_DESKTOP',
     environment: 'ELECTRON_DESKTOP',
     enableVite: false,
   });
 
-  // 4. Verify real /api/health endpoint before opening window
   const timeoutMs =
-    options?.readyTimeoutMs ??
+    readyTimeoutMs ??
     Math.max(
       2000,
       Number.parseInt(process.env.WINHOOD_BACKEND_READY_TIMEOUT_MS || '20000', 10) || 20000
@@ -325,6 +458,144 @@ export async function bootstrapWindowsDesktop(options?: {
       `FATAL_BACKEND_HEALTH: Backend não respondeu em ${startedBackend.url}/api/health após ${health.attempts} tentativas (${health.errorMessage}).`
     );
   }
+
+  return { startedBackend, health };
+}
+
+function resolveDesktopUserDataPath(
+  options: { customDataDir?: string } | undefined,
+  electron: ElectronRuntimeLike | null,
+  isElectronBinary: boolean
+): string {
+  const envDataDir = (process.env.WINHOOD_DATA_DIR || '').trim();
+  const rawUserData =
+    options?.customDataDir ||
+    envDataDir ||
+    (isElectronBinary ? electron!.app.getPath('userData') : resolveWinHoodDataRoot());
+
+  if (isReadOnlyProgramFilesPath(rawUserData)) {
+    throw new Error(
+      `FATAL_STORAGE_POLICY: Diretório de dados não pode residir em Program Files (${rawUserData}).`
+    );
+  }
+  return rawUserData;
+}
+
+async function launchElectronDesktopWindow(params: {
+  electron: ElectronRuntimeLike;
+  startedBackend: StartedWinHoodServer;
+  desktopWindowUrl: string;
+  layout: ReturnType<typeof ensureWinHoodDirectories>;
+  onWindowCreated: (win: DesktopMainWindowRef) => void;
+}) {
+  const { electron, startedBackend, desktopWindowUrl, layout, onWindowCreated } = params;
+  const { app, BrowserWindow, ipcMain, session, shell } = electron;
+
+  await app.whenReady();
+  configureElectronSessionPermissions(session, startedBackend.url);
+
+  const preloadCandidates = [
+    path.resolve(__dirname, 'electron-preload.cjs'),
+    path.resolve(__dirname, 'electron-preload.js'),
+    path.resolve(__dirname, 'dist-desktop', 'electron-preload.cjs'),
+  ];
+  const resolvedPreloadPath =
+    preloadCandidates.find((p) => fs.existsSync(p)) || preloadCandidates[0];
+
+  registerElectronIpcHandlers({ ipcMain, shell, startedBackend, desktopWindowUrl, layout });
+
+  const mainWindow = new BrowserWindow({
+    width: 1440,
+    height: 900,
+    minWidth: 1024,
+    minHeight: 700,
+    backgroundColor: '#0b1120',
+    title: 'WinHood Benchmark & Quality Analyzer',
+    show: false,
+    webPreferences: {
+      ...ELECTRON_SECURITY_WEB_PREFERENCES,
+      preload: resolvedPreloadPath,
+    },
+  });
+  onWindowCreated(mainWindow);
+
+  mainWindow.webContents.setWindowOpenHandler?.(({ url }: { url: string }) => {
+    if (isAllowedExternalRepoUrl(url) && shell?.openExternal) {
+      void shell.openExternal(url);
+    }
+    return { action: 'deny' };
+  });
+  mainWindow.webContents.on?.(
+    'will-navigate',
+    (event: { preventDefault: () => void }, navigationUrl: string) => {
+      if (!isAuthorizedLoopbackSender(navigationUrl, startedBackend.url)) {
+        event.preventDefault();
+      }
+    }
+  );
+
+  await mainWindow.loadURL(desktopWindowUrl);
+  mainWindow.show();
+
+  let shuttingDown = false;
+  const shutdownCleanly = async () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    appendDesktopLog(layout.logsDir, `Shutting down embedded backend on port ${startedBackend.port}`);
+    removeDesktopRuntimeStatus(layout.logsDir);
+    await startedBackend.close().catch(() => {});
+  };
+
+  app.on('before-quit', () => {
+    void shutdownCleanly();
+  });
+
+  app.on('window-all-closed', () => {
+    void shutdownCleanly().finally(() => {
+      if (process.platform !== 'darwin') {
+        app.quit();
+      }
+    });
+  });
+}
+
+export async function bootstrapWindowsDesktop(options?: {
+  customDataDir?: string;
+  preferredPort?: number;
+  headlessCheckOnly?: boolean;
+  readyTimeoutMs?: number;
+  electronOverride?: Partial<ElectronRuntimeLike> | null;
+}) {
+  process.env.WINHOOD_RUNTIME_ENV = 'ELECTRON_DESKTOP';
+  const electron = (options?.electronOverride ?? loadElectronRuntime()) as ElectronRuntimeLike | null;
+  const isElectronBinary = Boolean(electron?.app && electron?.BrowserWindow);
+
+  // 0. Acquire Single-Instance Lock BEFORE initializing data dirs, starting backend, or touching runtime-status.json (WH-AUD-008)
+  let activeMainWindow: DesktopMainWindowRef | null = null;
+  const lockAcquired = acquireSingleInstanceLockOrQuit(
+    electron,
+    isElectronBinary,
+    options?.headlessCheckOnly,
+    () => activeMainWindow
+  );
+  if (!lockAcquired) return null;
+
+  // 1. Resolve writable userData directory (honors explicit customDataDir & WINHOOD_DATA_DIR, never Program Files)
+  const rawUserData = resolveDesktopUserDataPath(options, electron, isElectronBinary);
+  const layout = ensureWinHoodDirectories(rawUserData);
+  process.env.WINHOOD_DATA_DIR = layout.rootDataDir;
+  appendDesktopLog(
+    layout.logsDir,
+    `Starting WinHood Desktop bootstrap (pid=${process.pid}, electron=${isElectronBinary}, dataDir=${layout.rootDataDir})`
+  );
+
+  // 2-4. Start embedded backend on loopback 127.0.0.1 and verify /api/health
+  const preferredPort = resolveDesktopPreferredPort(options?.preferredPort);
+  const { startedBackend, health } = await startAndVerifyDesktopBackend({
+    layout,
+    preferredPort,
+    readyTimeoutMs: options?.readyTimeoutMs,
+  });
 
   const desktopWindowUrl = `http://localhost:${startedBackend.port}`;
   const healthUrl = `${stripTrailingSlashes(startedBackend.url)}/api/health`;
@@ -360,153 +631,14 @@ export async function bootstrapWindowsDesktop(options?: {
     };
   }
 
-  const { app, BrowserWindow, ipcMain, session, shell } = electron;
-
-  await app.whenReady();
-
-  // Strict permission allowlist for loopback Electron desktop window
-  if (session?.defaultSession) {
-    const allowedPermissions = new Set(['clipboard-sanitized-write', 'clipboard-read']);
-    session.defaultSession.setPermissionCheckHandler?.(
-      (webContents: any, permission: string, requestingOrigin: string) => {
-        const originToCheck = requestingOrigin || webContents?.getURL?.() || '';
-        if (!isAuthorizedLoopbackSender(originToCheck, startedBackend.url)) {
-          return false;
-        }
-        return allowedPermissions.has(permission);
-      }
-    );
-    session.defaultSession.setPermissionRequestHandler?.(
-      (webContents: any, permission: string, callback: (granted: boolean) => void, details: any) => {
-        const originToCheck = details?.requestingUrl || webContents?.getURL?.() || '';
-        if (!isAuthorizedLoopbackSender(originToCheck, startedBackend.url)) {
-          callback(false);
-          return;
-        }
-        callback(allowedPermissions.has(permission));
-      }
-    );
-  }
-
-  // 6. Register validated IPC handlers
-  const preloadCandidates = [
-    path.resolve(__dirname, 'electron-preload.cjs'),
-    path.resolve(__dirname, 'electron-preload.js'),
-    path.resolve(__dirname, 'dist-desktop', 'electron-preload.cjs'),
-  ];
-  const resolvedPreloadPath =
-    preloadCandidates.find((p) => fs.existsSync(p)) || preloadCandidates[0];
-
-  if (ipcMain?.handle) {
-    ipcMain.handle('winhood:get-runtime-info', (event: any) => {
-      const senderUrl = event?.senderFrame?.url;
-      if (!isAuthorizedLoopbackSender(senderUrl, startedBackend.url)) {
-        throw new Error('UNAUTHORIZED_IPC_SENDER');
-      }
-      return {
-        platform: process.platform,
-        arch: process.arch,
-        electronVersion: process.versions.electron || null,
-        nodeVersion: process.versions.node,
-        backendUrl: desktopWindowUrl,
-        backendPort: startedBackend.port,
-        userDataDir: layout.rootDataDir,
-      };
-    });
-
-    ipcMain.handle('winhood:get-backend-health', async (event: any) => {
-      const senderUrl = event?.senderFrame?.url;
-      if (!isAuthorizedLoopbackSender(senderUrl, startedBackend.url)) {
-        throw new Error('UNAUTHORIZED_IPC_SENDER');
-      }
-      return waitForBackendHealth({
-        baseUrl: startedBackend.url,
-        port: startedBackend.port,
-        maxAttempts: 3,
-        intervalMs: 100,
-      });
-    });
-
-    ipcMain.handle('winhood:open-logs-folder', async (event: any) => {
-      const senderUrl = event?.senderFrame?.url;
-      if (!isAuthorizedLoopbackSender(senderUrl, startedBackend.url)) {
-        throw new Error('UNAUTHORIZED_IPC_SENDER');
-      }
-      if (shell?.openPath) {
-        await shell.openPath(layout.logsDir);
-      }
-      return { opened: true, logsDir: layout.logsDir };
-    });
-
-    ipcMain.handle('winhood:open-external-url', async (event: any, payload?: { url?: string }) => {
-      const senderUrl = event?.senderFrame?.url;
-      if (!isAuthorizedLoopbackSender(senderUrl, startedBackend.url)) {
-        throw new Error('UNAUTHORIZED_IPC_SENDER');
-      }
-      const targetUrl = typeof payload?.url === 'string' ? payload.url.trim() : '';
-      if (!isAllowedExternalRepoUrl(targetUrl)) {
-        throw new Error(
-          'EXTERNAL_URL_FORBIDDEN: Apenas URLs HTTPS de repositórios públicos do GitHub são permitidas.'
-        );
-      }
-      if (shell?.openExternal) {
-        await shell.openExternal(targetUrl);
-      }
-      return { opened: true };
-    });
-  }
-
-  // 7. Create hardened BrowserWindow
-  const mainWindow = new BrowserWindow({
-    width: 1440,
-    height: 900,
-    minWidth: 1024,
-    minHeight: 700,
-    backgroundColor: '#0b1120',
-    title: 'WinHood Benchmark & Quality Analyzer',
-    show: false,
-    webPreferences: {
-      ...ELECTRON_SECURITY_WEB_PREFERENCES,
-      preload: resolvedPreloadPath,
+  await launchElectronDesktopWindow({
+    electron: electron!,
+    startedBackend,
+    desktopWindowUrl,
+    layout,
+    onWindowCreated: (win) => {
+      activeMainWindow = win;
     },
-  });
-  activeMainWindow = mainWindow;
-
-  // 8. Navigation and popup hardening
-  mainWindow.webContents.setWindowOpenHandler?.(({ url }: { url: string }) => {
-    if (isAllowedExternalRepoUrl(url) && shell?.openExternal) {
-      void shell.openExternal(url);
-    }
-    return { action: 'deny' };
-  });
-  mainWindow.webContents.on?.('will-navigate', (event: any, navigationUrl: string) => {
-    if (!isAuthorizedLoopbackSender(navigationUrl, startedBackend.url)) {
-      event.preventDefault();
-    }
-  });
-
-  await mainWindow.loadURL(desktopWindowUrl);
-  mainWindow.show();
-
-  let shuttingDown = false;
-  const shutdownCleanly = async () => {
-    if (shuttingDown) return;
-    shuttingDown = true;
-    appendDesktopLog(layout.logsDir, `Shutting down embedded backend on port ${startedBackend.port}`);
-    removeDesktopRuntimeStatus(layout.logsDir);
-    await startedBackend.close().catch(() => {});
-  };
-
-  app.on('before-quit', () => {
-    void shutdownCleanly();
-  });
-
-  app.on('window-all-closed', () => {
-    void shutdownCleanly().finally(() => {
-      if (process.platform !== 'darwin') {
-        app.quit();
-      }
-    });
   });
 
   return {

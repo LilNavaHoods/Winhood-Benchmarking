@@ -305,10 +305,11 @@ const reportJson = {
     },
   },
   scope: {
-    coverageScopeType: 'C8_V8_TO_ISTANBUL_13_DOMAINS_ALL_TRUE',
+    coverageScopeType: `C8_V8_TO_ISTANBUL_${OFFICIAL_13_COVERAGE_DOMAINS.length}_DOMAINS_ALL_TRUE`,
     note: 'Cobertura oficial via c8 + v8-to-istanbul com all: true (arquivos elegíveis não importados permanecem no denominador com 0%) e validação estrita de SourceMaps.',
     auditedDirectories: coreAuditedPrefixes,
     official13Domains: OFFICIAL_13_COVERAGE_DOMAINS.map((d) => d.id),
+    official16Domains: OFFICIAL_13_COVERAGE_DOMAINS.map((d) => d.id),
     excludedPatterns: c8Exclude,
     auditedFilesCount: auditedModulesSummary.filesCount,
     instrumented13DomainsFilesCount: all13DomainsSummary.filesCount,
@@ -327,7 +328,7 @@ const reportJson = {
     branches: auditedModulesSummary.branches,
   },
   global: {
-    scopeLabel: 'Audited Core Engine Modules (6 domains, c8 all:true) + All 13 Domains Inventory',
+    scopeLabel: `Audited Core Engine Modules (6 domains, c8 all:true) + All ${OFFICIAL_13_COVERAGE_DOMAINS.length} Domains Inventory`,
     filesCount: auditedModulesSummary.filesCount,
     statementsPct: auditedModulesSummary.statementsPct,
     linesPct: auditedModulesSummary.linesPct,
@@ -337,8 +338,13 @@ const reportJson = {
     all13DomainsLinesPct: all13DomainsSummary.linesPct,
     all13DomainsFunctionsPct: all13DomainsSummary.functionsPct,
     all13DomainsBranchesPct: all13DomainsSummary.branchesPct,
+    all16DomainsFilesCount: all13DomainsSummary.filesCount,
+    all16DomainsLinesPct: all13DomainsSummary.linesPct,
+    all16DomainsFunctionsPct: all13DomainsSummary.functionsPct,
+    all16DomainsBranchesPct: all13DomainsSummary.branchesPct,
   },
   domains13: domainsByKey,
+  domains16: domainsByKey,
   criticalModules: {
     'src/scoring': scoringSummary,
     'src/evidence': evidenceSummary,
@@ -378,11 +384,16 @@ fs.writeFileSync(
 
 console.log('[WinHood c8 Coverage Summary]', JSON.stringify(reportJson.global, null, 2));
 if (domainShortfalls.length > 0) {
-  console.log('[WinHood 13-Domain Threshold Notice (Honest Deficit Tracking)]:\n - ' + domainShortfalls.join('\n - '));
+  console.log(
+    `[WinHood ${OFFICIAL_13_COVERAGE_DOMAINS.length}-Domain Threshold Notice (Honest Deficit Tracking)]:\n - ` +
+      domainShortfalls.join('\n - ')
+  );
 }
 
 if (!passed) {
   console.error('[WinHood Coverage Gate FAILED]:\n - ' + failures.join('\n - '));
   process.exit(1);
 }
-console.log('[WinHood Coverage Gate PASSED] c8 + v8-to-istanbul (all: true) verified across 13 official domains.');
+console.log(
+  `[WinHood Coverage Gate PASSED] c8 + v8-to-istanbul (all: true) verified across ${OFFICIAL_13_COVERAGE_DOMAINS.length} official domains.`
+);

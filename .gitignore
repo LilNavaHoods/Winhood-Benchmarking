@@ -3,6 +3,7 @@ build/
 dist/
 dist-desktop/
 dist-server/
+dist-cli/
 coverage/
 .DS_Store
 *.log

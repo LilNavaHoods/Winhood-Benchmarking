@@ -15,12 +15,18 @@ interface AnalysisProgressHeaderBannerProps {
   onRefresh?: () => Promise<void>;
 }
 
-export const AnalysisProgressHeaderBanner: React.FC<AnalysisProgressHeaderBannerProps> = ({
-  activeRun,
-  onCancelRun,
-  onRefresh,
-}) => {
-  const [canceling, setCanceling] = useState(false);
+function formatEtaSeconds(seconds: number): string {
+  if (seconds <= 0) return 'Concluindo...';
+  if (seconds < 60) return `~${seconds}s restantes`;
+  const mins = Math.floor(seconds / 60);
+  const secs = seconds % 60;
+  return `~${mins}m ${secs}s restantes`;
+}
+
+function useRunProgressPolling(
+  activeRun: BenchmarkRun | null,
+  onRefresh?: () => Promise<void>
+): BenchmarkRunProgress | null {
   const [localProgress, setLocalProgress] = useState<BenchmarkRunProgress | null>(
     activeRun?.progress || null
   );
@@ -34,11 +40,9 @@ export const AnalysisProgressHeaderBanner: React.FC<AnalysisProgressHeaderBanner
   const activeRunId = activeRun?.id;
   const activeRunStatus = activeRun?.status;
 
-  // Polling em tempo real se a corrida estiver com status RUNNING
   useEffect(() => {
     if (!activeRunId || activeRunStatus !== 'RUNNING') return;
-    const safeRunId = activeRunId;
-    if (!/^[a-zA-Z0-9_-]+$/.test(safeRunId)) return;
+    if (!/^[a-zA-Z0-9_-]+$/.test(activeRunId)) return;
 
     let cancelled = false;
     let inFlight = false;
@@ -51,25 +55,19 @@ export const AnalysisProgressHeaderBanner: React.FC<AnalysisProgressHeaderBanner
       activeController = controller;
       try {
         const res = await fetch(
-          `/api/benchmark-runs/${encodeURIComponent(safeRunId)}/progress`,
+          `/api/benchmark-runs/${encodeURIComponent(activeRunId)}/progress`,
           { signal: controller.signal }
         );
         if (!cancelled && res.ok) {
           const data = await res.json();
           if (cancelled) return;
-          if (data.progress) {
-            setLocalProgress(data.progress);
-          }
-          if (data.status && data.status !== 'RUNNING') {
-            void onRefresh?.();
-          }
+          if (data.progress) setLocalProgress(data.progress);
+          if (data.status && data.status !== 'RUNNING') void onRefresh?.();
         }
       } catch {
         // Ignora erros de polling momentâneos ou abort no unmount
       } finally {
-        if (activeController === controller) {
-          activeController = null;
-        }
+        if (activeController === controller) activeController = null;
         inFlight = false;
       }
     };
@@ -84,6 +82,17 @@ export const AnalysisProgressHeaderBanner: React.FC<AnalysisProgressHeaderBanner
       clearInterval(interval);
     };
   }, [activeRunId, activeRunStatus, onRefresh]);
+
+  return localProgress;
+}
+
+export const AnalysisProgressHeaderBanner: React.FC<AnalysisProgressHeaderBannerProps> = ({
+  activeRun,
+  onCancelRun,
+  onRefresh,
+}) => {
+  const [canceling, setCanceling] = useState(false);
+  const localProgress = useRunProgressPolling(activeRun, onRefresh);
 
   if (!activeRun || activeRun.status !== 'RUNNING') {
     return null;
@@ -108,13 +117,7 @@ export const AnalysisProgressHeaderBanner: React.FC<AnalysisProgressHeaderBanner
     }
   };
 
-  const formatEta = (seconds: number) => {
-    if (seconds <= 0) return 'Concluindo...';
-    if (seconds < 60) return `~${seconds}s restantes`;
-    const mins = Math.floor(seconds / 60);
-    const secs = seconds % 60;
-    return `~${mins}m ${secs}s restantes`;
-  };
+  const formatEta = formatEtaSeconds;
 
   return (
     <div

@@ -189,7 +189,8 @@ export class SonarScannerExecutor {
 
     try {
       fs.writeFileSync(propsFilePath, params.propertiesContent, { encoding: 'utf8', mode: 0o600 });
-    } catch (writeErr: any) {
+    } catch (writeErr: unknown) {
+      const writeMsg = writeErr instanceof Error ? writeErr.message : String(writeErr);
       return {
         executed: false,
         exitCode: null,
@@ -198,7 +199,7 @@ export class SonarScannerExecutor {
         stdout: '',
         stderr: '',
         reportTask: null,
-        errorMessage: `Não foi possível gravar arquivo temporário de propriedades do scanner: ${writeErr?.message || String(writeErr)}`,
+        errorMessage: `Não foi possível gravar arquivo temporário de propriedades do scanner: ${writeMsg}`,
       };
     }
 
@@ -239,7 +240,7 @@ export class SonarScannerExecutor {
     let spawnSpec: ReturnType<typeof SonarScannerExecutor.buildPlatformSafeSpawnSpec>;
     try {
       spawnSpec = SonarScannerExecutor.buildPlatformSafeSpawnSpec(rawCommand, rawArgs);
-    } catch (valErr: any) {
+    } catch (valErr: unknown) {
       cleanupTempProps();
       return {
         executed: false,
@@ -249,7 +250,7 @@ export class SonarScannerExecutor {
         stdout: '',
         stderr: '',
         reportTask: null,
-        errorMessage: valErr?.message || String(valErr),
+        errorMessage: valErr instanceof Error ? valErr.message : String(valErr),
       };
     }
 
@@ -266,8 +267,9 @@ export class SonarScannerExecutor {
           ...spawnSpec.options,
           stdio: ['ignore', 'pipe', 'pipe'],
         });
-      } catch (err: any) {
+      } catch (err: unknown) {
         cleanupTempProps();
+        const errMsg = err instanceof Error ? err.message : String(err);
         resolve({
           executed: false,
           exitCode: null,
@@ -276,7 +278,7 @@ export class SonarScannerExecutor {
           stdout: '',
           stderr: '',
           reportTask: null,
-          errorMessage: `Falha ao iniciar processo isolado do scanner: ${err?.message || String(err)}`,
+          errorMessage: `Falha ao iniciar processo isolado do scanner: ${errMsg}`,
         });
         return;
       }

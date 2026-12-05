@@ -7,6 +7,7 @@ export default tseslint.config(
   {
     ignores: [
       'dist/**',
+      'dist-cli/**',
       'dist-desktop/**',
       'dist-server/**',
       'coverage/**',
@@ -70,7 +71,7 @@ export default tseslint.config(
           'ts-expect-error': 'allow-with-description',
         },
       ],
-      'complexity': ['warn', 30],
+      'complexity': ['warn', 20],
     },
   },
   {

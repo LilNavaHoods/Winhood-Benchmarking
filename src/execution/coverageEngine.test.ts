@@ -55,10 +55,10 @@ async function runMicroproject(
   }
 }
 
-test('CoverageDomainInventory provides single source of truth for 13 official domains and 3 independent indicators', () => {
-  assert.equal(OFFICIAL_13_COVERAGE_DOMAINS.length, 13);
+test('CoverageDomainInventory provides single source of truth for 16 official domains and 3 independent indicators', () => {
+  assert.equal(OFFICIAL_13_COVERAGE_DOMAINS.length, 16);
   const scan = scanOfficial13DomainsInventory(process.cwd());
-  assert.equal(scan.length, 13);
+  assert.equal(scan.length, 16);
   for (const dom of scan) {
     assert.ok(dom.eligibleFiles.length > 0, `Domain ${dom.domainId} must have eligible files`);
     for (const f of dom.eligibleFiles) {

@@ -115,6 +115,35 @@ function mapSarifLevelToSeverity(
   }
 }
 
+type SarifBenchmarkResult = NonNullable<
+  NonNullable<NonNullable<ExternalToolRunInput['sarif210']>['runs']>[number]['results']
+>[number];
+
+function mapSarifResultToBenchmarkFinding(
+  res: SarifBenchmarkResult,
+  fileToCaseId: Map<string, string>
+): ExternalToolBenchmarkFinding | null {
+  const physicalLocation = res.locations?.[0]?.physicalLocation;
+  const uri = (physicalLocation?.artifactLocation?.uri || '')
+    .replace(/\\/g, '/')
+    .replace(/^\.\//, '')
+    .replace(/^\/+/, '');
+  const caseId = fileToCaseId.get(uri);
+  if (!caseId) return null;
+
+  const cweTag = (res.properties?.tags || []).find((t) => /CWE-\d+/i.test(t));
+  const cweMatch = (res.properties?.cwe || cweTag || '').match(/CWE-\d+/i);
+  return {
+    caseId,
+    ruleId: String(res.ruleId || 'EXTERNAL_RULE'),
+    cwe: cweMatch ? cweMatch[0].toUpperCase() : null,
+    severity: mapSarifLevelToSeverity(res.level),
+    filePath: uri,
+    lineNumber: physicalLocation?.region?.startLine ?? 1,
+    message: res.message?.text,
+  };
+}
+
 export function extractFindingsFromSarifForCorpus(
   sarif: NonNullable<ExternalToolRunInput['sarif210']>,
   corpus: ControlledBenchmarkCase[]
@@ -129,26 +158,131 @@ export function extractFindingsFromSarifForCorpus(
   const findings: ExternalToolBenchmarkFinding[] = [];
   for (const run of sarif.runs || []) {
     for (const res of run.results || []) {
-      const uri = (res.locations?.[0]?.physicalLocation?.artifactLocation?.uri || '')
-        .replace(/\\/g, '/')
-        .replace(/^\.\//, '')
-        .replace(/^\/+/, '');
-      const caseId = fileToCaseId.get(uri);
-      if (!caseId) continue;
-      const cweTag = (res.properties?.tags || []).find((t) => /CWE-\d+/i.test(t));
-      const cweMatch = (res.properties?.cwe || cweTag || '').match(/CWE-\d+/i);
-      findings.push({
-        caseId,
-        ruleId: String(res.ruleId || 'EXTERNAL_RULE'),
-        cwe: cweMatch ? cweMatch[0].toUpperCase() : null,
-        severity: mapSarifLevelToSeverity(res.level),
-        filePath: uri,
-        lineNumber: res.locations?.[0]?.physicalLocation?.region?.startLine ?? 1,
-        message: res.message?.text,
-      });
+      const mapped = mapSarifResultToBenchmarkFinding(res, fileToCaseId);
+      if (mapped) findings.push(mapped);
     }
   }
   return findings;
+}
+
+function isFindingRelevantForBenchmarkCase(
+  f: { category: string; cwe?: string | null; originalRuleId: string },
+  item: ControlledBenchmarkCase
+): boolean {
+  if (item.vulnerabilityClass === 'HARDCODED_SECRETS') {
+    return f.category === 'SECRETS' || f.cwe === 'CWE-798';
+  }
+  if (item.vulnerabilityClass === 'INSECURE_CONFIG_IAC') {
+    return f.category === 'IAC';
+  }
+  if (item.vulnerabilityClass === 'CODE_QUALITY_COMPLEXITY') {
+    return f.category === 'CODE_QUALITY' || f.cwe === item.cwe;
+  }
+  if (item.vulnerabilityClass === 'WEAK_CRYPTO') {
+    return f.cwe === 'CWE-328' || f.cwe === 'CWE-327' || f.originalRuleId.includes('S4790');
+  }
+  return f.cwe === item.cwe || f.category === 'SAST';
+}
+
+function evaluateDetectorOnCorpus(
+  corpus: ControlledBenchmarkCase[],
+  meta: {
+    toolName: string;
+    toolVersion: string;
+    executionState: 'EXECUTED' | 'NOT_EXECUTED';
+    analyticalDepthDeclared: string;
+    runtimeMs: number | null;
+    limitations: string[];
+  },
+  detectedMap: Map<string, string[]>
+): ToolBenchmarkEvaluation {
+  if (meta.executionState === 'NOT_EXECUTED') {
+    return {
+      ...meta,
+      counts: { tp: 0, fp: 0, tn: 0, fn: 0, totalEvaluated: 0 },
+      metrics: computeConfusionMetrics({ tp: 0, fp: 0, tn: 0, fn: 0 }),
+      confidenceIntervals95: {
+        precision: computeWilson95ConfidenceInterval(0, 0),
+        recall: computeWilson95ConfidenceInterval(0, 0),
+      },
+      byClass: {},
+      detectedRuleIds: [],
+    };
+  }
+
+  let tp = 0;
+  let fp = 0;
+  let tn = 0;
+  let fn = 0;
+  const allRules = new Set<string>();
+  const byClassAcc: Record<string, { tp: number; fp: number; tn: number; fn: number }> = {};
+
+  for (const item of corpus) {
+    const classAcc = byClassAcc[item.vulnerabilityClass] ?? { tp: 0, fp: 0, tn: 0, fn: 0 };
+    byClassAcc[item.vulnerabilityClass] = classAcc;
+    const rules = detectedMap.get(item.caseId) || [];
+    for (const r of rules) allRules.add(r);
+    const detected = rules.length > 0;
+    if (item.expectedVulnerable && detected) {
+      tp += 1;
+      classAcc.tp += 1;
+    } else if (!item.expectedVulnerable && detected) {
+      fp += 1;
+      classAcc.fp += 1;
+    } else if (!item.expectedVulnerable && !detected) {
+      tn += 1;
+      classAcc.tn += 1;
+    } else {
+      fn += 1;
+      classAcc.fn += 1;
+    }
+  }
+
+  const byClass: ToolBenchmarkEvaluation['byClass'] = {};
+  for (const [cls, acc] of Object.entries(byClassAcc)) {
+    const m = computeConfusionMetrics(acc);
+    byClass[cls] = { ...acc, precision: m.precision, recall: m.recall };
+  }
+
+  return {
+    ...meta,
+    counts: { tp, fp, tn, fn, totalEvaluated: corpus.length },
+    metrics: computeConfusionMetrics({ tp, fp, tn, fn }),
+    confidenceIntervals95: {
+      precision: computeWilson95ConfidenceInterval(tp, tp + fp),
+      recall: computeWilson95ConfidenceInterval(tp, tp + fn),
+    },
+    byClass,
+    detectedRuleIds: Array.from(allRules).sort((a, b) => a.localeCompare(b)),
+  };
+}
+
+function computePairwiseOverlapForTool(
+  toolName: string,
+  corpus: ControlledBenchmarkCase[],
+  winhoodDetectedByCase: Map<string, string[]>,
+  extMap: Map<string, string[]>
+): CrossToolComparisonReport['pairwiseOverlap'][number] {
+  let bothDetectedTp = 0;
+  let onlyWinhoodTp = 0;
+  let onlyExternalTp = 0;
+  let neitherDetectedFn = 0;
+  for (const item of corpus) {
+    if (!item.expectedVulnerable) continue;
+    const whHit = (winhoodDetectedByCase.get(item.caseId) || []).length > 0;
+    const exHit = (extMap.get(item.caseId) || []).length > 0;
+    if (whHit && exHit) bothDetectedTp += 1;
+    else if (whHit && !exHit) onlyWinhoodTp += 1;
+    else if (!whHit && exHit) onlyExternalTp += 1;
+    else neitherDetectedFn += 1;
+  }
+  return {
+    externalTool: toolName,
+    bothDetectedTp,
+    onlyWinhoodTp,
+    onlyExternalTp,
+    neitherDetectedFn,
+  };
 }
 
 export class CrossToolBenchmarkHarness {
@@ -187,21 +321,7 @@ export class CrossToolBenchmarkHarness {
         },
         { deterministicTimestamp: generatedAt }
       );
-      const relevant = pipeline.findings.filter((f) => {
-        if (item.vulnerabilityClass === 'HARDCODED_SECRETS') {
-          return f.category === 'SECRETS' || f.cwe === 'CWE-798';
-        }
-        if (item.vulnerabilityClass === 'INSECURE_CONFIG_IAC') {
-          return f.category === 'IAC';
-        }
-        if (item.vulnerabilityClass === 'CODE_QUALITY_COMPLEXITY') {
-          return f.category === 'CODE_QUALITY' || f.cwe === item.cwe;
-        }
-        if (item.vulnerabilityClass === 'WEAK_CRYPTO') {
-          return f.cwe === 'CWE-328' || f.cwe === 'CWE-327' || f.originalRuleId.includes('S4790');
-        }
-        return f.cwe === item.cwe || f.category === 'SAST';
-      });
+      const relevant = pipeline.findings.filter((f) => isFindingRelevantForBenchmarkCase(f, item));
       winhoodDetectedByCase.set(
         item.caseId,
         Array.from(new Set(relevant.map((f) => f.originalRuleId)))
@@ -209,85 +329,14 @@ export class CrossToolBenchmarkHarness {
     }
     const winhoodRuntimeMs = Math.max(1, Math.round(performance.now() - winhoodStart));
 
-    const evaluateDetector = (
-      meta: {
-        toolName: string;
-        toolVersion: string;
-        executionState: 'EXECUTED' | 'NOT_EXECUTED';
-        analyticalDepthDeclared: string;
-        runtimeMs: number | null;
-        limitations: string[];
-      },
-      detectedMap: Map<string, string[]>
-    ): ToolBenchmarkEvaluation => {
-      if (meta.executionState === 'NOT_EXECUTED') {
-        return {
-          ...meta,
-          counts: { tp: 0, fp: 0, tn: 0, fn: 0, totalEvaluated: 0 },
-          metrics: computeConfusionMetrics({ tp: 0, fp: 0, tn: 0, fn: 0 }),
-          confidenceIntervals95: {
-            precision: computeWilson95ConfidenceInterval(0, 0),
-            recall: computeWilson95ConfidenceInterval(0, 0),
-          },
-          byClass: {},
-          detectedRuleIds: [],
-        };
-      }
-
-      let tp = 0;
-      let fp = 0;
-      let tn = 0;
-      let fn = 0;
-      const allRules = new Set<string>();
-      const byClassAcc: Record<string, { tp: number; fp: number; tn: number; fn: number }> = {};
-
-      for (const item of corpus) {
-        if (!byClassAcc[item.vulnerabilityClass]) {
-          byClassAcc[item.vulnerabilityClass] = { tp: 0, fp: 0, tn: 0, fn: 0 };
-        }
-        const rules = detectedMap.get(item.caseId) || [];
-        rules.forEach((r) => allRules.add(r));
-        const detected = rules.length > 0;
-        if (item.expectedVulnerable && detected) {
-          tp += 1;
-          byClassAcc[item.vulnerabilityClass]!.tp += 1;
-        } else if (!item.expectedVulnerable && detected) {
-          fp += 1;
-          byClassAcc[item.vulnerabilityClass]!.fp += 1;
-        } else if (!item.expectedVulnerable && !detected) {
-          tn += 1;
-          byClassAcc[item.vulnerabilityClass]!.tn += 1;
-        } else {
-          fn += 1;
-          byClassAcc[item.vulnerabilityClass]!.fn += 1;
-        }
-      }
-
-      const byClass: ToolBenchmarkEvaluation['byClass'] = {};
-      for (const [cls, acc] of Object.entries(byClassAcc)) {
-        const m = computeConfusionMetrics(acc);
-        byClass[cls] = { ...acc, precision: m.precision, recall: m.recall };
-      }
-
-      return {
-        ...meta,
-        counts: { tp, fp, tn, fn, totalEvaluated: corpus.length },
-        metrics: computeConfusionMetrics({ tp, fp, tn, fn }),
-        confidenceIntervals95: {
-          precision: computeWilson95ConfidenceInterval(tp, tp + fp),
-          recall: computeWilson95ConfidenceInterval(tp, tp + fn),
-        },
-        byClass,
-        detectedRuleIds: Array.from(allRules).sort((a, b) => a.localeCompare(b)),
-      };
-    };
-
-    const winhoodEvaluation = evaluateDetector(
+    const winhoodEvaluation = evaluateDetectorOnCorpus(
+      corpus,
       {
         toolName: 'WinHood Native SAST/Taint/IaC Engine',
         toolVersion: RULE_ENGINE_VERSION,
         executionState: 'EXECUTED',
-        analyticalDepthDeclared: 'FULL_AST (TS/JS) + STRUCTURAL_AST (Python/Java/C#/Go/Rust) + Multi-Hop Call-Graph Taint',
+        analyticalDepthDeclared:
+          'FULL_AST (TS/JS) + STRUCTURAL_AST (Python/Java/C#/Go/Rust) + Multi-Hop Call-Graph Taint',
         runtimeMs: winhoodRuntimeMs,
         limitations: [
           'Resultados sobre corpus controlado interno NÃO substituem validação independente externa com repositórios de terceiros.',
@@ -312,40 +361,25 @@ export class CrossToolBenchmarkHarness {
         }
       }
 
-      const evalRes = evaluateDetector(
-        {
-          toolName: ext.toolName,
-          toolVersion: ext.toolVersion,
-          executionState: ext.executionState,
-          analyticalDepthDeclared: ext.analyticalDepthDeclared,
-          runtimeMs: ext.runtimeMs,
-          limitations: ext.limitations,
-        },
-        extMap
+      externalEvaluations.push(
+        evaluateDetectorOnCorpus(
+          corpus,
+          {
+            toolName: ext.toolName,
+            toolVersion: ext.toolVersion,
+            executionState: ext.executionState,
+            analyticalDepthDeclared: ext.analyticalDepthDeclared,
+            runtimeMs: ext.runtimeMs,
+            limitations: ext.limitations,
+          },
+          extMap
+        )
       );
-      externalEvaluations.push(evalRes);
 
       if (ext.executionState === 'EXECUTED') {
-        let bothDetectedTp = 0;
-        let onlyWinhoodTp = 0;
-        let onlyExternalTp = 0;
-        let neitherDetectedFn = 0;
-        for (const item of corpus) {
-          if (!item.expectedVulnerable) continue;
-          const whHit = (winhoodDetectedByCase.get(item.caseId) || []).length > 0;
-          const exHit = (extMap.get(item.caseId) || []).length > 0;
-          if (whHit && exHit) bothDetectedTp += 1;
-          else if (whHit && !exHit) onlyWinhoodTp += 1;
-          else if (!whHit && exHit) onlyExternalTp += 1;
-          else neitherDetectedFn += 1;
-        }
-        pairwiseOverlap.push({
-          externalTool: ext.toolName,
-          bothDetectedTp,
-          onlyWinhoodTp,
-          onlyExternalTp,
-          neitherDetectedFn,
-        });
+        pairwiseOverlap.push(
+          computePairwiseOverlapForTool(ext.toolName, corpus, winhoodDetectedByCase, extMap)
+        );
       }
     }
 

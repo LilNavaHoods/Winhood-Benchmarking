@@ -70,97 +70,124 @@ export interface SourceUploadSecurityValidation {
   corruptedFiles: string[];
 }
 
+function isSuspiciousUploadPath(normalized: string, segments: string[]): boolean {
+  return (
+    normalized.startsWith('/') ||
+    /^[a-zA-Z]:\//.test(normalized) ||
+    segments.includes('..') ||
+    normalized.includes('../') ||
+    normalized.includes('..\\') ||
+    segments.length > 20
+  );
+}
+
+function validateSingleUploadedFile(
+  rawPath: string,
+  content: unknown,
+  maxFileSizeBytes: number,
+  acc: {
+    blockedFiles: Array<{ path: string; reason: string }>;
+    rejectedFiles: string[];
+    violations: string[];
+    oversizedFiles: string[];
+    traversalAttempts: string[];
+    symlinkAttempts: string[];
+    corruptedFiles: string[];
+  }
+): number {
+  const normalized = rawPath.replace(/\\/g, '/');
+  const segments = normalized.split('/').filter(Boolean);
+  if (isSuspiciousUploadPath(normalized, segments)) {
+    acc.traversalAttempts.push(rawPath);
+    acc.rejectedFiles.push(rawPath);
+    acc.blockedFiles.push({
+      path: rawPath,
+      reason: segments.length > 20 ? 'EXCESSIVE_PATH_DEPTH' : 'PATH_TRAVERSAL_ATTEMPT',
+    });
+    acc.violations.push(
+      segments.length > 20
+        ? `Profundidade de diretório excessiva bloqueada no caminho: ${rawPath}`
+        : `Tentativa de Path Traversal bloqueada no caminho: ${rawPath}`
+    );
+    return 0;
+  }
+
+  if (typeof content !== 'string' || content.startsWith('SYMLINK:') || content.includes('\u0000')) {
+    const isSymlink = typeof content === 'string' && content.startsWith('SYMLINK:');
+    (isSymlink ? acc.symlinkAttempts : acc.corruptedFiles).push(rawPath);
+    acc.rejectedFiles.push(rawPath);
+    acc.blockedFiles.push({
+      path: rawPath,
+      reason: isSymlink ? 'SYMLINK_NOT_ALLOWED' : 'BINARY_OR_CORRUPTED_CONTENT',
+    });
+    acc.violations.push(
+      isSymlink
+        ? `Symlink não permitido bloqueado no arquivo: ${rawPath}`
+        : `Conteúdo binário/corrompido (null-byte) rejeitado em: ${rawPath}`
+    );
+    return 0;
+  }
+
+  const sizeBytes = Buffer.byteLength(content, 'utf8');
+  if (sizeBytes > maxFileSizeBytes) {
+    acc.oversizedFiles.push(rawPath);
+    acc.rejectedFiles.push(rawPath);
+    acc.blockedFiles.push({
+      path: rawPath,
+      reason: `FILE_TOO_LARGE (${sizeBytes} > ${maxFileSizeBytes} bytes)`,
+    });
+    acc.violations.push(
+      `Arquivo ${rawPath} (${sizeBytes} bytes) excede o limite máximo de ${maxFileSizeBytes} bytes.`
+    );
+  }
+  return sizeBytes;
+}
+
 export function validateSourceUploadSecurity(
   filesMap: Record<string, string>,
   maxFileSizeBytes = 2 * 1024 * 1024,
   maxTotalFiles = 500,
   maxTotalBytes = 12 * 1024 * 1024
 ): SourceUploadSecurityValidation {
-  const blockedFiles: Array<{ path: string; reason: string }> = [];
-  const rejectedFiles: string[] = [];
-  const violations: string[] = [];
-  const oversizedFiles: string[] = [];
-  const traversalAttempts: string[] = [];
-  const symlinkAttempts: string[] = [];
-  const corruptedFiles: string[] = [];
+  const acc = {
+    blockedFiles: [] as Array<{ path: string; reason: string }>,
+    rejectedFiles: [] as string[],
+    violations: [] as string[],
+    oversizedFiles: [] as string[],
+    traversalAttempts: [] as string[],
+    symlinkAttempts: [] as string[],
+    corruptedFiles: [] as string[],
+  };
 
   const entries = Object.entries(filesMap);
   if (entries.length > maxTotalFiles) {
-    violations.push(
+    acc.violations.push(
       `Quantidade de arquivos (${entries.length}) excede o limite máximo permitido (${maxTotalFiles}).`
     );
-    blockedFiles.push({ path: '<bundle>', reason: `TOO_MANY_FILES (${entries.length} > ${maxTotalFiles})` });
+    acc.blockedFiles.push({
+      path: '<bundle>',
+      reason: `TOO_MANY_FILES (${entries.length} > ${maxTotalFiles})`,
+    });
   }
 
   let totalBytes = 0;
-
   for (const [rawPath, content] of entries) {
-    const normalized = rawPath.replace(/\\/g, '/');
-    const segments = normalized.split('/').filter(Boolean);
-    if (
-      normalized.startsWith('/') ||
-      /^[a-zA-Z]:\//.test(normalized) ||
-      normalized.split('/').includes('..') ||
-      normalized.includes('../') ||
-      normalized.includes('..\\') ||
-      segments.length > 20
-    ) {
-      traversalAttempts.push(rawPath);
-      rejectedFiles.push(rawPath);
-      blockedFiles.push({
-        path: rawPath,
-        reason: segments.length > 20 ? 'EXCESSIVE_PATH_DEPTH' : 'PATH_TRAVERSAL_ATTEMPT',
-      });
-      violations.push(
-        segments.length > 20
-          ? `Profundidade de diretório excessiva bloqueada no caminho: ${rawPath}`
-          : `Tentativa de Path Traversal bloqueada no caminho: ${rawPath}`
-      );
-      continue;
-    }
-    if (typeof content !== 'string' || content.startsWith('SYMLINK:') || content.includes('\u0000')) {
-      if (typeof content === 'string' && content.startsWith('SYMLINK:')) {
-        symlinkAttempts.push(rawPath);
-        rejectedFiles.push(rawPath);
-        blockedFiles.push({ path: rawPath, reason: 'SYMLINK_NOT_ALLOWED' });
-        violations.push(`Symlink não permitido bloqueado no arquivo: ${rawPath}`);
-      } else {
-        corruptedFiles.push(rawPath);
-        rejectedFiles.push(rawPath);
-        blockedFiles.push({ path: rawPath, reason: 'BINARY_OR_CORRUPTED_CONTENT' });
-        violations.push(`Conteúdo binário/corrompido (null-byte) rejeitado em: ${rawPath}`);
-      }
-      continue;
-    }
-    const sizeBytes = Buffer.byteLength(content, 'utf8');
-    totalBytes += sizeBytes;
-    if (sizeBytes > maxFileSizeBytes) {
-      oversizedFiles.push(rawPath);
-      rejectedFiles.push(rawPath);
-      blockedFiles.push({ path: rawPath, reason: `FILE_TOO_LARGE (${sizeBytes} > ${maxFileSizeBytes} bytes)` });
-      violations.push(`Arquivo ${rawPath} (${sizeBytes} bytes) excede o limite máximo de ${maxFileSizeBytes} bytes.`);
-    }
+    totalBytes += validateSingleUploadedFile(rawPath, content, maxFileSizeBytes, acc);
   }
 
   if (totalBytes > maxTotalBytes) {
-    violations.push(
+    acc.violations.push(
       `Tamanho acumulado do pacote (${totalBytes} bytes) excede o limite máximo permitido (${maxTotalBytes} bytes).`
     );
-    blockedFiles.push({
+    acc.blockedFiles.push({
       path: '<bundle>',
       reason: `TOTAL_PAYLOAD_TOO_LARGE (${totalBytes} > ${maxTotalBytes} bytes)`,
     });
   }
 
   return {
-    valid: blockedFiles.length === 0,
-    blockedFiles,
-    rejectedFiles,
-    violations,
-    oversizedFiles,
-    traversalAttempts,
-    symlinkAttempts,
-    corruptedFiles,
+    valid: acc.blockedFiles.length === 0,
+    ...acc,
   };
 }
 
@@ -190,6 +217,45 @@ export function sanitizeUploadedFilesMap(rawFilesMap: Record<string, string>): {
   return { sanitizedMap, skippedFiles };
 }
 
+
+const IGNORED_INVENTORY_EXTENSIONS = new Set([
+  '.md',
+  '.yml',
+  '.yaml',
+  '.txt',
+  '.info',
+  '.xml',
+  '.lock',
+]);
+
+function isExcludedInventoryPath(normalizedPath: string): boolean {
+  return (
+    normalizedPath.includes('node_modules/') ||
+    normalizedPath.includes('dist/') ||
+    normalizedPath.includes('.git/')
+  );
+}
+
+function collectPackageJsonInventoryHints(
+  content: string,
+  dependenciesSet: Set<string>,
+  frameworksSet: Set<string>
+): boolean {
+  try {
+    const pkg = JSON.parse(content);
+    const deps = { ...(pkg.dependencies || {}), ...(pkg.devDependencies || {}) };
+    for (const [dName, dVer] of Object.entries(deps)) {
+      dependenciesSet.add(`${dName}@${String(dVer)}`);
+      if (dName.includes('react')) frameworksSet.add('React');
+      if (dName.includes('express')) frameworksSet.add('Express');
+      if (dName.includes('electron')) frameworksSet.add('Electron');
+      if (dName.includes('sqlite') || dName.includes('pg')) frameworksSet.add('SQL Persistence');
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 export function buildTechnicalInventory(
   filesMap: Record<string, string>,
@@ -232,11 +298,7 @@ export function buildTechnicalInventory(
 
   for (const [relPath, content] of entries) {
     const normalized = relPath.replace(/\\/g, '/');
-    if (
-      normalized.includes('node_modules/') ||
-      normalized.includes('dist/') ||
-      normalized.includes('.git/')
-    ) {
+    if (isExcludedInventoryPath(normalized)) {
       excludedFilesCount += 1;
       ignoredFilesCount += 1;
       continue;
@@ -256,35 +318,15 @@ export function buildTechnicalInventory(
     const eligibleForAnalysis = ELIGIBLE_EXTENSIONS.has(ext);
 
     if (!eligibleForAnalysis) {
-      if (
-        ext === '.md' ||
-        ext === '.yml' ||
-        ext === '.yaml' ||
-        ext === '.txt' ||
-        ext === '.info' ||
-        ext === '.xml' ||
-        ext === '.lock'
-      ) {
-        ignoredFilesCount += 1;
-      } else {
-        unsupportedFilesCount += 1;
-      }
+      if (IGNORED_INVENTORY_EXTENSIONS.has(ext)) ignoredFilesCount += 1;
+      else unsupportedFilesCount += 1;
     }
 
-    if (path.basename(relPath) === 'package.json') {
-      try {
-        const pkg = JSON.parse(content);
-        const deps = { ...(pkg.dependencies || {}), ...(pkg.devDependencies || {}) };
-        for (const [dName, dVer] of Object.entries(deps)) {
-          dependenciesSet.add(`${dName}@${String(dVer)}`);
-          if (dName.includes('react')) frameworksSet.add('React');
-          if (dName.includes('express')) frameworksSet.add('Express');
-          if (dName.includes('electron')) frameworksSet.add('Electron');
-          if (dName.includes('sqlite') || dName.includes('pg')) frameworksSet.add('SQL Persistence');
-        }
-      } catch {
-        errorFilesCount += 1;
-      }
+    if (
+      path.basename(relPath) === 'package.json' &&
+      !collectPackageJsonInventoryHints(content, dependenciesSet, frameworksSet)
+    ) {
+      errorFilesCount += 1;
     }
     if (/from\s+['"]node:crypto['"]|require\(['"]crypto['"]\)/.test(content)) {
       frameworksSet.add('Node.js Crypto');

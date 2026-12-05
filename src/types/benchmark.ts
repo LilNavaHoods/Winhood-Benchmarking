@@ -237,6 +237,7 @@ export interface FileInventoryItem {
 }
 
 export type FindingValidationLifecycleState =
+  | 'OPEN'
   | 'VALIDATED'
   | 'ACCEPTED'
   | 'FALSE_POSITIVE_REVIEWED'
@@ -249,6 +250,7 @@ export type FindingValidationLifecycleState =
   | 'NOT_REPRODUCIBLE'
   | 'NOT_TESTED'
   | 'ACCEPTED_RISK'
+  | 'WONT_FIX'
   | 'FIXED_PENDING_RETEST'
   | 'VERIFIED_RESOLVED';
 
@@ -574,7 +576,7 @@ export interface Software {
     verifiedIntegrity: boolean;
   };
   sourceFilesContent?: Record<string, string>;
-  sourceCodeFiles?: any[];
+  sourceCodeFiles?: Array<Record<string, unknown>>;
 }
 
 export type ToolIntegrationType = 'NATIVE' | 'LOCAL_CLI' | 'REMOTE_API';
@@ -687,6 +689,9 @@ export interface NormalizedFinding {
   cisaKev?: boolean;
   remediation: string;
   evidenceSha256: string;
+  fingerprint?: string;
+  inheritedFromRunId?: string;
+  triageExpiresAt?: string | null;
   validationStatus: FindingValidationLifecycleState;
   lifecycleState?: FindingValidationLifecycleState;
   retestHistory?: Array<{
@@ -715,7 +720,7 @@ export interface ToolExecutionRecord {
   inputArtifactsSha256?: string | null;
   unavailableReason?: string | null;
   resultCompleteness?: ToolResultCompletenessState;
-  configurationUsed?: Record<string, any>;
+  configurationUsed?: Record<string, unknown>;
   configHash?: string;
   sourceHash?: string;
   commitHash?: string;
@@ -821,7 +826,7 @@ export interface CategoryScoreDetail {
   testsPassed?: number;
   testsFailed?: number;
   testsNotExecuted?: number;
-  rawMetricSummary?: Record<string, any>;
+  rawMetricSummary?: Record<string, unknown>;
   measurementState?: MetricMeasurementState;
   metricProvenance?: MetricProvenanceRecord[];
 }
@@ -1202,6 +1207,7 @@ export interface EvidenceRecord {
   validationStatus: VeracityClassification;
   sha256: string;
   rawPayloadPreview: string;
+  inheritedFromRunId?: string;
   immutableIndex: number;
   previousRecordSha256: string;
 }
@@ -2653,7 +2659,7 @@ export interface MultiLayerCoverageBreakdown {
   analysis?: CoverageDimensionMetric;
   parsing?: CoverageDimensionMetric;
   language?: CoverageDimensionMetric & {
-    byLanguage?: Record<string, any>;
+    byLanguage?: Record<string, unknown>;
   };
   test?: CoverageDimensionMetric;
 }

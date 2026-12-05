@@ -74,20 +74,84 @@ function detectFrameworks(sw: Software): Set<string> {
  * Valida comparabilidade em 11 critérios obrigatórios antes de permitir declaração oficial de vencedor.
  */
 export class BenchmarkMatcher {
-  public static evaluate(input: BenchmarkMatchInput): BenchmarkMatchDecision {
-    const checks: BenchmarkMatchDecision['checks'] = [];
-    const blockingReasons: string[] = [];
-    const warnings: string[] = [];
+  private static resolveManifestProfileHashes(input: BenchmarkMatchInput) {
+    const profile = input.profile;
+    return {
+      configHashSha256:
+        input.configHashSha256 ||
+        sha256Canonical({
+          profileId: profile?.id || 'default',
+          enabledCategories: profile?.enabledCategories || [],
+          qualityGateId: profile?.qualityGateId || 'qg-sonar-way',
+        }),
+      analyticalProfile:
+        profile?.name ||
+        profile?.id ||
+        (profile?.qualityProfileIds || ['qp-sonar-way-ts']).join(','),
+      ruleCatalogSha256:
+        input.ruleCatalogSha256 || sha256Canonical({ algorithmVersion: input.algorithmVersion }),
+      weightsHashSha256: sha256Canonical(profile?.weights || {}),
+    };
+  }
 
-    const softwares = input.softwares || [];
-    const multiTarget = softwares.length > 1;
+  private static buildManifestForSingleSoftware(
+    sw: Software,
+    input: BenchmarkMatchInput
+  ): ComparabilityManifest {
+    const provided = input.manifestsBySoftware?.[sw.id];
+    if (provided) return provided;
 
-    // 1. LANGUAGES
+    const eligibleFiles = Object.keys(sw.sourceFilesContent || {}).sort((a, b) => a.localeCompare(b));
+    const hasAnalyzed = (sw.inventory?.analyzedFilesCount ?? 0) > 0;
+    const hasSource = eligibleFiles.length > 0;
+    const analyticalDepth = hasAnalyzed
+      ? 'FULL_AST_AND_TAINT'
+      : hasSource
+        ? 'STATIC_SOURCE_SCANNED'
+        : 'METADATA_ONLY';
+    const profileHashes = BenchmarkMatcher.resolveManifestProfileHashes(input);
+
+    return buildComparabilityManifest({
+      projectId: sw.projectId || 'default-project',
+      sourceRepository: sw.repositoryUrl || sw.officialUrl || `local://${sw.id}`,
+      commitSha: sw.commitHash || sw.packageSha256 || 'unverified-upload',
+      workingTreeClean: Boolean(sw.commitHash),
+      engineVersion: input.algorithmVersion,
+      analyticalDepth,
+      eligibleFilesScopeHash: sha256Canonical(eligibleFiles),
+      evidenceIntegrityVerified: sw.sourceType !== 'PUBLIC_DOCUMENTATION_ONLY' && hasSource,
+      ...profileHashes,
+    });
+  }
+
+  private static buildManifestsForSoftwares(
+    softwares: Software[],
+    input: BenchmarkMatchInput,
+    multiTarget: boolean,
+    blockingReasons: string[]
+  ): Record<string, ComparabilityManifest> {
+    const comparabilityManifests: Record<string, ComparabilityManifest> = {};
+    for (const sw of softwares) {
+      const manifest = BenchmarkMatcher.buildManifestForSingleSoftware(sw, input);
+      comparabilityManifests[sw.id] = manifest;
+      if (!manifest.evidenceIntegrityVerified && multiTarget) {
+        blockingReasons.push(
+          `Manifesto de comparabilidade de "${sw.name}" sem integridade verificada (evidenceIntegrityVerified=false).`
+        );
+      }
+    }
+    return comparabilityManifests;
+  }
+
+  private static checkLanguagesAndFrameworks(
+    softwares: Software[],
+    multiTarget: boolean,
+    checks: BenchmarkMatchDecision['checks'],
+    warnings: string[]
+  ): void {
     const langSets = softwares.map(detectLanguages);
     const commonLangs =
-      langSets.length > 0
-        ? Array.from(langSets[0]).filter((l) => langSets.every((s) => s.has(l)))
-        : [];
+      langSets.length > 0 ? Array.from(langSets[0]).filter((l) => langSets.every((s) => s.has(l))) : [];
     const langOk = !multiTarget || commonLangs.length > 0;
     checks.push({
       criterion: 'LANGUAGES',
@@ -101,17 +165,26 @@ export class BenchmarkMatcher {
       warnings.push('Linguagens distintas entre os softwares; interpretação comparativa requer ressalva.');
     }
 
-    // 2. FRAMEWORKS
     const fwSets = softwares.map(detectFrameworks);
-    const fwDetail = fwSets.map((s, idx) => `${softwares[idx]?.name}: ${Array.from(s).join(', ') || 'core/stdlib'}`).join(' | ');
+    const fwDetail = fwSets
+      .map((s, idx) => `${softwares[idx]?.name}: ${Array.from(s).join(', ') || 'core/stdlib'}`)
+      .join(' | ');
     checks.push({
       criterion: 'FRAMEWORKS',
       passed: true,
       severity: 'INFO',
       detail: fwDetail || 'Frameworks inspecionados via manifestos.',
     });
+  }
 
-    // 3. DOMAIN
+  private static checkDomainScopeAndBaseline(
+    softwares: Software[],
+    input: BenchmarkMatchInput,
+    multiTarget: boolean,
+    checks: BenchmarkMatchDecision['checks'],
+    blockingReasons: string[],
+    warnings: string[]
+  ): void {
     const domains = Array.from(new Set(softwares.map((s) => (s.functionalDomain || 'GENERAL').toUpperCase())));
     const domainCompatible =
       !multiTarget ||
@@ -130,7 +203,6 @@ export class BenchmarkMatcher {
       blockingReasons.push(`Domínios funcionais incompatíveis: ${domains.join(' vs ')}.`);
     }
 
-    // 4. SCOPE
     const enabledCats = input.profile?.enabledCategories || [];
     const scopeOk = enabledCats.length > 0;
     checks.push({
@@ -143,7 +215,6 @@ export class BenchmarkMatcher {
     });
     if (!scopeOk) blockingReasons.push('Escopo de avaliação vazio.');
 
-    // 5. COMMIT_BASELINE
     const missingCommit = softwares.filter((s) => !s.commitHash || s.commitHash.length < 7);
     const commitOk = missingCommit.length === 0;
     checks.push({
@@ -157,8 +228,32 @@ export class BenchmarkMatcher {
     if (!commitOk) {
       warnings.push(`Commit baseline ausente para: ${missingCommit.map((s) => s.name).join(', ')}.`);
     }
+  }
 
-    // 6. ENGINE_VERSIONS
+  private static evaluateCoreChecks(
+    softwares: Software[],
+    input: BenchmarkMatchInput,
+    multiTarget: boolean,
+    checks: BenchmarkMatchDecision['checks'],
+    blockingReasons: string[],
+    warnings: string[]
+  ): void {
+    BenchmarkMatcher.checkLanguagesAndFrameworks(softwares, multiTarget, checks, warnings);
+    BenchmarkMatcher.checkDomainScopeAndBaseline(
+      softwares,
+      input,
+      multiTarget,
+      checks,
+      blockingReasons,
+      warnings
+    );
+  }
+
+  private static checkEngineAndQualityProfiles(
+    input: BenchmarkMatchInput,
+    checks: BenchmarkMatchDecision['checks'],
+    blockingReasons: string[]
+  ): void {
     const engineMatch =
       !input.baselineAlgorithmVersion || input.baselineAlgorithmVersion === input.algorithmVersion;
     checks.push({
@@ -171,7 +266,6 @@ export class BenchmarkMatcher {
     });
     if (!engineMatch) blockingReasons.push('Versão do algoritmo diverge entre baseline e execução atual.');
 
-    // 7. QUALITY_PROFILES
     const qp = input.profile?.qualityProfileIds || ['qp-sonar-way-ts'];
     checks.push({
       criterion: 'QUALITY_PROFILES',
@@ -180,7 +274,6 @@ export class BenchmarkMatcher {
       detail: `Quality Profiles aplicados uniformemente: ${qp.join(', ')}.`,
     });
 
-    // 8. QUALITY_GATES
     const qg = input.profile?.qualityGateId || 'qg-sonar-way';
     checks.push({
       criterion: 'QUALITY_GATES',
@@ -188,8 +281,50 @@ export class BenchmarkMatcher {
       severity: 'INFO',
       detail: `Quality Gate compartilhado: ${qg}.`,
     });
+  }
 
-    // 9. AVAILABLE_REPORTS (Source & Coverage symmetry)
+  private static checkCoverageSymmetry(
+    input: BenchmarkMatchInput,
+    multiTarget: boolean,
+    checks: BenchmarkMatchDecision['checks'],
+    blockingReasons: string[],
+    warnings: string[]
+  ): void {
+    const covList = (input.scoreCards || []).map((sc) => ({
+      name: sc.softwareName,
+      cov: sc.metricsSummary.testCoveragePercent,
+    }));
+    const measuredCovs = covList.filter((c): c is { name: string; cov: number } => typeof c.cov === 'number');
+    const unmeasuredOrZero = covList.filter((c) => c.cov === null || c.cov === 0);
+    const covMismatch =
+      multiTarget && covList.length >= 2 && measuredCovs.some((c) => c.cov > 0) && unmeasuredOrZero.length > 0;
+    const covFormatted = covList.map((c) => `${c.name}: ${c.cov === null ? 'NOT_MEASURED' : `${c.cov}%`}`).join(' vs ');
+    checks.push({
+      criterion: 'TEST_COVERAGE',
+      passed: !covMismatch,
+      severity: covMismatch ? 'BLOCKING' : 'INFO',
+      detail: covMismatch
+        ? `Assimetria de relatórios reais de cobertura (${covFormatted}).`
+        : `Simetria de relatórios de cobertura verificada (${covFormatted || 'aguardando scorecard'}).`,
+    });
+    if (covMismatch) {
+      blockingReasons.push(
+        'Assimetria de cobertura de testes: um alvo possui relatório real medido e outro está NOT_MEASURED / 0%.'
+      );
+      warnings.push('Um dos alvos possui relatório real de cobertura (LCOV/JaCoCo) e o outro não (NOT_MEASURED).');
+    }
+  }
+
+  private static evaluateExecutionAndSymmetryChecks(
+    softwares: Software[],
+    input: BenchmarkMatchInput,
+    multiTarget: boolean,
+    checks: BenchmarkMatchDecision['checks'],
+    blockingReasons: string[],
+    warnings: string[]
+  ): void {
+    BenchmarkMatcher.checkEngineAndQualityProfiles(input, checks, blockingReasons);
+
     const eligibleFlags = softwares.map(
       (s) =>
         s.sourceType !== 'PUBLIC_DOCUMENTATION_ONLY' &&
@@ -197,8 +332,7 @@ export class BenchmarkMatcher {
         s.sourceAvailability !== 'CLOSED_SOURCE' &&
         Object.keys(s.sourceFilesContent || {}).length > 0
     );
-    const hasIneligible = eligibleFlags.some((f) => !f);
-    const reportsSymmetric = !hasIneligible;
+    const reportsSymmetric = !eligibleFlags.some((f) => !f);
     checks.push({
       criterion: 'AVAILABLE_REPORTS',
       passed: reportsSymmetric,
@@ -211,7 +345,6 @@ export class BenchmarkMatcher {
       blockingReasons.push('Assimetria de disponibilidade de código-fonte/relatórios entre os softwares.');
     }
 
-    // 10. EXECUTION_ENVIRONMENT
     const envOk = input.environmentEquivalent || !multiTarget;
     checks.push({
       criterion: 'EXECUTION_ENVIRONMENT',
@@ -223,80 +356,28 @@ export class BenchmarkMatcher {
     });
     if (!envOk) blockingReasons.push('Limites de hardware/ambiente experimental não equivalentes.');
 
-    // 11. TEST_COVERAGE
-    const covList = (input.scoreCards || []).map((sc) => ({
-      name: sc.softwareName,
-      cov: sc.metricsSummary.testCoveragePercent,
-    }));
-    const measuredCovs = covList.filter((c): c is { name: string; cov: number } => typeof c.cov === 'number');
-    const unmeasuredOrZero = covList.filter((c) => c.cov === null || c.cov === 0);
-    const covMismatch =
-      multiTarget &&
-      covList.length >= 2 &&
-      measuredCovs.some((c) => c.cov > 0) &&
-      unmeasuredOrZero.length > 0;
-    checks.push({
-      criterion: 'TEST_COVERAGE',
-      passed: !covMismatch,
-      severity: covMismatch ? 'BLOCKING' : 'INFO',
-      detail: covMismatch
-        ? `Assimetria de relatórios reais de cobertura (${covList.map((c) => `${c.name}: ${c.cov === null ? 'NOT_MEASURED' : `${c.cov}%`}`).join(' vs ')}).`
-        : `Simetria de relatórios de cobertura verificada (${covList.map((c) => `${c.name}: ${c.cov === null ? 'NOT_MEASURED' : `${c.cov}%`}`).join(' vs ') || 'aguardando scorecard'}).`,
-    });
-    if (covMismatch) {
-      blockingReasons.push(
-        'Assimetria de cobertura de testes: um alvo possui relatório real medido e outro está NOT_MEASURED / 0%.'
-      );
-      warnings.push('Um dos alvos possui relatório real de cobertura (LCOV/JaCoCo) e o outro não (NOT_MEASURED).');
-    }
+    BenchmarkMatcher.checkCoverageSymmetry(input, multiTarget, checks, blockingReasons, warnings);
+  }
+
+  public static evaluate(input: BenchmarkMatchInput): BenchmarkMatchDecision {
+    const checks: BenchmarkMatchDecision['checks'] = [];
+    const blockingReasons: string[] = [];
+    const warnings: string[] = [];
+
+    const softwares = input.softwares || [];
+    const multiTarget = softwares.length > 1;
+
+    this.evaluateCoreChecks(softwares, input, multiTarget, checks, blockingReasons, warnings);
+    this.evaluateExecutionAndSymmetryChecks(softwares, input, multiTarget, checks, blockingReasons, warnings);
 
     const passedCount = checks.filter((c) => c.passed).length;
     const compatibilityScorePercent = Math.round((passedCount / checks.length) * 100);
-    const comparabilityManifests: Record<string, ComparabilityManifest> = {};
-    for (const sw of softwares) {
-      const provided = input.manifestsBySoftware?.[sw.id];
-      const eligibleFiles = Object.keys(sw.sourceFilesContent || {}).sort((a, b) => a.localeCompare(b));
-      const manifest =
-        provided ||
-        buildComparabilityManifest({
-          projectId: sw.projectId || 'default-project',
-          sourceRepository: sw.repositoryUrl || sw.officialUrl || `local://${sw.id}`,
-          commitSha: sw.commitHash || sw.packageSha256 || 'unverified-upload',
-          workingTreeClean: Boolean(sw.commitHash),
-          configHashSha256:
-            input.configHashSha256 ||
-            sha256Canonical({
-              profileId: input.profile?.id || 'default',
-              enabledCategories: input.profile?.enabledCategories || [],
-              qualityGateId: input.profile?.qualityGateId || 'qg-sonar-way',
-            }),
-          analyticalProfile:
-            input.profile?.name ||
-            input.profile?.id ||
-            (input.profile?.qualityProfileIds || ['qp-sonar-way-ts']).join(','),
-          engineVersion: input.algorithmVersion,
-          ruleCatalogSha256:
-            input.ruleCatalogSha256 ||
-            sha256Canonical({ algorithmVersion: input.algorithmVersion }),
-          weightsHashSha256: sha256Canonical(input.profile?.weights || {}),
-          analyticalDepth:
-            sw.inventory?.analyzedFilesCount && sw.inventory.analyzedFilesCount > 0
-              ? 'FULL_AST_AND_TAINT'
-              : Object.keys(sw.sourceFilesContent || {}).length > 0
-                ? 'STATIC_SOURCE_SCANNED'
-                : 'METADATA_ONLY',
-          eligibleFilesScopeHash: sha256Canonical(eligibleFiles),
-          evidenceIntegrityVerified:
-            sw.sourceType !== 'PUBLIC_DOCUMENTATION_ONLY' &&
-            Object.keys(sw.sourceFilesContent || {}).length > 0,
-        });
-      comparabilityManifests[sw.id] = manifest;
-      if (!manifest.evidenceIntegrityVerified && multiTarget) {
-        blockingReasons.push(
-          `Manifesto de comparabilidade de "${sw.name}" sem integridade verificada (evidenceIntegrityVerified=false).`
-        );
-      }
-    }
+    const comparabilityManifests = this.buildManifestsForSoftwares(
+      softwares,
+      input,
+      multiTarget,
+      blockingReasons
+    );
 
     const comparable = blockingReasons.length === 0;
     const comparisonModality: 'SAME_ENGINE' | 'CROSS_TOOL' =

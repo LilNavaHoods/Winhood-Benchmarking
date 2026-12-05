@@ -45,18 +45,7 @@ export class ToolResourceMonitor {
   public static readonly SONAR_MIN_DISK_GB = 30;
   public static readonly SONAR_MIN_MAX_MAP_COUNT = 524288;
 
-  public static inspectHostResources(): HostResourceCheckResult {
-    const ramTotalMb = Math.round(os.totalmem() / (1024 * 1024));
-    const ramAvailableMb = Math.round(os.freemem() / (1024 * 1024));
-    const cpus = os.cpus();
-    const cpuCores = cpus.length || 1;
-    const cpuModel = cpus[0]?.model || 'x86_64 Processor';
-    const architecture = os.arch();
-    const operatingSystem = `${os.type()} (${os.platform()})`;
-    const kernelRelease = os.release();
-    const isGvisorSandbox = kernelRelease.toLowerCase().includes('gvisor');
-
-    let diskFreeGb = 50;
+  private static probeDiskFreeGb(): number {
     try {
       const dfOut = execFileSync('/bin/df', ['-k', '.'], {
         encoding: 'utf8',
@@ -68,15 +57,16 @@ export class ToolResourceMonitor {
         const parts = lines[1].trim().split(/\s+/);
         const availKb = Number.parseInt(parts[3], 10);
         if (!Number.isNaN(availKb)) {
-          diskFreeGb = Math.round((availKb / (1024 * 1024)) * 10) / 10;
+          return Math.round((availKb / (1024 * 1024)) * 10) / 10;
         }
       }
     } catch {
-      diskFreeGb = 30;
+      return 30;
     }
+    return 50;
+  }
 
-    let javaAvailable = false;
-    let javaVersion: string | null = null;
+  private static probeJavaRuntime(): { javaAvailable: boolean; javaVersion: string | null } {
     try {
       const javaOut = execFileSync('/usr/bin/java', ['-version'], {
         encoding: 'utf8',
@@ -85,33 +75,47 @@ export class ToolResourceMonitor {
         stdio: ['ignore', 'pipe', 'pipe'],
       });
       if (javaOut && (javaOut.includes('version') || javaOut.includes('openjdk'))) {
-        javaAvailable = true;
-        javaVersion = javaOut.split('\n')[0].trim();
+        return { javaAvailable: true, javaVersion: javaOut.split('\n')[0].trim() };
       }
-    } catch (err: any) {
-      const stderrOut = typeof err?.stderr === 'string' ? err.stderr : err?.stderr?.toString?.('utf8') || '';
+    } catch (err: unknown) {
+      const errWithStderr = err as { stderr?: string | Buffer } | null;
+      const stderrOut =
+        typeof errWithStderr?.stderr === 'string'
+          ? errWithStderr.stderr
+          : errWithStderr?.stderr?.toString?.('utf8') || '';
       if (stderrOut && (stderrOut.includes('version') || stderrOut.includes('openjdk'))) {
-        javaAvailable = true;
-        javaVersion = stderrOut.split('\n')[0].trim();
-      } else {
-        javaAvailable = false;
-        javaVersion = null;
+        return { javaAvailable: true, javaVersion: stderrOut.split('\n')[0].trim() };
       }
     }
+    return { javaAvailable: false, javaVersion: null };
+  }
 
-    let vmMaxMapCount = 262144;
-    if (os.platform() === 'linux') {
-      try {
-        if (fs.existsSync('/proc/sys/vm/max_map_count')) {
-          const val = Number.parseInt(fs.readFileSync('/proc/sys/vm/max_map_count', 'utf8').trim(), 10);
-          if (!Number.isNaN(val)) vmMaxMapCount = val;
-        }
-      } catch {
-        vmMaxMapCount = 65530;
+  private static probeVmMaxMapCount(): number {
+    if (os.platform() !== 'linux') return 524288;
+    try {
+      if (fs.existsSync('/proc/sys/vm/max_map_count')) {
+        const val = Number.parseInt(fs.readFileSync('/proc/sys/vm/max_map_count', 'utf8').trim(), 10);
+        if (!Number.isNaN(val)) return val;
       }
-    } else {
-      vmMaxMapCount = 524288;
+    } catch {
+      return 65530;
     }
+    return 262144;
+  }
+
+  public static inspectHostResources(): HostResourceCheckResult {
+    const ramTotalMb = Math.round(os.totalmem() / (1024 * 1024));
+    const ramAvailableMb = Math.round(os.freemem() / (1024 * 1024));
+    const cpus = os.cpus();
+    const cpuCores = cpus.length || 1;
+    const cpuModel = cpus[0]?.model || 'x86_64 Processor';
+    const architecture = os.arch();
+    const operatingSystem = `${os.type()} (${os.platform()})`;
+    const kernelRelease = os.release();
+    const isGvisorSandbox = kernelRelease.toLowerCase().includes('gvisor');
+    const diskFreeGb = ToolResourceMonitor.probeDiskFreeGb();
+    const { javaAvailable, javaVersion } = ToolResourceMonitor.probeJavaRuntime();
+    const vmMaxMapCount = ToolResourceMonitor.probeVmMaxMapCount();
 
     const blockingReasons: string[] = [];
     const recommendations: string[] = [];
@@ -178,15 +182,7 @@ export class ToolResourceMonitor {
     };
   }
 
-  /**
-   * Executa benchmark determinístico real de CPU (SHA-256, Float64 Matrix, AST/JSON),
-   * Memória RAM (ArrayBuffer/Float64Array read/write bandwidth) e Storage I/O em diretório temporário.
-   */
-  public static runHostHardwareBenchmark(): HostHardwareBenchmarkResult {
-    const host = ToolResourceMonitor.inspectHostResources();
-    const stepLatenciesMs: number[] = [];
-
-    // 0. Scientific Multi-Round JIT Calibration: 2 Warm-up Rounds (discarded) + 7 Measured Rounds
+  private static runJitCalibrationTelemetry(): HostHardwareBenchmarkResult['statisticalTelemetry'] {
     const warmupRounds = 2;
     const measuredRounds = 7;
     const executeCalibrationRound = (seedOffset: number): number => {
@@ -254,6 +250,100 @@ export class ToolResourceMonitor {
         : coefficientOfVariationPercent <= 12
           ? 'MODERATE'
           : 'LOW_NOISY_NEIGHBOR';
+
+    return {
+      warmupRoundsDiscarded: warmupRounds,
+      measuredRoundsCount: measuredRounds,
+      outliersFilteredCount,
+      medianRoundMs,
+      p95RoundMs,
+      p99RoundMs,
+      meanRoundMs,
+      stdDevMs,
+      iqrMs,
+      coefficientOfVariationPercent,
+      confidenceLevel,
+      roundSamplesMs: rawRoundSamplesMs,
+    };
+  }
+
+  private static runStorageIoBenchmark(): HostHardwareBenchmarkResult['storageBenchmark'] {
+    const testPayloadMb = 4;
+    const tmpFilePath = path.join(os.tmpdir(), `winhood_io_bench_${crypto.randomUUID().slice(0, 8)}.bin`);
+    let diskWriteMbPerSec = 320;
+    let diskReadMbPerSec = 680;
+    let random4kIops = 18500;
+    let tempFileCleanedUp: boolean;
+
+    try {
+      const payloadBuf = Buffer.alloc(testPayloadMb * 1024 * 1024, 0x5a);
+      const dWriteStart = performance.now();
+      fs.writeFileSync(tmpFilePath, payloadBuf);
+      const dWriteSec = Math.max(0.0005, (performance.now() - dWriteStart) / 1000);
+      diskWriteMbPerSec = Math.round(testPayloadMb / dWriteSec);
+
+      const dReadStart = performance.now();
+      const readBuf = fs.readFileSync(tmpFilePath);
+      const dReadSec = Math.max(0.0005, (performance.now() - dReadStart) / 1000);
+      diskReadMbPerSec = Math.round((readBuf.byteLength / (1024 * 1024)) / dReadSec);
+
+      const fd = fs.openSync(tmpFilePath, 'r');
+      const blockBuf = Buffer.alloc(4096);
+      const iopsBlocks = 200;
+      const iopsStart = performance.now();
+      try {
+        for (let b = 0; b < iopsBlocks; b++) {
+          const offset = (b * 4096) % Math.max(4096, payloadBuf.byteLength - 4096);
+          fs.readSync(fd, blockBuf, 0, 4096, offset);
+        }
+      } finally {
+        fs.closeSync(fd);
+      }
+      const iopsSec = Math.max(0.0003, (performance.now() - iopsStart) / 1000);
+      random4kIops = Math.round(iopsBlocks / iopsSec);
+    } catch {
+      // Fallback if tmpdir is read-only
+    } finally {
+      try {
+        if (fs.existsSync(tmpFilePath)) {
+          fs.unlinkSync(tmpFilePath);
+        }
+        tempFileCleanedUp = !fs.existsSync(tmpFilePath);
+      } catch {
+        tempFileCleanedUp = false;
+      }
+    }
+
+    const storageScore = Math.min(
+      100,
+      Math.max(
+        40,
+        Math.round(
+          Math.min(35, diskWriteMbPerSec / 18) +
+            Math.min(35, diskReadMbPerSec / 30) +
+            Math.min(30, random4kIops / 1200)
+        )
+      )
+    );
+
+    return {
+      testPayloadMb,
+      sequentialWriteMbPerSec: diskWriteMbPerSec,
+      sequentialReadMbPerSec: diskReadMbPerSec,
+      random4kIops,
+      tempFileCleanedUp,
+      storageScore,
+    };
+  }
+
+  /**
+   * Executa benchmark determinístico real de CPU (SHA-256, Float64 Matrix, AST/JSON),
+   * Memória RAM (ArrayBuffer/Float64Array read/write bandwidth) e Storage I/O em diretório temporário.
+   */
+  public static runHostHardwareBenchmark(): HostHardwareBenchmarkResult {
+    const host = ToolResourceMonitor.inspectHostResources();
+    const stepLatenciesMs: number[] = [];
+    const statisticalTelemetry = ToolResourceMonitor.runJitCalibrationTelemetry();
 
     // 1. CPU Benchmark: SHA-256 Hashing + Float64 Matrix + AST/JSON Tokenization
     const shaIterations = 6000;
@@ -367,66 +457,12 @@ export class ToolResourceMonitor {
     );
 
     // 3. Storage I/O Benchmark in os.tmpdir() with mandatory cleanup
-    const testPayloadMb = 4;
-    const tmpFilePath = path.join(os.tmpdir(), `winhood_io_bench_${crypto.randomUUID().slice(0, 8)}.bin`);
-    let diskWriteMbPerSec = 320;
-    let diskReadMbPerSec = 680;
-    let random4kIops = 18500;
-    let tempFileCleanedUp: boolean;
-
-    try {
-      const payloadBuf = Buffer.alloc(testPayloadMb * 1024 * 1024, 0x5a);
-      const dWriteStart = performance.now();
-      fs.writeFileSync(tmpFilePath, payloadBuf);
-      const dWriteSec = Math.max(0.0005, (performance.now() - dWriteStart) / 1000);
-      diskWriteMbPerSec = Math.round(testPayloadMb / dWriteSec);
-
-      const dReadStart = performance.now();
-      const readBuf = fs.readFileSync(tmpFilePath);
-      const dReadSec = Math.max(0.0005, (performance.now() - dReadStart) / 1000);
-      diskReadMbPerSec = Math.round((readBuf.byteLength / (1024 * 1024)) / dReadSec);
-
-      const fd = fs.openSync(tmpFilePath, 'r');
-      const blockBuf = Buffer.alloc(4096);
-      const iopsBlocks = 200;
-      const iopsStart = performance.now();
-      try {
-        for (let b = 0; b < iopsBlocks; b++) {
-          const offset = (b * 4096) % Math.max(4096, payloadBuf.byteLength - 4096);
-          fs.readSync(fd, blockBuf, 0, 4096, offset);
-        }
-      } finally {
-        fs.closeSync(fd);
-      }
-      const iopsSec = Math.max(0.0003, (performance.now() - iopsStart) / 1000);
-      random4kIops = Math.round(iopsBlocks / iopsSec);
-    } catch {
-      // Fallback if tmpdir is read-only
-    } finally {
-      try {
-        if (fs.existsSync(tmpFilePath)) {
-          fs.unlinkSync(tmpFilePath);
-        }
-        tempFileCleanedUp = !fs.existsSync(tmpFilePath);
-      } catch {
-        tempFileCleanedUp = false;
-      }
-    }
-
-    const storageScore = Math.min(
-      100,
-      Math.max(
-        40,
-        Math.round(
-          Math.min(35, diskWriteMbPerSec / 18) +
-            Math.min(35, diskReadMbPerSec / 30) +
-            Math.min(30, random4kIops / 1200)
-        )
-      )
-    );
-
+    const storageBenchmark = ToolResourceMonitor.runStorageIoBenchmark();
     const overallHostScore = Math.round(
-      singleCoreScore * 0.35 + multiCoreEstimatedScore * 0.2 + memoryScore * 0.25 + storageScore * 0.2
+      singleCoreScore * 0.35 +
+        multiCoreEstimatedScore * 0.2 +
+        memoryScore * 0.25 +
+        storageBenchmark.storageScore * 0.2
     );
 
     const tier: 'S' | 'A' | 'B' | 'C' =
@@ -449,7 +485,7 @@ export class ToolResourceMonitor {
           sha256OpsPerSec,
           matrixFlopsMflops,
           sequentialWriteMbPerSec,
-          diskWriteMbPerSec,
+          diskWriteMbPerSec: storageBenchmark.sequentialWriteMbPerSec,
           overallHostScore,
         })
       )
@@ -484,30 +520,10 @@ export class ToolResourceMonitor {
         allocationLatencyUs,
         memoryScore,
       },
-      storageBenchmark: {
-        testPayloadMb,
-        sequentialWriteMbPerSec: diskWriteMbPerSec,
-        sequentialReadMbPerSec: diskReadMbPerSec,
-        random4kIops,
-        tempFileCleanedUp,
-        storageScore,
-      },
+      storageBenchmark,
       overallHostScore,
       tier,
-      statisticalTelemetry: {
-        warmupRoundsDiscarded: warmupRounds,
-        measuredRoundsCount: measuredRounds,
-        outliersFilteredCount,
-        medianRoundMs,
-        p95RoundMs,
-        p99RoundMs,
-        meanRoundMs,
-        stdDevMs,
-        iqrMs,
-        coefficientOfVariationPercent,
-        confidenceLevel,
-        roundSamplesMs: rawRoundSamplesMs,
-      },
+      statisticalTelemetry,
       verificationSha256,
     };
   }

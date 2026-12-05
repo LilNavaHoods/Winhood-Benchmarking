@@ -5,7 +5,7 @@
   "type": "module",
   "main": "dist-desktop/electron-main.mjs",
   "bin": {
-    "winhood": "./cli/winhood-cli.ts"
+    "winhood": "./dist-cli/winhood-cli.mjs"
   },
   "engines": {
     "node": ">=22.0.0"
@@ -16,6 +16,7 @@
     "cli": "tsx cli/winhood-cli.ts",
     "build": "npm run check:browser-imports && vite build",
     "build:server": "node scripts/build-server.mjs",
+    "build:cli": "node scripts/build-server.mjs",
     "check:browser-imports": "node scripts/check-browser-imports.mjs",
     "build:desktop": "node scripts/build-desktop.mjs",
     "desktop:compile": "node scripts/build-desktop.mjs",
@@ -25,8 +26,8 @@
     "installer:win": "ISCC /DMyAppVersion=4.4.0 installer/WinHoodBenchmarking.iss",
     "release:win": "npm run desktop:compile && npm run pack:win && npm run installer:win",
     "preview": "vite preview",
-    "clean": "rm -rf dist dist-desktop dist-server server.js",
-    "lint": "eslint . --max-warnings 252",
+    "clean": "rm -rf dist dist-desktop dist-server dist-cli server.js",
+    "lint": "eslint . --max-warnings 48",
     "typecheck": "tsc --noEmit",
     "test": "tsx --test scripts/check-browser-imports.test.ts src/shared/wizardAndBrowserSafety.test.ts src/scoring/scoring.test.ts src/engine/analyzer.test.ts src/engine/veracityAudit.test.ts src/analyzers/analyzers.test.ts src/analyzers/externalAdapters.test.ts src/analyzers/pluginsAndIac.test.ts src/gate/gateAndCompliance.test.ts src/cli/cliAndApi.test.ts src/intelligence/intelligence.test.ts src/security/security.test.ts src/security/backendHardening.test.ts src/security/remediationP0P1.test.ts src/worker/scannersValidation.test.ts src/integrations/mqr-bridge/mqrMethodology.test.ts src/desktop/desktop.test.ts src/execution/coverageEngine.test.ts src/utils/securityFindingsFilter.test.ts src/components/uiAndE2e.test.ts src/components/componentsInteractive.test.ts packages/vscode-extension/test/extension.integration.test.ts",
     "test:coverage": "node scripts/run-coverage-gate.mjs",

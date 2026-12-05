@@ -1612,3 +1612,162 @@ test('WH-AUD-002: GitarInstallationHealth blocks SSRF targets (169.254.169.254, 
   }
 });
 
+test('WH-AUD-005: SqliteDatabaseAdapter performs idempotent migration from winhood_persistent_db.json to winhood.sqlite (WAL + KMS encryption at rest) preserving .migrated.bak without data loss', async () => {
+  const { computeCanonicalFindingFingerprint } = await import(
+    '../storage/SqliteDatabaseAdapter'
+  );
+  const { enrichLegacyOrExternalFinding } = await import('../engine/scoringEngine');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wh-sqlite-mig-'));
+  try {
+    const legacyJsonPath = path.join(tmpDir, 'winhood_persistent_db.json');
+    const canarySourceSecret = 'CANARY_SQLITE_MIGRATION_TOP_SECRET_994812_DO_NOT_LEAK';
+    const sampleFinding = enrichLegacyOrExternalFinding({
+      id: 'fnd-mig-001',
+      runId: 'run-mig-001',
+      softwareId: 'sw-mig-001',
+      softwareName: 'MigratedApp',
+      softwareVersion: '1.2.0',
+      toolId: 'winhood-ast',
+      toolName: 'WinHood AST',
+      toolVersion: '4.4.0',
+      category: 'SAST',
+      originalRuleId: 'ts:S1523',
+      title: 'Dynamic code execution',
+      description: 'Avoid eval()',
+      severity: 'CRITICAL',
+      filePath: 'src/core.ts',
+      lineNumber: 14,
+      snippet: `eval("${canarySourceSecret}")`,
+      validationStatus: 'FALSE_POSITIVE_REVIEWED',
+      lifecycleState: 'FALSE_POSITIVE',
+    });
+
+    const legacyState = {
+      projects: [
+        {
+          id: 'proj-mig-001',
+          name: 'Projeto Migrado SQLite WAL',
+          category: 'Segurança',
+          objective: 'Validar migração sem perda de dados',
+          description: 'Projeto de teste WH-AUD-005',
+          owner: 'secops-lead',
+          defaultQualityGateId: 'winhood-standard-v2',
+          createdAt: '2026-12-01T10:00:00.000Z',
+          updatedAt: '2026-12-01T10:05:00.000Z',
+          history: [],
+        },
+      ],
+      softwares: [
+        {
+          id: 'sw-mig-001',
+          projectId: 'proj-mig-001',
+          name: 'MigratedApp',
+          version: '1.2.0',
+          sourceFilesContent: {
+            'src/core.ts': `export const secret = "${canarySourceSecret}";\n`,
+          },
+          createdAt: '2026-12-01T10:00:00.000Z',
+        },
+      ],
+      runs: [
+        {
+          id: 'run-mig-001',
+          projectId: 'proj-mig-001',
+          projectName: 'Projeto Migrado SQLite WAL',
+          profileName: 'Default',
+          status: 'COMPLETED',
+          startedAt: '2026-12-01T10:01:00.000Z',
+          completedAt: '2026-12-01T10:02:00.000Z',
+          scoreCards: [{ softwareId: 'sw-mig-001', qualityGateStatus: 'PASSED' }],
+          findings: [sampleFinding],
+        },
+      ],
+      auditLogs: [
+        {
+          id: 'aud-mig-1',
+          timestamp: '2026-12-01T10:02:00.000Z',
+          actor: 'secops-lead',
+          action: 'RUN_COMPLETED',
+          domain: 'BENCHMARK',
+          projectId: 'proj-mig-001',
+          details: 'Execução inicial concluída antes da migração para SQLite.',
+        },
+      ],
+    };
+
+    // 1. Write legacy JSON database using JSON engine mode
+    const jsonMgr = new PersistentDatabaseManager({ storageEngine: 'json' });
+    jsonMgr.writeAtomicChecksummed(legacyJsonPath, legacyState);
+    assert.equal(fs.existsSync(legacyJsonPath), true);
+
+    // 2. Boot SQLite adapter on the same data directory and trigger automatic migration
+    const sqliteMgr = new PersistentDatabaseManager({ storageEngine: 'sqlite' });
+    const migReport = sqliteMgr.migrateLegacyJsonToSqlite(legacyJsonPath);
+    assert.equal(migReport.migrated, true);
+    assert.equal(migReport.alreadyMigrated, false);
+    assert.equal(migReport.projectsImported, 1);
+    assert.equal(migReport.softwaresImported, 1);
+    assert.equal(migReport.runsImported, 1);
+    assert.equal(migReport.findingsImported, 1);
+    assert.equal(migReport.triageDecisionsImported, 1);
+    assert.equal(migReport.auditLogsImported, 1);
+
+    const migratedBakPath = `${legacyJsonPath}.migrated.bak`;
+    assert.equal(fs.existsSync(migratedBakPath), true, 'Must preserve winhood_persistent_db.json.migrated.bak');
+    assert.equal(fs.existsSync( path.join(tmpDir, 'winhood.sqlite') ), true, 'Must create winhood.sqlite');
+
+    const adapter = sqliteMgr.getSqliteAdapter(tmpDir);
+    assert.equal(adapter.getJournalMode(), 'wal', 'SQLite database must run in WAL journal mode');
+
+    // 3. Verify idempotency: second migration call is a no-op
+    const secondReport = sqliteMgr.migrateLegacyJsonToSqlite(legacyJsonPath);
+    assert.equal(secondReport.migrated, false);
+    assert.equal(secondReport.alreadyMigrated, true);
+
+    // 4. Verify encryption at rest in winhood.sqlite (zero plaintext canary exposure on disk)
+    const rawSqliteBytes = fs.readFileSync(path.join(tmpDir, 'winhood.sqlite'), 'utf8');
+    assert.equal(
+      rawSqliteBytes.includes(canarySourceSecret),
+      false,
+      'winhood.sqlite must never store plaintext source files or snippets on disk'
+    );
+
+    // 5. Remove legacy JSON + .bak so readWithChecksumRecovery reads strictly from winhood.sqlite
+    fs.rmSync(legacyJsonPath, { force: true });
+    fs.rmSync(`${legacyJsonPath}.sha256`, { force: true });
+    fs.rmSync(`${legacyJsonPath}.bak`, { force: true });
+
+    const loadedOutcome = sqliteMgr.readWithChecksumRecovery<typeof legacyState>(legacyJsonPath);
+    assert.equal(loadedOutcome.integrityStatus, 'VERIFIED');
+    assert.equal(loadedOutcome.storageEngine, 'sqlite');
+    assert.ok(loadedOutcome.data);
+    assert.equal(loadedOutcome.data.projects.length, 1);
+    assert.equal(loadedOutcome.data.projects[0]?.id, 'proj-mig-001');
+    assert.equal(loadedOutcome.data.softwares.length, 1);
+    assert.equal(
+      loadedOutcome.data.softwares[0]?.sourceFilesContent?.['src/core.ts'],
+      `export const secret = "${canarySourceSecret}";\n`,
+      'Decrypted sourceFilesContent must round-trip losslessly from SQLite'
+    );
+    assert.equal(loadedOutcome.data.runs.length, 1);
+    assert.equal(loadedOutcome.data.runs[0]?.findings.length, 1);
+    assert.equal(
+      loadedOutcome.data.runs[0]?.findings[0]?.snippet,
+      `eval("${canarySourceSecret}")`,
+      'Decrypted finding snippet must round-trip losslessly from SQLite'
+    );
+
+    // 6. Verify triaged finding was imported into issue_triage_decisions
+    const triageDecisions = adapter.listTriageDecisionsForProject('proj-mig-001');
+    assert.equal(triageDecisions.length, 1);
+    assert.equal(triageDecisions[0]?.fingerprint, computeCanonicalFindingFingerprint(sampleFinding));
+    assert.equal(triageDecisions[0]?.lifecycleState, 'FALSE_POSITIVE');
+    assert.equal(triageDecisions[0]?.sourceRunId, 'run-mig-001');
+
+    adapter.close();
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+

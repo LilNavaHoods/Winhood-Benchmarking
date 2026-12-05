@@ -35,7 +35,7 @@ export interface CachedAnalysisEntry<T = unknown> {
 export class ToolCacheManager {
   private cacheDir: string;
   private indexFile: string;
-  private memoryCache = new Map<string, CachedAnalysisEntry<any>>();
+  private memoryCache = new Map<string, CachedAnalysisEntry<unknown>>();
 
   constructor(baseDataDir: string) {
     this.cacheDir = path.join(baseDataDir, 'tool_cache');
@@ -54,7 +54,7 @@ export class ToolCacheManager {
     try {
       if (fs.existsSync(this.indexFile)) {
         const raw = fs.readFileSync(this.indexFile, 'utf8');
-        const entries = JSON.parse(raw) as CachedAnalysisEntry<any>[];
+        const entries = JSON.parse(raw) as CachedAnalysisEntry<unknown>[];
         for (const entry of entries) {
           this.memoryCache.set(entry.cacheKey, entry);
         }

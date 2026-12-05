@@ -167,6 +167,55 @@ export class SecretScanner {
     };
   }
 
+  private static scanLineForSecrets(
+    filePath: string,
+    line: string,
+    lineNo: number,
+    isDocOrLock: boolean,
+    seen: Set<string>,
+    issues: AstIssueCandidate[]
+  ): void {
+    if (!line.trim() || /NOSONAR|winhood-ignore-secret/i.test(line)) return;
+
+    for (const pat of SECRETS_PATTERN_CATALOG) {
+      if (isDocOrLock && pat.patternId === 'sec-generic-high-entropy-secret') continue;
+      const regex = new RegExp(pat.regexSource, pat.regexFlags);
+      let match: RegExpExecArray | null;
+      while ((match = regex.exec(line)) !== null) {
+        const captured = match[1] || match[0] || '';
+        if (!captured || FALSE_POSITIVE_VALUE_REGEX.test(captured)) continue;
+        if (/(?:^env\.|process\.env|os\.environ|\$\{[A-Z0-9_]+\})/i.test(captured)) continue;
+
+        const entropy = computeShannonEntropy(captured);
+        if (entropy < pat.minShannonEntropy) continue;
+
+        const dedupKey = `${pat.ruleId}|${filePath}|${lineNo}`;
+        if (seen.has(dedupKey)) continue;
+        seen.add(dedupKey);
+
+        const masked = maskDetectedSecret(captured);
+        const redactedSnippet = line.replace(captured, masked).trim().slice(0, 220);
+
+        issues.push({
+          ruleId: pat.ruleId,
+          title: `${pat.name} detectado no código`,
+          description: `Padrão ${pat.patternId} (v${pat.version}) identificou segredo com entropia Shannon de ${entropy.toFixed(2)} bits/char (valor mascarado: ${masked}).`,
+          category: 'SECRETS',
+          severity: pat.severity,
+          cwe: pat.cwe,
+          filePath,
+          lineNumber: lineNo,
+          endLineNumber: lineNo,
+          snippet: redactedSnippet,
+          remediation: pat.remediation,
+          detectionMethod: 'STATIC_PATTERN',
+          confidence: entropy >= pat.minShannonEntropy + 0.5 ? 'HIGH' : 'MEDIUM',
+          effortMinutes: 25,
+        });
+      }
+    }
+  }
+
   public static scanFiles(
     filesMap: Record<string, string>,
     _options?: SecretScanOptions
@@ -178,56 +227,14 @@ export class SecretScanner {
     for (const filePath of sortedPaths) {
       const content = filesMap[filePath] || '';
       if (!content) continue;
-      // Skip intentionally vulnerable synthetic SAST/benchmark corpus definition files
       if (content.slice(0, 200).includes('winhood-benchmark-corpus: synthetic-sast-fixtures')) {
         continue;
       }
-      // Ignore lockfiles or documentation-only markdown unless explicit PEM/token
       const isDocOrLock = /\.(md|txt|lock)$/i.test(filePath) || filePath.endsWith('package-lock.json');
       const lines = content.split(/\r?\n/);
 
       for (let lineIdx = 0; lineIdx < lines.length; lineIdx++) {
-        const line = lines[lineIdx] || '';
-        const lineNo = lineIdx + 1;
-        if (!line.trim() || /NOSONAR|winhood-ignore-secret/i.test(line)) continue;
-
-        for (const pat of SECRETS_PATTERN_CATALOG) {
-          if (isDocOrLock && pat.patternId === 'sec-generic-high-entropy-secret') continue;
-          const regex = new RegExp(pat.regexSource, pat.regexFlags);
-          let match: RegExpExecArray | null;
-          while ((match = regex.exec(line)) !== null) {
-            const captured = match[1] || match[0] || '';
-            if (!captured || FALSE_POSITIVE_VALUE_REGEX.test(captured)) continue;
-            if (/(?:^env\.|process\.env|os\.environ|\$\{[A-Z0-9_]+\})/i.test(captured)) continue;
-
-            const entropy = computeShannonEntropy(captured);
-            if (entropy < pat.minShannonEntropy) continue;
-
-            const dedupKey = `${pat.ruleId}|${filePath}|${lineNo}`;
-            if (seen.has(dedupKey)) continue;
-            seen.add(dedupKey);
-
-            const masked = maskDetectedSecret(captured);
-            const redactedSnippet = line.replace(captured, masked).trim().slice(0, 220);
-
-            issues.push({
-              ruleId: pat.ruleId,
-              title: `${pat.name} detectado no código`,
-              description: `Padrão ${pat.patternId} (v${pat.version}) identificou segredo com entropia Shannon de ${entropy.toFixed(2)} bits/char (valor mascarado: ${masked}).`,
-              category: 'SECRETS',
-              severity: pat.severity,
-              cwe: pat.cwe,
-              filePath,
-              lineNumber: lineNo,
-              endLineNumber: lineNo,
-              snippet: redactedSnippet,
-              remediation: pat.remediation,
-              detectionMethod: 'STATIC_PATTERN',
-              confidence: entropy >= pat.minShannonEntropy + 0.5 ? 'HIGH' : 'MEDIUM',
-              effortMinutes: 25,
-            });
-          }
-        }
+        this.scanLineForSecrets(filePath, lines[lineIdx] || '', lineIdx + 1, isDocOrLock, seen, issues);
       }
     }
 

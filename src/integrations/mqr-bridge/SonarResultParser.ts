@@ -128,6 +128,169 @@ export class SonarResultParser {
     };
   }
 
+  private static mapRawHotspotToRecord(
+    hs: RawSonarHotspotItem,
+    params: {
+      analysisId: string;
+      projectKey: string;
+      softwareId: string;
+      softwareName: string;
+    }
+  ): SonarIssueRecord {
+    const filePath = hs.component.includes(':')
+      ? hs.component.split(':').slice(1).join(':')
+      : hs.component;
+    const lineNumber = hs.line || 1;
+    const ruleKey = hs.ruleKey || `hotspot:${hs.securityCategory}`;
+    const evidenceSha256 = computeSha256(
+      `${params.analysisId}|HOTSPOT|${hs.key}|${filePath}:${lineNumber}|${hs.message}`
+    );
+
+    const resolutionMap: Record<
+      string,
+      { status: NonNullable<SonarIssueRecord['hotspotReviewStatus']>; guidance: string }
+    > = {
+      SAFE: {
+        status: 'REVIEWED_SAFE',
+        guidance:
+          'Security Hotspot revisado como SEGURO (REVIEWED_SAFE): auditado manualmente sem risco explorável no contexto atual (não contabilizado como vulnerabilidade corrigida).',
+      },
+      FIXED: {
+        status: 'REVIEWED_FIXED',
+        guidance:
+          'Security Hotspot revisado como CORRIGIDO (REVIEWED_FIXED): mitigação técnica aplicada no código.',
+      },
+      VULNERABLE: {
+        status: 'REVIEWED_VULNERABLE',
+        guidance:
+          'Security Hotspot revisado e confirmado como VULNERÁVEL (REVIEWED_VULNERABLE): requer correção prioritária.',
+      },
+      ACKNOWLEDGED: {
+        status: 'REVIEWED_ACKNOWLEDGED',
+        guidance:
+          'Security Hotspot com RISCO ACEITO / RECONHECIDO (REVIEWED_ACKNOWLEDGED): risco documentado pela equipe sem alteração imediata de código (não equivale a correção).',
+      },
+    };
+
+    const resolved =
+      hs.status === 'REVIEWED'
+        ? resolutionMap[hs.resolution || 'ACKNOWLEDGED'] || resolutionMap.ACKNOWLEDGED!
+        : {
+            status: 'TO_REVIEW' as const,
+            guidance:
+              'Security Hotspot pendente de revisão humana (TO_REVIEW): pontos sensíveis à segurança exigem inspeção manual para determinar se o contexto expõe uma vulnerabilidade explorável.',
+          };
+
+    const severityMap: Record<'HIGH' | 'MEDIUM' | 'LOW', SonarIssueRecord['severity']> = {
+      HIGH: 'CRITICAL',
+      MEDIUM: 'MAJOR',
+      LOW: 'MINOR',
+    };
+
+    return {
+      id: `shs-${evidenceSha256.slice(0, 12)}`,
+      issueKey: hs.key,
+      analysisId: params.analysisId,
+      projectKey: params.projectKey,
+      softwareId: params.softwareId,
+      softwareName: params.softwareName,
+      type: 'SECURITY_HOTSPOT',
+      severity: severityMap[hs.vulnerabilityProbability] || 'MINOR',
+      ruleKey,
+      ruleName: `Security Hotspot (${hs.securityCategory})`,
+      isExternalImportedRule: false,
+      externalOriginTool: 'MqrBridge Security Hotspot Engine (Estático)',
+      externalOriginVersion: '26.11.0.134175',
+      originalRuleId: ruleKey,
+      confidence: hs.vulnerabilityProbability,
+      filePath,
+      lineNumber,
+      message: hs.message,
+      effortMinutes: 20,
+      remediationGuidance: resolved.guidance,
+      hotspotReviewStatus: resolved.status,
+      evidenceSnippet: `${filePath}:${lineNumber} [${hs.securityCategory}] (${resolved.status})`,
+      evidenceSha256,
+    };
+  }
+
+  private static mapRawIssueToRecord(
+    item: {
+      key: string;
+      rule: string;
+      severity: 'BLOCKER' | 'CRITICAL' | 'MAJOR' | 'MINOR' | 'INFO';
+      component: string;
+      project: string;
+      line?: number;
+      message: string;
+      effort?: string;
+      type: 'BUG' | 'VULNERABILITY' | 'CODE_SMELL';
+      externalRuleEngine?: string;
+    },
+    params: {
+      analysisId: string;
+      projectKey: string;
+      softwareId: string;
+      softwareName: string;
+    },
+    seenFingerprints: Set<string>
+  ): SonarIssueRecord | null {
+    const filePath = item.component.includes(':')
+      ? item.component.split(':').slice(1).join(':')
+      : item.component;
+    const lineNumber = item.line || 1;
+    const isExternal = Boolean(item.externalRuleEngine) || item.rule.startsWith('external_');
+    const engineKey = (
+      item.externalRuleEngine ||
+      (item.rule.startsWith('external_') ? item.rule.replace(/^external_/, '').split(':')[0] : '')
+    ).toLowerCase();
+    const externalMeta = EXTERNAL_ENGINE_META[engineKey];
+    const originalRuleId = item.rule.includes(':')
+      ? item.rule.split(':').slice(1).join(':')
+      : item.rule;
+
+    const dedupKey = `${params.softwareId}|${filePath}|${lineNumber}|${originalRuleId}`;
+    if (seenFingerprints.has(dedupKey)) return null;
+    seenFingerprints.add(dedupKey);
+
+    const evidenceSha256 = computeSha256(
+      `${params.analysisId}|${item.key}|${item.rule}|${filePath}:${lineNumber}|${item.message}`
+    );
+    const originLabel = externalMeta?.name || engineKey.toUpperCase();
+
+    return {
+      id: `siss-${evidenceSha256.slice(0, 12)}`,
+      issueKey: item.key,
+      analysisId: params.analysisId,
+      projectKey: params.projectKey,
+      softwareId: params.softwareId,
+      softwareName: params.softwareName,
+      type: item.type,
+      severity: item.severity,
+      ruleKey: item.rule,
+      ruleName: isExternal
+        ? `[Importado via SARIF: ${originLabel}] ${originalRuleId}`
+        : `Regra Nativa MqrBridge (${item.rule})`,
+      isExternalImportedRule: isExternal,
+      externalOriginTool: isExternal ? originLabel : 'MqrBridge / SonarCloud (Nativo)',
+      externalOriginVersion: isExternal
+        ? externalMeta?.defaultVersion || 'SARIF 2.1.0'
+        : '26.11.0.134175',
+      originalRuleId,
+      confidence:
+        item.severity === 'BLOCKER' || item.severity === 'CRITICAL' ? 'HIGH' : 'MEDIUM',
+      filePath,
+      lineNumber,
+      message: item.message,
+      effortMinutes: SonarResultParser.parseEffortToMinutes(item.effort),
+      remediationGuidance: isExternal
+        ? 'Achado importado de relatório externo (SARIF). Regras externas não fazem parte do Quality Profile nativo do MqrBridge; valide a correção na ferramenta de origem.'
+        : 'Consulte a orientação Clean as You Code da regra nativa no perfil de qualidade ativo do projeto.',
+      evidenceSnippet: `${filePath}:${lineNumber} — ${item.message}`,
+      evidenceSha256,
+    };
+  }
+
   public static parseIssuesAndHotspots(params: {
     analysisId: string;
     projectKey: string;
@@ -151,139 +314,50 @@ export class SonarResultParser {
     const seenFingerprints = new Set<string>();
 
     for (const item of params.rawIssues) {
-      const filePath = item.component.includes(':')
-        ? item.component.split(':').slice(1).join(':')
-        : item.component;
-      const lineNumber = item.line || 1;
-
-      const isExternal =
-        Boolean(item.externalRuleEngine) || item.rule.startsWith('external_');
-      const engineKey = (
-        item.externalRuleEngine ||
-        (item.rule.startsWith('external_')
-          ? item.rule.replace(/^external_/, '').split(':')[0]
-          : '')
-      ).toLowerCase();
-
-      const externalMeta = EXTERNAL_ENGINE_META[engineKey];
-      const originalRuleId = item.rule.includes(':')
-        ? item.rule.split(':').slice(1).join(':')
-        : item.rule;
-
-      // Deduplicação determinística por (softwareId, filePath, lineNumber, originalRuleId)
-      const dedupKey = `${params.softwareId}|${filePath}|${lineNumber}|${originalRuleId}`;
-      if (seenFingerprints.has(dedupKey)) {
-        continue;
-      }
-      seenFingerprints.add(dedupKey);
-
-      const evidenceSha256 = computeSha256(
-        `${params.analysisId}|${item.key}|${item.rule}|${filePath}:${lineNumber}|${item.message}`
-      );
-
-      records.push({
-        id: `siss-${evidenceSha256.slice(0, 12)}`,
-        issueKey: item.key,
-        analysisId: params.analysisId,
-        projectKey: params.projectKey,
-        softwareId: params.softwareId,
-        softwareName: params.softwareName,
-        type: item.type,
-        severity: item.severity,
-        ruleKey: item.rule,
-        ruleName: isExternal
-          ? `[Importado via SARIF: ${externalMeta?.name || engineKey.toUpperCase()}] ${originalRuleId}`
-          : `Regra Nativa MqrBridge (${item.rule})`,
-        isExternalImportedRule: isExternal,
-        externalOriginTool: isExternal
-          ? externalMeta?.name || engineKey.toUpperCase()
-          : 'MqrBridge / SonarCloud (Nativo)',
-        externalOriginVersion: isExternal
-          ? externalMeta?.defaultVersion || 'SARIF 2.1.0'
-          : '26.11.0.134175',
-        originalRuleId,
-        confidence:
-          item.severity === 'BLOCKER' || item.severity === 'CRITICAL'
-            ? 'HIGH'
-            : 'MEDIUM',
-        filePath,
-        lineNumber,
-        message: item.message,
-        effortMinutes: SonarResultParser.parseEffortToMinutes(item.effort),
-        remediationGuidance: isExternal
-          ? 'Achado importado de relatório externo (SARIF). Regras externas não fazem parte do Quality Profile nativo do MqrBridge; valide a correção na ferramenta de origem.'
-          : 'Consulte a orientação Clean as You Code da regra nativa no perfil de qualidade ativo do projeto.',
-        evidenceSnippet: `${filePath}:${lineNumber} — ${item.message}`,
-        evidenceSha256,
-      });
+      const mapped = SonarResultParser.mapRawIssueToRecord(item, params, seenFingerprints);
+      if (mapped) records.push(mapped);
     }
 
     for (const hs of params.rawHotspots || []) {
-      const filePath = hs.component.includes(':')
-        ? hs.component.split(':').slice(1).join(':')
-        : hs.component;
-      const lineNumber = hs.line || 1;
-      const ruleKey = hs.ruleKey || `hotspot:${hs.securityCategory}`;
-      const evidenceSha256 = computeSha256(
-        `${params.analysisId}|HOTSPOT|${hs.key}|${filePath}:${lineNumber}|${hs.message}`
-      );
-
-      let reviewStatus: SonarIssueRecord['hotspotReviewStatus'] = 'TO_REVIEW';
-      let guidance =
-        'Security Hotspot pendente de revisão humana (TO_REVIEW): pontos sensíveis à segurança exigem inspeção manual para determinar se o contexto expõe uma vulnerabilidade explorável.';
-      if (hs.status === 'REVIEWED') {
-        if (hs.resolution === 'SAFE') {
-          reviewStatus = 'REVIEWED_SAFE';
-          guidance =
-            'Security Hotspot revisado como SEGURO (REVIEWED_SAFE): auditado manualmente sem risco explorável no contexto atual (não contabilizado como vulnerabilidade corrigida).';
-        } else if (hs.resolution === 'FIXED') {
-          reviewStatus = 'REVIEWED_FIXED';
-          guidance =
-            'Security Hotspot revisado como CORRIGIDO (REVIEWED_FIXED): mitigação técnica aplicada no código.';
-        } else if (hs.resolution === 'VULNERABLE') {
-          reviewStatus = 'REVIEWED_VULNERABLE';
-          guidance =
-            'Security Hotspot revisado e confirmado como VULNERÁVEL (REVIEWED_VULNERABLE): requer correção prioritária.';
-        } else {
-          reviewStatus = 'REVIEWED_ACKNOWLEDGED';
-          guidance =
-            'Security Hotspot com RISCO ACEITO / RECONHECIDO (REVIEWED_ACKNOWLEDGED): risco documentado pela equipe sem alteração imediata de código (não equivale a correção).';
-        }
-      }
-
-      records.push({
-        id: `shs-${evidenceSha256.slice(0, 12)}`,
-        issueKey: hs.key,
-        analysisId: params.analysisId,
-        projectKey: params.projectKey,
-        softwareId: params.softwareId,
-        softwareName: params.softwareName,
-        type: 'SECURITY_HOTSPOT',
-        severity:
-          hs.vulnerabilityProbability === 'HIGH'
-            ? 'CRITICAL'
-            : hs.vulnerabilityProbability === 'MEDIUM'
-              ? 'MAJOR'
-              : 'MINOR',
-        ruleKey,
-        ruleName: `Security Hotspot (${hs.securityCategory})`,
-        isExternalImportedRule: false,
-        externalOriginTool: 'MqrBridge Security Hotspot Engine (Estático)',
-        externalOriginVersion: '26.11.0.134175',
-        originalRuleId: ruleKey,
-        confidence: hs.vulnerabilityProbability,
-        filePath,
-        lineNumber,
-        message: hs.message,
-        effortMinutes: 20,
-        remediationGuidance: guidance,
-        hotspotReviewStatus: reviewStatus,
-        evidenceSnippet: `${filePath}:${lineNumber} [${hs.securityCategory}] (${reviewStatus})`,
-        evidenceSha256,
-      });
+      records.push(SonarResultParser.mapRawHotspotToRecord(hs, params));
     }
 
     return records;
+  }
+
+  private static inferSonarIssueCategory(iss: SonarIssueRecord): NormalizedFinding['category'] {
+    const hasAnyTerm = (text: string, terms: readonly string[]): boolean =>
+      terms.some((term) => text.includes(term));
+
+    const ruleLow = (iss.ruleKey || '').toLowerCase();
+    const msgLow = (iss.message || '').toLowerCase();
+    if (
+      hasAnyTerm(ruleLow, ['sql', 'injection', 'database', 'db']) ||
+      hasAnyTerm(msgLow, ['sql', 'database', 'query'])
+    ) {
+      return 'DATABASE';
+    }
+    if (
+      hasAnyTerm(ruleLow, ['secret', 'password', 'token', 'auth', 'key', 'credential']) ||
+      hasAnyTerm(msgLow, ['password', 'token', 'credential', 'secret'])
+    ) {
+      return 'SECRETS';
+    }
+    if (
+      hasAnyTerm(ruleLow, ['http', 'cors', 'ssrf', 'xss', 'csrf', 'tls', 'ssl', 'network']) ||
+      hasAnyTerm(msgLow, ['http', 'network', 'endpoint']) ||
+      iss.type === 'VULNERABILITY' ||
+      iss.type === 'SECURITY_HOTSPOT'
+    ) {
+      return 'SAST';
+    }
+    if (hasAnyTerm(ruleLow, ['dep', 'cve', 'vulnerability'])) {
+      return 'SCA';
+    }
+    if (hasAnyTerm(ruleLow, ['arch', 'cycle', 'coupling'])) {
+      return 'ARCHITECTURE';
+    }
+    return 'CODE_QUALITY';
   }
 
   /**
@@ -296,47 +370,17 @@ export class SonarResultParser {
     softwareId: string,
     softwareName: string
   ): NormalizedFinding[] {
+    const severityMap: Record<SonarIssueRecord['severity'], SeverityLevel> = {
+      BLOCKER: 'BLOCKER',
+      CRITICAL: 'CRITICAL',
+      MAJOR: 'HIGH',
+      MINOR: 'MEDIUM',
+      INFO: 'INFO',
+    };
+
     return issues.map((iss) => {
-      const hasAnyTerm = (text: string, terms: readonly string[]): boolean =>
-        terms.some((term) => text.includes(term));
-
-      const ruleLow = (iss.ruleKey || '').toLowerCase();
-      const msgLow = (iss.message || '').toLowerCase();
-      let category: NormalizedFinding['category'] = 'CODE_QUALITY';
-      if (
-        hasAnyTerm(ruleLow, ['sql', 'injection', 'database', 'db']) ||
-        hasAnyTerm(msgLow, ['sql', 'database', 'query'])
-      ) {
-        category = 'DATABASE';
-      } else if (
-        hasAnyTerm(ruleLow, ['secret', 'password', 'token', 'auth', 'key', 'credential']) ||
-        hasAnyTerm(msgLow, ['password', 'token', 'credential', 'secret'])
-      ) {
-        category = 'SECRETS';
-      } else if (
-        hasAnyTerm(ruleLow, ['http', 'cors', 'ssrf', 'xss', 'csrf', 'tls', 'ssl', 'network']) ||
-        hasAnyTerm(msgLow, ['http', 'network', 'endpoint']) ||
-        iss.type === 'VULNERABILITY' ||
-        iss.type === 'SECURITY_HOTSPOT'
-      ) {
-        category = 'SAST';
-      } else if (hasAnyTerm(ruleLow, ['dep', 'cve', 'vulnerability'])) {
-        category = 'SCA';
-      } else if (hasAnyTerm(ruleLow, ['arch', 'cycle', 'coupling'])) {
-        category = 'ARCHITECTURE';
-      }
-
-      const mappedSeverity: SeverityLevel =
-        iss.severity === 'BLOCKER'
-          ? 'BLOCKER'
-          : iss.severity === 'CRITICAL'
-            ? 'CRITICAL'
-            : iss.severity === 'MAJOR'
-              ? 'HIGH'
-              : iss.severity === 'MINOR'
-                ? 'MEDIUM'
-                : 'INFO';
-
+      const category = SonarResultParser.inferSonarIssueCategory(iss);
+      const mappedSeverity = severityMap[iss.severity] || 'INFO';
       const validationStatus: NormalizedFinding['validationStatus'] =
         iss.type === 'SECURITY_HOTSPOT'
           ? iss.hotspotReviewStatus === 'REVIEWED_VULNERABLE'

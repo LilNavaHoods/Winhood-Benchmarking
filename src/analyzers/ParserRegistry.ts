@@ -69,6 +69,27 @@ function classifySanitizerContext(
 
 const SQL_KEYWORD_PATTERN = /\b(SELECT|INSERT|UPDATE|DELETE|DROP|ALTER|MERGE|EXEC)\b/i;
 
+function isBabelAstNodeObject(v: unknown): boolean {
+  return Boolean(
+    v && typeof v === 'object' && !Array.isArray(v) && typeof (v as { type?: unknown }).type === 'string'
+  );
+}
+
+function extractTodoCommentLines(
+  comments: Array<{ value?: string; loc?: { start?: { line?: number } } }> | undefined
+): number[] {
+  const todoCommentLines: number[] = [];
+  if (!Array.isArray(comments)) return todoCommentLines;
+  for (const c of comments) {
+    const val = String(c?.value || '');
+    if (/\b(TODO|FIXME|HACK)\b/i.test(val) && !/\bNOSONAR\b/i.test(val)) {
+      const lno = c?.loc?.start?.line;
+      if (typeof lno === 'number') todoCommentLines.push(lno);
+    }
+  }
+  return todoCommentLines;
+}
+
 interface SimpleToken {
   type: 'IDENT' | 'KEYWORD' | 'STRING' | 'NUMBER' | 'PUNCT' | 'COMMENT';
   value: string;
@@ -360,9 +381,54 @@ export class ParserRegistry {
     const getSnippet = (lineNo: number): string => (lines[lineNo - 1] || '').trim();
     const isNoSonarLine = (lineNo: number): boolean =>
       /\/\/\s*NOSONAR\b|\/\*\s*NOSONAR\b/i.test(lines[lineNo - 1] || '');
-    const getLine = (node: any): number => node?.loc?.start?.line ?? 1;
-    const getEndLine = (node: any): number => node?.loc?.end?.line ?? getLine(node);
-    const getSourceText = (node: any): string =>
+    interface BabelAstNode {
+      type?: string;
+      name?: string;
+      value?: unknown;
+      raw?: string;
+      cooked?: string;
+      operator?: string;
+      computed?: boolean;
+      pattern?: string;
+      importKind?: string;
+      start?: number;
+      end?: number;
+      loc?: { start?: { line?: number }; end?: { line?: number } };
+      program?: BabelAstNode;
+      object?: BabelAstNode;
+      property?: BabelAstNode;
+      left?: BabelAstNode;
+      right?: BabelAstNode;
+      argument?: BabelAstNode;
+      parameter?: BabelAstNode;
+      callee?: BabelAstNode;
+      test?: BabelAstNode | null;
+      consequent?: BabelAstNode;
+      alternate?: BabelAstNode;
+      init?: BabelAstNode;
+      body?: BabelAstNode | BabelAstNode[];
+      source?: BabelAstNode;
+      local?: BabelAstNode;
+      key?: BabelAstNode;
+      id?: BabelAstNode;
+      params?: BabelAstNode[];
+      arguments?: BabelAstNode[];
+      expressions?: BabelAstNode[];
+      quasis?: Array<{ value?: { raw?: string; cooked?: string } }>;
+      properties?: BabelAstNode[];
+      declarations?: BabelAstNode[];
+      specifiers?: BabelAstNode[];
+      innerComments?: unknown[];
+      comments?: Array<{ value?: string; loc?: { start?: { line?: number } } }>;
+      [key: string]: unknown;
+    }
+
+    const isAstNode = (v: unknown): v is BabelAstNode => isBabelAstNodeObject(v);
+
+    const getLine = (node: BabelAstNode | null | undefined): number => node?.loc?.start?.line ?? 1;
+    const getEndLine = (node: BabelAstNode | null | undefined): number =>
+      node?.loc?.end?.line ?? getLine(node);
+    const getSourceText = (node: BabelAstNode | null | undefined): string =>
       typeof node?.start === 'number' && typeof node?.end === 'number'
         ? content.slice(node.start, node.end)
         : '';
@@ -373,7 +439,7 @@ export class ParserRegistry {
       filePath.toLowerCase().endsWith('.jsx') ||
       (language === 'JavaScript' && /<[A-Z][A-Za-z0-9]*[\s/>]/.test(content));
 
-    let ast: any;
+    let ast: BabelAstNode;
     const parserPlugins: ParserPlugin[] = ['decorators-legacy'];
     if (isTs) parserPlugins.push('typescript');
     if (isJsx) parserPlugins.push('jsx');
@@ -382,7 +448,7 @@ export class ParserRegistry {
         sourceType: 'unambiguous',
         errorRecovery: true,
         plugins: parserPlugins,
-      });
+      }) as unknown as BabelAstNode;
     } catch {
       return {
         filePath,
@@ -405,7 +471,10 @@ export class ParserRegistry {
       };
     }
 
-    const walkAny = (node: any, cb: (n: any) => boolean | void): void => {
+    const walkAny = (
+      node: BabelAstNode | null | undefined,
+      cb: (n: BabelAstNode) => boolean | void
+    ): void => {
       if (!node || typeof node !== 'object') return;
       if (typeof node.type === 'string') {
         const res = cb(node);
@@ -426,10 +495,14 @@ export class ParserRegistry {
         const val = node[key];
         if (Array.isArray(val)) {
           for (const item of val) {
-            walkAny(item, cb);
+            walkAny(item as BabelAstNode, cb);
           }
-        } else if (val && typeof val === 'object' && typeof val.type === 'string') {
-          walkAny(val, cb);
+        } else if (
+          val &&
+          typeof val === 'object' &&
+          typeof (val as BabelAstNode).type === 'string'
+        ) {
+          walkAny(val as BabelAstNode, cb);
         }
       }
     };
@@ -459,7 +532,7 @@ export class ParserRegistry {
       }
     });
 
-    const extractIdentifiersFromExpr = (expr: any): string[] => {
+    const extractIdentifiersFromExpr = (expr: BabelAstNode | null | undefined): string[] => {
       const ids: string[] = [];
       walkAny(expr, (n) => {
         if (n.type === 'Identifier' && typeof n.name === 'string') {
@@ -469,7 +542,7 @@ export class ParserRegistry {
       return Array.from(new Set(ids));
     };
 
-    const getCalleeText = (expr: any): string => {
+    const getCalleeText = (expr: BabelAstNode | null | undefined): string => {
       if (!expr || typeof expr !== 'object') return '';
       if (expr.type === 'Identifier') return expr.name || '';
       if (expr.type === 'ThisExpression') return 'this';
@@ -477,7 +550,9 @@ export class ParserRegistry {
       if (expr.type === 'MemberExpression' || expr.type === 'OptionalMemberExpression') {
         const obj = getCalleeText(expr.object);
         const prop =
-          expr.property?.name || expr.property?.value || getSourceText(expr.property);
+          expr.property?.name ||
+          (typeof expr.property?.value === 'string' ? expr.property.value : '') ||
+          getSourceText(expr.property);
         if (expr.computed) {
           return obj ? `${obj}[${prop}]` : `[${prop}]`;
         }
@@ -486,7 +561,7 @@ export class ParserRegistry {
       return getSourceText(expr);
     };
 
-    const extractParamName = (p: any): string => {
+    const extractParamName = (p: BabelAstNode | null | undefined): string => {
       if (!p || typeof p !== 'object') return '';
       if (p.type === 'Identifier') return p.name || '';
       if (p.type === 'AssignmentPattern') return extractParamName(p.left);
@@ -495,27 +570,27 @@ export class ParserRegistry {
       return getSourceText(p);
     };
 
-    const containsSqlConcat = (node: any): boolean => {
+    const containsSqlConcat = (node: BabelAstNode | null | undefined): boolean => {
       if (!node || typeof node !== 'object') return false;
       if (node.type === 'BinaryExpression' && node.operator === '+') {
         const text = getSourceText(node);
         let hasSqlLiteral = false;
         walkAny(node, (n) => {
-          if (n.type === 'StringLiteral' && SQL_KEYWORD_PATTERN.test(n.value || '')) {
+          if (n.type === 'StringLiteral' && SQL_KEYWORD_PATTERN.test(String(n.value || ''))) {
             hasSqlLiteral = true;
           } else if (
             n.type === 'TemplateLiteral' &&
             Array.isArray(n.expressions) &&
             n.expressions.length === 0
           ) {
-            const raw = n.quasis?.map((q: any) => q.value?.raw || '').join('') || '';
+            const raw = n.quasis?.map((q) => q.value?.raw || '').join('') || '';
             if (SQL_KEYWORD_PATTERN.test(raw)) hasSqlLiteral = true;
           }
         });
         return hasSqlLiteral && extractIdentifiersFromExpr(node).length > 0 && !text.includes('?');
       }
       if (node.type === 'TemplateLiteral' && Array.isArray(node.expressions) && node.expressions.length > 0) {
-        const hasSqlQuasi = (node.quasis || []).some((q: any) =>
+        const hasSqlQuasi = (node.quasis || []).some((q) =>
           SQL_KEYWORD_PATTERN.test(q.value?.cooked || q.value?.raw || '')
         );
         return hasSqlQuasi;
@@ -543,13 +618,13 @@ export class ParserRegistry {
     ]);
 
     const walkFunctionBody = (
-      fnNode: any,
+      fnNode: BabelAstNode,
       fnName: string,
       isExported: boolean
     ): AstFunctionNode => {
       const startLine = getLine(fnNode);
       const endLine = getEndLine(fnNode);
-      const params = ((fnNode.params || []) as any[])
+      const params = (fnNode.params || [])
         .map(extractParamName)
         .filter((p) => p.length > 0);
       let fnCyclomatic = 1;
@@ -558,7 +633,7 @@ export class ParserRegistry {
       const variableBindings: AstFunctionNode['variableBindings'] = [];
       const returnValues: string[] = [];
 
-      const visit = (node: any, nesting: number, inTry: boolean): void => {
+      const visit = (node: BabelAstNode, nesting: number, inTry: boolean): void => {
         if (!node || typeof node !== 'object' || typeof node.type !== 'string') return;
 
         // Complexity calculation strictly from AST control-flow nodes
@@ -617,9 +692,11 @@ export class ParserRegistry {
         // Empty Catch Clause (respects explanatory comments and NOSONAR)
         if (
           node.type === 'CatchClause' &&
-          Array.isArray(node.body?.body) &&
+          node.body &&
+          !Array.isArray(node.body) &&
+          Array.isArray(node.body.body) &&
           node.body.body.length === 0 &&
-          !(Array.isArray(node.body?.innerComments) && node.body.innerComments.length > 0) &&
+          !(Array.isArray(node.body.innerComments) && node.body.innerComments.length > 0) &&
           !isNoSonarLine(getLine(node))
         ) {
           const lineNo = getLine(node);
@@ -666,7 +743,7 @@ export class ParserRegistry {
 
         // Variable declarations: SQL concat, Secrets, Taint bindings
         if (node.type === 'VariableDeclarator' && node.init && node.id?.type === 'Identifier') {
-          const varName: string = node.id.name;
+          const varName: string = node.id.name || '';
           const lineNo = getLine(node);
           const exprText = getSourceText(node.init);
           const deps = extractIdentifiersFromExpr(node.init);
@@ -734,8 +811,8 @@ export class ParserRegistry {
           }
 
           // Prepared statement signal
-          const initStringVal =
-            node.init.type === 'StringLiteral'
+          const initStringVal: string =
+            node.init.type === 'StringLiteral' && typeof node.init.value === 'string'
               ? node.init.value
               : node.init.type === 'TemplateLiteral' && node.init.expressions?.length === 0
                 ? node.init.quasis?.[0]?.value?.cooked || node.init.quasis?.[0]?.value?.raw || ''
@@ -826,9 +903,9 @@ export class ParserRegistry {
           const callee = getCalleeText(node.callee);
           const calleeBase = callee.split('.').pop() || callee;
           const args = Array.isArray(node.arguments) ? node.arguments : [];
-          const argsText: string[] = args.map((a: any) => getSourceText(a));
+          const argsText: string[] = args.map((a) => getSourceText(a));
           const argIdentifiers: string[] = Array.from(
-            new Set<string>(args.flatMap((a: any) => extractIdentifiersFromExpr(a)))
+            new Set<string>(args.flatMap((a) => extractIdentifiersFromExpr(a)))
           );
 
           const callSite: AstCallSite = {
@@ -915,22 +992,22 @@ export class ParserRegistry {
             const hasShellFalseOption =
               callee !== 'eval' &&
               args.slice(1).some(
-                (opt: any) =>
+                (opt) =>
                   opt?.type === 'ObjectExpression' &&
                   Array.isArray(opt.properties) &&
                   opt.properties.some(
-                    (p: any) =>
+                    (p) =>
                       p?.type === 'ObjectProperty' &&
                       (p.key?.name === 'shell' || p.key?.value === 'shell') &&
-                      p.value?.type === 'BooleanLiteral' &&
-                      p.value.value === false
+                      (p.value as BabelAstNode | undefined)?.type === 'BooleanLiteral' &&
+                      (p.value as BabelAstNode | undefined)?.value === false
                   )
               );
 
             const cmdArg = args[0];
             let isCmdDynamic =
               Boolean(cmdArg) &&
-              ((cmdArg.type === 'TemplateLiteral' && cmdArg.expressions?.length > 0) ||
+              ((cmdArg.type === 'TemplateLiteral' && (cmdArg.expressions?.length ?? 0) > 0) ||
                 cmdArg.type === 'BinaryExpression' ||
                 cmdArg.type === 'Identifier' ||
                 cmdArg.type === 'MemberExpression' ||
@@ -1159,7 +1236,7 @@ export class ParserRegistry {
         if (node.type === 'ForStatement' && node.init?.type === 'VariableDeclaration' && node.body && !isNoSonarLine(getLine(node))) {
           const decl = node.init.declarations?.[0];
           const counterName = decl?.id?.type === 'Identifier' ? decl.id.name : null;
-          if (counterName) {
+          if (counterName && !Array.isArray(node.body)) {
             const bodyText = getSourceText(node.body);
             const mutRegex = new RegExp(`\\b${counterName}\\s*(?:\\+\\+|--|[+\\-*]=|=(?!=))`);
             if (mutRegex.test(bodyText)) {
@@ -1216,17 +1293,17 @@ export class ParserRegistry {
           const val = node[key];
           if (Array.isArray(val)) {
             for (const item of val) {
-              if (item && typeof item === 'object' && typeof item.type === 'string') {
+              if (isAstNode(item)) {
                 visit(item, nextNesting, nextInTry);
               }
             }
-          } else if (val && typeof val === 'object' && typeof val.type === 'string') {
+          } else if (isAstNode(val)) {
             visit(val, nextNesting, nextInTry);
           }
         }
       };
 
-      if (fnNode.body) {
+      if (fnNode.body && !Array.isArray(fnNode.body)) {
         visit(fnNode.body, 0, false);
       }
 
@@ -1245,7 +1322,7 @@ export class ParserRegistry {
       };
     };
 
-    const traverseTop = (node: any, parentIsExport: boolean): void => {
+    const traverseTop = (node: BabelAstNode, parentIsExport: boolean): void => {
       if (!node || typeof node !== 'object' || typeof node.type !== 'string') return;
 
       if (node.type === 'ImportDeclaration' && node.source?.type === 'StringLiteral') {
@@ -1308,14 +1385,15 @@ export class ParserRegistry {
             decl.init &&
             (decl.init.type === 'ArrowFunctionExpression' || decl.init.type === 'FunctionExpression')
           ) {
-            const name = decl.id?.type === 'Identifier' ? decl.id.name : getSourceText(decl.id) || '<anonymous>';
+            const name =
+              (decl.id?.type === 'Identifier' ? decl.id.name : getSourceText(decl.id)) || '<anonymous>';
             const fnInfo = walkFunctionBody(decl.init, name, parentIsExport);
             functions.push(fnInfo);
             totalCyclomatic += Math.max(0, fnInfo.cyclomaticComplexity - 1);
             totalCognitive += fnInfo.cognitiveComplexity;
           } else if (decl.init && decl.id?.type === 'Identifier') {
             const lineNo = getLine(decl);
-            const varName: string = decl.id.name;
+            const varName: string = decl.id.name || '';
             if (
               decl.init.type === 'StringLiteral' &&
               SECRET_IDENTIFIER_HINT.test(varName) &&
@@ -1365,28 +1443,21 @@ export class ParserRegistry {
         const val = node[key];
         if (Array.isArray(val)) {
           for (const item of val) {
-            if (item && typeof item === 'object' && typeof item.type === 'string') {
+            if (isAstNode(item)) {
               traverseTop(item, childExported);
             }
           }
-        } else if (val && typeof val === 'object' && typeof val.type === 'string') {
+        } else if (isAstNode(val)) {
           traverseTop(val, childExported);
         }
       }
     };
 
-    traverseTop(ast.program, false);
-
-    const todoCommentLines: number[] = [];
-    if (Array.isArray(ast?.comments)) {
-      for (const c of ast.comments) {
-        const val = String(c?.value || '');
-        if (/\b(TODO|FIXME|HACK)\b/i.test(val) && !/\bNOSONAR\b/i.test(val)) {
-          const lno = c?.loc?.start?.line;
-          if (typeof lno === 'number') todoCommentLines.push(lno);
-        }
-      }
+    if (ast.program) {
+      traverseTop(ast.program, false);
     }
+
+    const todoCommentLines = extractTodoCommentLines(ast?.comments);
 
     return {
       filePath,

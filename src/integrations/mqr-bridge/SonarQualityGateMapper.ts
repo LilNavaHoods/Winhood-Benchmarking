@@ -74,6 +74,104 @@ function buildConditionReasonText(params: {
  * - Identifica e documenta a aplicação do Fudge Factor em conjuntos pequenos de alterações (< 20 linhas)
  */
 export class SonarQualityGateMapper {
+  private static resolveStatusAndLabel(params: {
+    apiError?: boolean;
+    rawStatus?: 'OK' | 'ERROR' | 'WARN' | 'NONE';
+  }): {
+    status: SonarQualityGateRecord['status'];
+    displayLabel: SonarQualityGateRecord['displayLabel'];
+  } {
+    if (params.apiError) {
+      return { status: 'API_ERROR', displayLabel: 'ERRO DE API' };
+    }
+    if (!params.rawStatus) {
+      return { status: 'NOT_COMPUTED', displayLabel: 'NÃO COMPUTADO' };
+    }
+    const labelMap: Record<'OK' | 'ERROR' | 'WARN' | 'NONE', SonarQualityGateRecord['displayLabel']> = {
+      OK: 'APROVADO',
+      ERROR: 'REPROVADO',
+      WARN: 'ALERTA',
+      NONE: 'NÃO AVALIADO',
+    };
+    return { status: params.rawStatus, displayLabel: labelMap[params.rawStatus] };
+  }
+
+  private static resolveFudgeFactor(params: {
+    apiError?: boolean;
+    ignoredConditions?: boolean;
+    newLinesCount?: number | null;
+    newLinesToCoverCount?: number | null;
+  }): {
+    fudgeFactorStatus: SonarQualityGateRecord['fudgeFactorStatus'];
+    fudgeFactorExplanation: string;
+  } {
+    if (params.apiError) {
+      return {
+        fudgeFactorStatus: 'UNKNOWN',
+        fudgeFactorExplanation:
+          'Consulta ao endpoint /api/qualitygates/project_status falhou; estado do Fudge Factor indisponível.',
+      };
+    }
+
+    const ignoredBySonar = params.ignoredConditions === true;
+    const newLines = params.newLinesCount ?? null;
+    const newLinesToCover = params.newLinesToCoverCount ?? null;
+    const isShortChangeset =
+      ignoredBySonar ||
+      (newLines !== null && newLines > 0 && newLines < 20) ||
+      (newLinesToCover !== null && newLinesToCover > 0 && newLinesToCover < 20);
+
+    if (isShortChangeset) {
+      return {
+        fudgeFactorStatus: 'APPLIED_SHORT_CHANGESET',
+        fudgeFactorExplanation: ignoredBySonar
+          ? 'O SonarCloud sinalizou ignoredConditions=true (Fudge Factor ativo): condições de cobertura e/ou duplicação em New Code foram suspensas porque o conjunto de alterações possui menos de 20 linhas.'
+          : `Conjunto pequeno de alterações detectado (new_lines=${newLines ?? 'N/D'}, new_lines_to_cover=${newLinesToCover ?? 'N/D'} < 20 linhas): pela metodologia Clean as You Code do SonarCloud, condições de cobertura e duplicação em New Code podem não reprovar o Quality Gate.`,
+      };
+    }
+
+    if (
+      (newLines !== null && newLines >= 20) ||
+      (newLinesToCover !== null && newLinesToCover >= 20) ||
+      params.ignoredConditions === false
+    ) {
+      return {
+        fudgeFactorStatus: 'NOT_APPLIED',
+        fudgeFactorExplanation:
+          'Conjunto de alterações igual ou superior a 20 linhas (ou ignoredConditions=false); todas as condições do Quality Gate foram avaliadas integralmente sem Fudge Factor.',
+      };
+    }
+
+    return {
+      fudgeFactorStatus: 'UNKNOWN',
+      fudgeFactorExplanation:
+        'Volume de linhas novas (new_lines) não informado no payload; não é possível confirmar se o Fudge Factor de alterações curtas (< 20 linhas) foi acionado.',
+    };
+  }
+
+  private static buildExplanationSummary(
+    status: SonarQualityGateRecord['status'],
+    apiErrorMessage: string | undefined,
+    conditionsMetCount: number,
+    totalConditionsCount: number,
+    failedConditions: SonarQualityGateCondition[]
+  ): string {
+    if (status === 'API_ERROR') {
+      return `Não foi possível obter o Quality Gate via Web API (${apiErrorMessage || 'erro de comunicação'}). Nenhuma aprovação é presumida.`;
+    }
+    if (status === 'NOT_COMPUTED' || status === 'NONE') {
+      return 'Quality Gate ainda não computado ou não associado a esta análise no MqrBridge/SonarCloud.';
+    }
+    if (status === 'OK') {
+      return `Quality Gate APROVADO (OK): ${conditionsMetCount} de ${totalConditionsCount} condição(ões) atendida(s). Nota técnica: um Quality Gate aprovado sob Clean as You Code avalia prioritariamente o código novo e não garante ausência absoluta de dívida técnica ou vulnerabilidades históricas no código legado (Overall Code).`;
+    }
+    const failDetails = failedConditions.map((c) => c.reasonText || c.metricLabel).join(' | ');
+    if (status === 'WARN') {
+      return `Quality Gate em ALERTA (WARN): ${failedConditions.length} condição(ões) exigem atenção (${failDetails}).`;
+    }
+    return `Quality Gate REPROVADO (ERROR): ${failedConditions.length} condição(ões) violaram os limites definidos (${failDetails}).`;
+  }
+
   public static mapProjectStatusPayload(params: {
     analysisId: string;
     projectKey: string;
@@ -128,69 +226,25 @@ export class SonarQualityGateMapper {
     );
     const failedMetrics = failedConditions.map((c) => c.metricLabel);
 
-    let status: SonarQualityGateRecord['status'];
-    let displayLabel: SonarQualityGateRecord['displayLabel'] = 'NÃO COMPUTADO';
+    const { status, displayLabel } = SonarQualityGateMapper.resolveStatusAndLabel({
+      apiError: params.apiError,
+      rawStatus: params.projectStatus?.status,
+    });
 
-    if (params.apiError) {
-      status = 'API_ERROR';
-      displayLabel = 'ERRO DE API';
-    } else if (!params.projectStatus || !params.projectStatus.status) {
-      status = 'NOT_COMPUTED';
-      displayLabel = 'NÃO COMPUTADO';
-    } else {
-      status = params.projectStatus.status;
-      if (status === 'OK') displayLabel = 'APROVADO';
-      else if (status === 'ERROR') displayLabel = 'REPROVADO';
-      else if (status === 'WARN') displayLabel = 'ALERTA';
-      else if (status === 'NONE') displayLabel = 'NÃO AVALIADO';
-    }
+    const { fudgeFactorStatus, fudgeFactorExplanation } = SonarQualityGateMapper.resolveFudgeFactor({
+      apiError: params.apiError,
+      ignoredConditions: params.projectStatus?.ignoredConditions,
+      newLinesCount: params.newLinesCount,
+      newLinesToCoverCount: params.newLinesToCoverCount,
+    });
 
-    // Avaliar Fudge Factor (Seção 9.3: conjuntos pequenos < 20 linhas novas)
-    const ignoredBySonar = params.projectStatus?.ignoredConditions === true;
-    const newLines = params.newLinesCount ?? null;
-    const newLinesToCover = params.newLinesToCoverCount ?? null;
-    const isShortChangeset =
-      ignoredBySonar ||
-      (newLines !== null && newLines > 0 && newLines < 20) ||
-      (newLinesToCover !== null && newLinesToCover > 0 && newLinesToCover < 20);
-
-    let fudgeFactorStatus: SonarQualityGateRecord['fudgeFactorStatus'] = 'UNKNOWN';
-    let fudgeFactorExplanation =
-      'Volume de linhas novas (new_lines) não informado no payload; não é possível confirmar se o Fudge Factor de alterações curtas (< 20 linhas) foi acionado.';
-
-    if (params.apiError) {
-      fudgeFactorStatus = 'UNKNOWN';
-      fudgeFactorExplanation =
-        'Consulta ao endpoint /api/qualitygates/project_status falhou; estado do Fudge Factor indisponível.';
-    } else if (isShortChangeset) {
-      fudgeFactorStatus = 'APPLIED_SHORT_CHANGESET';
-      fudgeFactorExplanation = ignoredBySonar
-        ? 'O SonarCloud sinalizou ignoredConditions=true (Fudge Factor ativo): condições de cobertura e/ou duplicação em New Code foram suspensas porque o conjunto de alterações possui menos de 20 linhas.'
-        : `Conjunto pequeno de alterações detectado (new_lines=${newLines ?? 'N/D'}, new_lines_to_cover=${newLinesToCover ?? 'N/D'} < 20 linhas): pela metodologia Clean as You Code do SonarCloud, condições de cobertura e duplicação em New Code podem não reprovar o Quality Gate.`;
-    } else if (
-      (newLines !== null && newLines >= 20) ||
-      (newLinesToCover !== null && newLinesToCover >= 20) ||
-      params.projectStatus?.ignoredConditions === false
-    ) {
-      fudgeFactorStatus = 'NOT_APPLIED';
-      fudgeFactorExplanation =
-        'Conjunto de alterações igual ou superior a 20 linhas (ou ignoredConditions=false); todas as condições do Quality Gate foram avaliadas integralmente sem Fudge Factor.';
-    }
-
-    // Explicação textual consolidada (Seção 9.2)
-    let explanationSummary: string;
-    if (status === 'API_ERROR') {
-      explanationSummary = `Não foi possível obter o Quality Gate via Web API (${params.apiErrorMessage || 'erro de comunicação'}). Nenhuma aprovação é presumida.`;
-    } else if (status === 'NOT_COMPUTED' || status === 'NONE') {
-      explanationSummary =
-        'Quality Gate ainda não computado ou não associado a esta análise no MqrBridge/SonarCloud.';
-    } else if (status === 'OK') {
-      explanationSummary = `Quality Gate APROVADO (OK): ${conditionsMetCount} de ${conditions.length} condição(ões) atendida(s). Nota técnica: um Quality Gate aprovado sob Clean as You Code avalia prioritariamente o código novo e não garante ausência absoluta de dívida técnica ou vulnerabilidades históricas no código legado (Overall Code).`;
-    } else if (status === 'WARN') {
-      explanationSummary = `Quality Gate em ALERTA (WARN): ${failedConditions.length} condição(ões) exigem atenção (${failedConditions.map((c) => c.reasonText || c.metricLabel).join(' | ')}).`;
-    } else {
-      explanationSummary = `Quality Gate REPROVADO (ERROR): ${failedConditions.length} condição(ões) violaram os limites definidos (${failedConditions.map((c) => c.reasonText || c.metricLabel).join(' | ')}).`;
-    }
+    const explanationSummary = SonarQualityGateMapper.buildExplanationSummary(
+      status,
+      params.apiErrorMessage,
+      conditionsMetCount,
+      conditions.length,
+      failedConditions
+    );
 
     const verifiedGateName =
       typeof params.gateName === 'string' && params.gateName.trim().length > 0

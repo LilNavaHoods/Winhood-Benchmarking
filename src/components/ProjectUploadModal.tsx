@@ -91,6 +91,51 @@ export const ProjectUploadModal: React.FC<ProjectUploadModalProps> = ({
 
   if (!isOpen) return null;
 
+  const extractUploadedZipArchive = async (
+    file: File,
+    newFiles: Record<string, string>,
+    currentSuggestedName: string
+  ): Promise<{ skippedDelta: number; suggestedName: string }> => {
+    if (file.size > 35 * 1024 * 1024) {
+      return { skippedDelta: 1, suggestedName: currentSuggestedName };
+    }
+    try {
+      const buf = await file.arrayBuffer();
+      const zipBase64 = arrayBufferToBase64(buf);
+      const zipRes = await fetch('/api/projects/extract-zip', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ zipBase64 }),
+      });
+      if (!zipRes.ok) return { skippedDelta: 1, suggestedName: currentSuggestedName };
+      const zipData = await zipRes.json();
+      if (zipData.filesMap && typeof zipData.filesMap === 'object') {
+        Object.assign(newFiles, zipData.filesMap);
+      }
+      const skippedDelta = typeof zipData.skippedCount === 'number' ? zipData.skippedCount : 0;
+      const suggestedName = currentSuggestedName || file.name.replace(/\.zip$/i, '');
+      return { skippedDelta, suggestedName };
+    } catch {
+      return { skippedDelta: 1, suggestedName: currentSuggestedName };
+    }
+  };
+
+  const ingestSingleTextFile = async (
+    file: File,
+    cleanPath: string,
+    newFiles: Record<string, string>
+  ): Promise<number> => {
+    if (isIgnoredOrBinaryPath(cleanPath) || file.size > 2 * 1024 * 1024) return 1;
+    try {
+      const text = await file.text();
+      if (text.includes('\0')) return 1;
+      newFiles[cleanPath] = text;
+      return 0;
+    } catch {
+      return 1;
+    }
+  };
+
   const processFileList = async (files: FileList | File[], customRelativePaths?: Map<File, string>) => {
     const newFiles: Record<string, string> = { ...filesMap };
     let suggestedProjectName = projectName;
@@ -100,7 +145,8 @@ export const ProjectUploadModal: React.FC<ProjectUploadModalProps> = ({
       const file = files[i];
       if (!file) continue;
 
-      const rawPath = customRelativePaths?.get(file) || (file as any).webkitRelativePath || file.name;
+      const fileWithRelPath = file as File & { webkitRelativePath?: string };
+      const rawPath = customRelativePaths?.get(file) || fileWithRelPath.webkitRelativePath || file.name;
       const cleanPath = String(rawPath).replace(/\\/g, '/').replace(/^\/+/, '');
       if (!cleanPath) continue;
 
@@ -108,62 +154,18 @@ export const ProjectUploadModal: React.FC<ProjectUploadModalProps> = ({
         suggestedProjectName = cleanPath.split('/')[0] || '';
       }
 
-      // 1. Handle .zip archive extraction via backend
       if (cleanPath.toLowerCase().endsWith('.zip')) {
-        if (file.size > 35 * 1024 * 1024) {
-          newlySkipped += 1;
-          continue;
-        }
-        try {
-          const buf = await file.arrayBuffer();
-          const zipBase64 = arrayBufferToBase64(buf);
-          const zipRes = await fetch('/api/projects/extract-zip', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ zipBase64 }),
-          });
-          if (zipRes.ok) {
-            const zipData = await zipRes.json();
-            if (zipData.filesMap && typeof zipData.filesMap === 'object') {
-              Object.assign(newFiles, zipData.filesMap);
-            }
-            if (typeof zipData.skippedCount === 'number') {
-              newlySkipped += zipData.skippedCount;
-            }
-            if (!suggestedProjectName) {
-              suggestedProjectName = file.name.replace(/\.zip$/i, '');
-            }
-          } else {
-            newlySkipped += 1;
-          }
-        } catch {
-          newlySkipped += 1;
-        }
+        const zipOutcome = await extractUploadedZipArchive(file, newFiles, suggestedProjectName);
+        newlySkipped += zipOutcome.skippedDelta;
+        suggestedProjectName = zipOutcome.suggestedName;
         continue;
       }
 
-      // 2. Skip ignored directories, binary extensions, or files > 2MB
-      if (isIgnoredOrBinaryPath(cleanPath) || file.size > 2 * 1024 * 1024) {
-        newlySkipped += 1;
-        continue;
-      }
-
-      try {
-        const text = await file.text();
-        if (text.includes('\0')) {
-          newlySkipped += 1;
-          continue;
-        }
-        newFiles[cleanPath] = text;
-      } catch {
-        newlySkipped += 1;
-      }
+      newlySkipped += await ingestSingleTextFile(file, cleanPath, newFiles);
     }
 
     setFilesMap(newFiles);
-    if (newlySkipped > 0) {
-      setSkippedCount((prev) => prev + newlySkipped);
-    }
+    if (newlySkipped > 0) setSkippedCount((prev) => prev + newlySkipped);
     if (!projectName && suggestedProjectName) {
       setProjectName(suggestedProjectName);
       if (!softwareName) setSoftwareName(suggestedProjectName);
@@ -183,17 +185,31 @@ export const ProjectUploadModal: React.FC<ProjectUploadModalProps> = ({
     setIsDragging(false);
   };
 
+  interface WebKitFileSystemEntry {
+    name: string;
+    isFile: boolean;
+    isDirectory: boolean;
+    file?: (success: (file: File) => void, error?: () => void) => void;
+    createReader?: () => {
+      readEntries: (
+        success: (entries: WebKitFileSystemEntry[]) => void,
+        error?: () => void
+      ) => void;
+    };
+  }
+
   const traverseFileTreeEntry = async (
-    entry: any,
+    entry: WebKitFileSystemEntry | null,
     parentPath: string,
     collectedFiles: File[],
     relativeMap: Map<File, string>
   ): Promise<void> => {
     if (!entry) return;
     const currentPath = parentPath ? `${parentPath}/${entry.name}` : entry.name;
-    if (entry.isFile) {
+    if (entry.isFile && typeof entry.file === 'function') {
+      const fileFn = entry.file.bind(entry);
       await new Promise<void>((resolve) => {
-        entry.file(
+        fileFn(
           (file: File) => {
             collectedFiles.push(file);
             relativeMap.set(file, currentPath);
@@ -202,18 +218,18 @@ export const ProjectUploadModal: React.FC<ProjectUploadModalProps> = ({
           () => resolve()
         );
       });
-    } else if (entry.isDirectory) {
+    } else if (entry.isDirectory && typeof entry.createReader === 'function') {
       if (IGNORED_UPLOAD_DIRS.test(`${currentPath}/`)) {
         setSkippedCount((prev) => prev + 1);
         return;
       }
       const dirReader = entry.createReader();
-      const readAllEntries = async (): Promise<any[]> => {
-        const all: any[] = [];
+      const readAllEntries = async (): Promise<WebKitFileSystemEntry[]> => {
+        const all: WebKitFileSystemEntry[] = [];
         while (true) {
-          const batch: any[] = await new Promise((resolve) => {
+          const batch: WebKitFileSystemEntry[] = await new Promise((resolve) => {
             dirReader.readEntries(
-              (entries: any[]) => resolve(entries || []),
+              (entries: WebKitFileSystemEntry[]) => resolve(entries || []),
               () => resolve([])
             );
           });
@@ -234,10 +250,12 @@ export const ProjectUploadModal: React.FC<ProjectUploadModalProps> = ({
     setIsDragging(false);
 
     if (e.dataTransfer.items && e.dataTransfer.items.length > 0) {
-      const entries: any[] = [];
+      const entries: WebKitFileSystemEntry[] = [];
       for (let i = 0; i < e.dataTransfer.items.length; i++) {
-        const item = e.dataTransfer.items[i];
-        const entry = item && typeof (item as any).webkitGetAsEntry === 'function' ? (item as any).webkitGetAsEntry() : null;
+        const item = e.dataTransfer.items[i] as DataTransferItem & {
+          webkitGetAsEntry?: () => WebKitFileSystemEntry | null;
+        };
+        const entry = item && typeof item.webkitGetAsEntry === 'function' ? item.webkitGetAsEntry() : null;
         if (entry) entries.push(entry);
       }
       if (entries.length > 0) {

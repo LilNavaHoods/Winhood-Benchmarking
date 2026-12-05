@@ -193,43 +193,43 @@ CLI_TOOL|infra,terraform,docker,kubernetes
   return 'WEB_APP';
 }
 
-export function determineSourceIngestionState(software: Software): SourceIngestionState {
-  if (software.ingestionState) {
-    return software.ingestionState;
+const PUBLIC_DOC_ORIGINS = new Set(['PUBLIC_DOCUMENTATION_ONLY', 'OFFICIAL_MARKET_SOURCE']);
+
+function resolveDeclaredIngestionState(software: Software): SourceIngestionState | null {
+  if (software.ingestionState) return software.ingestionState;
+  if (software.dataOrigin === 'DEMO_FIXTURE' || software.dataOrigin === 'TEST_FIXTURE') {
+    return software.dataOrigin;
   }
-  if (software.dataOrigin === 'DEMO_FIXTURE') return 'DEMO_FIXTURE';
-  if (software.dataOrigin === 'TEST_FIXTURE') return 'TEST_FIXTURE';
   if (
     software.sourceType === 'PUBLIC_DOCUMENTATION_ONLY' ||
-    software.dataOrigin === 'PUBLIC_DOCUMENTATION_ONLY' ||
-    software.dataOrigin === 'OFFICIAL_MARKET_SOURCE'
+    (software.dataOrigin && PUBLIC_DOC_ORIGINS.has(software.dataOrigin))
   ) {
     return 'PUBLIC_DOCUMENTATION_ONLY';
   }
   if (software.sourceType === 'METADATA_ONLY' || software.dataOrigin === 'METADATA_ONLY') {
     return 'METADATA_ONLY';
   }
+  return null;
+}
+
+export function determineSourceIngestionState(software: Software): SourceIngestionState {
+  const declared = resolveDeclaredIngestionState(software);
+  if (declared) return declared;
 
   const fileEntries = Object.keys(software.sourceFilesContent || {});
   const invEligible = software.inventory?.eligibleFiles ?? fileEntries.length;
-  const invVerified = software.inventory?.verifiedIntegrity ?? false;
-
   if (fileEntries.length === 0 && invEligible === 0) {
-    if (software.sourceManifest?.importStatus === 'FAILED') {
-      return 'SOURCE_FAILED';
-    }
-    return 'METADATA_ONLY';
+    return software.sourceManifest?.importStatus === 'FAILED' ? 'SOURCE_FAILED' : 'METADATA_ONLY';
   }
-
-  if (software.sourceManifest?.importStatus === 'PARTIAL' || (software.inventory?.errorFilesCount ?? 0) > 0) {
+  const hasPartialStatus =
+    software.sourceManifest?.importStatus === 'PARTIAL' ||
+    (software.inventory?.errorFilesCount ?? 0) > 0;
+  if (hasPartialStatus) {
     return 'SOURCE_PARTIAL';
   }
-
-  if (invVerified && fileEntries.length > 0) {
-    return 'SOURCE_VALIDATED';
-  }
-
-  return 'SOURCE_IMPORTED';
+  return software.inventory?.verifiedIntegrity && fileEntries.length > 0
+    ? 'SOURCE_VALIDATED'
+    : 'SOURCE_IMPORTED';
 }
 
 export function determineSourceAvailability(software: Software): SourceAvailabilityKind {
@@ -243,6 +243,242 @@ export function determineSourceAvailability(software: Software): SourceAvailabil
   return 'FULL_SOURCE';
 }
 
+const EXEMPT_FINDING_STATES = new Set([
+  'ACCEPTED',
+  'ACCEPTED_RISK',
+  'FALSE_POSITIVE',
+  'FALSE_POSITIVE_REVIEWED',
+  'WONT_FIX',
+  'VERIFIED_RESOLVED',
+  'NOT_REPRODUCIBLE',
+  'INCONCLUSIVE',
+]);
+
+function filterActiveSoftwareFindings(
+  findings: NormalizedFinding[],
+  softwareId: string
+): NormalizedFinding[] {
+  return findings.filter((f) => {
+    if (f.softwareId !== softwareId) return false;
+    const st = f.lifecycleState || f.validationStatus || '';
+    return !EXEMPT_FINDING_STATES.has(st) && !EXEMPT_FINDING_STATES.has(f.validationStatus || '');
+  });
+}
+
+function buildCriterionBaseOutcome(
+  crit: (typeof EVALUATION_CRITERIA_CATALOG)[number],
+  nowIso: string,
+  fields: Omit<
+    CriterionEvaluationOutcome,
+    'criterionId' | 'criterionName' | 'dimension' | 'domain' | 'verificationMethod' | 'evaluatedAt'
+  >
+): CriterionEvaluationOutcome {
+  return {
+    criterionId: crit.id,
+    criterionName: crit.name,
+    dimension: crit.dimension,
+    domain: crit.domain,
+    verificationMethod: crit.verificationMethod,
+    evaluatedAt: nowIso,
+    ...fields,
+  };
+}
+
+function evaluateCriterionPrecheck(params: {
+  crit: (typeof EVALUATION_CRITERIA_CATALOG)[number];
+  swDomain: string;
+  allCode: string;
+  hasRealSource: boolean;
+  ingestionState: SourceIngestionState;
+  enabledCategories: BenchmarkCategoryKey[];
+  notApplicableCategories: BenchmarkCategoryKey[];
+  nowIso: string;
+}): CriterionEvaluationOutcome | null {
+  const {
+    crit,
+    swDomain,
+    allCode,
+    hasRealSource,
+    ingestionState,
+    enabledCategories,
+    notApplicableCategories,
+    nowIso,
+  } = params;
+
+  const isDimensionNotApplicable = notApplicableCategories.includes(crit.dimension);
+  const isCriterionDomainMismatch =
+    crit.domain !== 'GENERAL' &&
+    crit.domain !== swDomain &&
+    !(crit.domain === 'PASSWORD_MANAGER' && swDomain === 'SECRETS_VAULT');
+  const hasDatabaseCode =
+    /(?:\bSELECT\b|\bINSERT\s+INTO\b|\bUPDATE\b|\bCREATE\s+TABLE\b|prisma\.|sequelize|typeorm|knex|mongoose|sqlite|postgres|redis|localStorage|IndexedDB|writeFileSync|readFileSync)/i.test(
+      allCode
+    );
+  const isDbNotApplicable =
+    crit.dimension === 'database' &&
+    !hasDatabaseCode &&
+    !['DATABASE_ENGINE', 'ERP', 'CRM', 'TICKETING_ITSM'].includes(swDomain);
+
+  if (isDimensionNotApplicable || isCriterionDomainMismatch || isDbNotApplicable) {
+    return buildCriterionBaseOutcome(crit, nowIso, {
+      status: 'NOT_APPLICABLE',
+      verificationLevel: 'NOT_APPLICABLE',
+      scoreImpact: 0,
+      evidenceSummary: isCriterionDomainMismatch
+        ? `Critério específico do domínio ${crit.domain}; não aplicável ao domínio ${swDomain} deste software.`
+        : `Dimensão ${crit.dimension} classificada como NÃO APLICÁVEL para a arquitetura/domínio do software.`,
+      evidenceReferences: [],
+      limitations: [],
+    });
+  }
+
+  if (!enabledCategories.includes(crit.dimension)) {
+    return buildCriterionBaseOutcome(crit, nowIso, {
+      status: 'NOT_EXECUTED',
+      verificationLevel: 'NOT_FOUND',
+      scoreImpact: 0,
+      evidenceSummary: `Dimensão ${crit.dimension} desabilitada no escopo desta execução.`,
+      evidenceReferences: [],
+      limitations: ['Dimensão fora do escopo selecionado pelo usuário.'],
+    });
+  }
+
+  if (!hasRealSource) {
+    return buildCriterionBaseOutcome(crit, nowIso, {
+      status: 'NOT_VERIFIED',
+      verificationLevel: 'INCONCLUSIVE',
+      scoreImpact: 0,
+      evidenceSummary: `Código-fonte real não disponível (estado de ingestão: ${ingestionState}). Critério não pôde ser verificado tecnicamente.`,
+      evidenceReferences: [],
+      limitations: [`Ingestão em estado ${ingestionState} impede verificação estática/AST.`],
+    });
+  }
+
+  return null;
+}
+
+function evaluateSpecializedCryptoCriterion(params: {
+  crit: (typeof EVALUATION_CRITERIA_CATALOG)[number];
+  allCode: string;
+  filePaths: string[];
+  activeFindings: NormalizedFinding[];
+  nowIso: string;
+}): CriterionEvaluationOutcome | null {
+  const { crit, allCode, filePaths, activeFindings, nowIso } = params;
+
+  if (crit.id === 'CRIT-FUNC-KDBX-003') {
+    const hasKdf = /(argon2id|argon2|pbkdf2Sync|scryptSync)/i.test(allCode);
+    const hasAead = /(aes-256-gcm|chacha20-poly1305|createCipheriv)/i.test(allCode);
+    const ok = hasKdf && hasAead;
+    return buildCriterionBaseOutcome(crit, nowIso, {
+      status: ok ? 'PASSED_VALIDATED' : 'FAILED_VALIDATED',
+      verificationLevel: ok ? 'IMPLEMENTATION_FOUND' : 'NOT_FOUND',
+      scoreImpact: ok ? 0 : -1.5,
+      evidenceSummary: ok
+        ? 'Primitivas Argon2id/PBKDF2 e cifragem autenticada AES-256-GCM/ChaCha20-Poly1305 identificadas no código-fonte.'
+        : 'Cofre de senhas/segredos sem evidência completa de derivação KDF forte (Argon2id/PBKDF2) + cifragem autenticada AEAD.',
+      evidenceReferences: filePaths.slice(0, ok ? 3 : 2),
+      limitations: crit.knownLimitations,
+    });
+  }
+
+  if (crit.id !== 'CRIT-SEC-003') return null;
+
+  const weakCrypto = activeFindings.filter(
+    (f) => f.cwe === 'CWE-327' || /MD5|SHA-?1|DES/i.test(f.title)
+  );
+  if (weakCrypto.length > 0) {
+    return buildCriterionBaseOutcome(crit, nowIso, {
+      status: 'FAILED_VALIDATED',
+      verificationLevel: 'IMPLEMENTATION_FOUND',
+      scoreImpact: -1.2,
+      evidenceSummary: `Detectado uso de primitiva criptográfica fraca ou obsoleta (${weakCrypto.map((w) => w.originalRuleId).join(', ')}).`,
+      evidenceReferences: weakCrypto.map((w) => `${w.filePath}:${w.lineNumber}`),
+      limitations: crit.knownLimitations,
+    });
+  }
+
+  const strongCrypto =
+    /(aes-256-gcm|chacha20-poly1305|argon2id|pbkdf2Sync|scryptSync|crypto\.subtle|createHmac\(\s*['"]sha256['"])/i.test(
+      allCode
+    );
+  if (strongCrypto) {
+    return buildCriterionBaseOutcome(crit, nowIso, {
+      status: 'PASSED_VALIDATED',
+      verificationLevel: 'IMPLEMENTATION_FOUND',
+      scoreImpact: 0.15,
+      evidenceSummary:
+        'Primitivas criptográficas fortes (AES-256-GCM / SHA-256 / Argon2id / PBKDF2) verificadas positivamente no código.',
+      evidenceReferences: filePaths.slice(0, 3),
+      limitations: crit.knownLimitations,
+    });
+  }
+
+  return buildCriterionBaseOutcome(crit, nowIso, {
+    status: 'INCONCLUSIVE',
+    verificationLevel: 'INCONCLUSIVE',
+    scoreImpact: 0,
+    evidenceSummary:
+      'Nenhum algoritmo fraco detectado, porém não há evidência positiva de implementação de criptografia em repouso/autenticada nos arquivos analisados.',
+    evidenceReferences: [],
+    limitations: [
+      'Ausência de padrão vulnerável isoladamente não comprova implementação de proteção criptográfica.',
+    ],
+  });
+}
+
+function evaluateSingleCriterion(params: {
+  crit: (typeof EVALUATION_CRITERIA_CATALOG)[number];
+  swDomain: string;
+  allCode: string;
+  filePaths: string[];
+  hasRealSource: boolean;
+  ingestionState: SourceIngestionState;
+  activeFindings: NormalizedFinding[];
+  enabledCategories: BenchmarkCategoryKey[];
+  notApplicableCategories: BenchmarkCategoryKey[];
+  nowIso: string;
+}): CriterionEvaluationOutcome {
+  const { crit, filePaths, activeFindings, nowIso } = params;
+
+  const precheck = evaluateCriterionPrecheck(params);
+  if (precheck) return precheck;
+
+  const specialized = evaluateSpecializedCryptoCriterion(params);
+  if (specialized) return specialized;
+
+  const dimFindings = activeFindings.filter((f) =>
+    f.mqrImpacts.some((m) => (m.benchmarkCategory || m.category) === crit.dimension)
+  );
+  if (dimFindings.length > 0) {
+    const totalDeduction = dimFindings.reduce((acc, f) => {
+      const imp = f.mqrImpacts.find((m) => (m.benchmarkCategory || m.category) === crit.dimension);
+      return acc + (imp ? imp.scoreDeduction : -0.25);
+    }, 0);
+    return buildCriterionBaseOutcome(crit, nowIso, {
+      status: 'FAILED_VALIDATED',
+      verificationLevel: 'IMPLEMENTATION_FOUND',
+      scoreImpact: Number(totalDeduction.toFixed(2)),
+      evidenceSummary: `${dimFindings.length} apontamento(s) confirmado(s) em ${crit.dimension}: ${dimFindings
+        .slice(0, 3)
+        .map((f) => `${f.originalRuleId} (${f.filePath}:${f.lineNumber})`)
+        .join('; ')}.`,
+      evidenceReferences: dimFindings.map((f) => `${f.filePath}:${f.lineNumber}`),
+      limitations: crit.knownLimitations,
+    });
+  }
+
+  const hasTests = filePaths.some((p) => /\.(test|spec)\.(ts|tsx|js|jsx|py|go|rs|java|cs)$/i.test(p));
+  return buildCriterionBaseOutcome(crit, nowIso, {
+    status: 'PASSED_VALIDATED',
+    verificationLevel: hasTests ? 'VALIDATED_BY_TEST' : 'IMPLEMENTATION_FOUND',
+    scoreImpact: 0,
+    evidenceSummary: `Inspeção estática/AST concluída em ${filePaths.length} arquivo(s) elegível(is) sem violações para ${crit.id}.`,
+    evidenceReferences: filePaths.slice(0, 3),
+    limitations: crit.knownLimitations,
+  });
+}
+
 export function evaluateCriteriaForSoftware(params: {
   software: Software;
   findings: NormalizedFinding[];
@@ -250,7 +486,6 @@ export function evaluateCriteriaForSoftware(params: {
   notApplicableCategories: BenchmarkCategoryKey[];
 }): CriterionEvaluationOutcome[] {
   const { software, findings, enabledCategories, notApplicableCategories } = params;
-  const outcomes: CriterionEvaluationOutcome[] = [];
   const swDomain = inferSoftwareDomainKey(software);
   const sourceFiles = software.sourceFilesContent || {};
   const filePaths = Object.keys(sourceFiles);
@@ -261,231 +496,200 @@ export function evaluateCriteriaForSoftware(params: {
     ingestionState !== 'METADATA_ONLY' &&
     ingestionState !== 'PUBLIC_DOCUMENTATION_ONLY' &&
     ingestionState !== 'SOURCE_FAILED';
-
-  const activeFindings = findings.filter(
-    (f) =>
-      f.softwareId === software.id &&
-      f.validationStatus !== 'ACCEPTED' &&
-      f.validationStatus !== 'ACCEPTED_RISK' &&
-      f.validationStatus !== 'FALSE_POSITIVE' &&
-      f.validationStatus !== 'FALSE_POSITIVE_REVIEWED' &&
-      f.validationStatus !== 'VERIFIED_RESOLVED' &&
-      f.validationStatus !== 'NOT_REPRODUCIBLE' &&
-      f.validationStatus !== 'INCONCLUSIVE'
-  );
-
+  const activeFindings = filterActiveSoftwareFindings(findings, software.id);
   const nowIso = new Date().toISOString();
 
-  for (const crit of EVALUATION_CRITERIA_CATALOG) {
-    // Check if dimension is marked NOT_APPLICABLE by profile or domain
-    const isDimensionNotApplicable = notApplicableCategories.includes(crit.dimension);
-    const isCriterionDomainMismatch =
-      crit.domain !== 'GENERAL' &&
-      crit.domain !== swDomain &&
-      !(crit.domain === 'PASSWORD_MANAGER' && swDomain === 'SECRETS_VAULT');
+  return EVALUATION_CRITERIA_CATALOG.map((crit) =>
+    evaluateSingleCriterion({
+      crit,
+      swDomain,
+      allCode,
+      filePaths,
+      hasRealSource,
+      ingestionState,
+      activeFindings,
+      enabledCategories,
+      notApplicableCategories,
+      nowIso,
+    })
+  );
+}
 
-    // Database special check: if software has no SQL/DB/storage references and domain isn't DB-centric
-    const hasDatabaseCode =
-      /(?:\bSELECT\b|\bINSERT\s+INTO\b|\bUPDATE\b|\bCREATE\s+TABLE\b|prisma\.|sequelize|typeorm|knex|mongoose|sqlite|postgres|redis|localStorage|IndexedDB|writeFileSync|readFileSync)/i.test(
-        allCode
-      );
-    const isDbNotApplicable =
-      crit.dimension === 'database' &&
-      !hasDatabaseCode &&
-      !['DATABASE_ENGINE', 'ERP', 'CRM', 'TICKETING_ITSM'].includes(swDomain);
+function buildDimensionComparabilityEntry(params: {
+  category: BenchmarkCategoryKey;
+  softwares: Software[];
+  enabledCats: BenchmarkCategoryKey[];
+  notApplicableCats: BenchmarkCategoryKey[];
+  sourceAvailabilityBySoftware: Record<string, SourceAvailabilityKind>;
+  criteriaOutcomesBySoftware: Record<string, CriterionEvaluationOutcome[]>;
+}): DimensionComparabilityEntry {
+  const {
+    category,
+    softwares,
+    enabledCats,
+    notApplicableCats,
+    sourceAvailabilityBySoftware,
+    criteriaOutcomesBySoftware,
+  } = params;
 
-    if (isDimensionNotApplicable || isCriterionDomainMismatch || isDbNotApplicable) {
-      outcomes.push({
-        criterionId: crit.id,
-        criterionName: crit.name,
-        dimension: crit.dimension,
-        domain: crit.domain,
-        verificationMethod: crit.verificationMethod,
-        status: 'NOT_APPLICABLE',
-        verificationLevel: 'NOT_APPLICABLE',
-        scoreImpact: 0,
-        evidenceSummary: isCriterionDomainMismatch
-          ? `Critério específico do domínio ${crit.domain}; não aplicável ao domínio ${swDomain} deste software.`
-          : `Dimensão ${crit.dimension} classificada como NÃO APLICÁVEL para a arquitetura/domínio do software.`,
-        evidenceReferences: [],
-        limitations: [],
-        evaluatedAt: nowIso,
-      });
-      continue;
-    }
+  if (notApplicableCats.includes(category)) {
+    return {
+      category,
+      comparable: false,
+      status: 'NOT_APPLICABLE',
+      coverageBySoftware: Object.fromEntries(softwares.map((s) => [s.id, 0])),
+      sourceAvailabilityBySoftware,
+      commonCriteriaCount: 0,
+      notes: 'Dimensão marcada como NÃO APLICÁVEL pelo perfil de domínio.',
+    };
+  }
 
-    if (!enabledCategories.includes(crit.dimension)) {
-      outcomes.push({
-        criterionId: crit.id,
-        criterionName: crit.name,
-        dimension: crit.dimension,
-        domain: crit.domain,
-        verificationMethod: crit.verificationMethod,
-        status: 'NOT_EXECUTED',
-        verificationLevel: 'NOT_FOUND',
-        scoreImpact: 0,
-        evidenceSummary: `Dimensão ${crit.dimension} desabilitada no escopo desta execução.`,
-        evidenceReferences: [],
-        limitations: ['Dimensão fora do escopo selecionado pelo usuário.'],
-        evaluatedAt: nowIso,
-      });
-      continue;
-    }
+  if (!enabledCats.includes(category)) {
+    return {
+      category,
+      comparable: false,
+      status: 'NOT_COMPARABLE',
+      coverageBySoftware: Object.fromEntries(softwares.map((s) => [s.id, 0])),
+      sourceAvailabilityBySoftware,
+      commonCriteriaCount: 0,
+      notes: 'Dimensão desabilitada no escopo configurado.',
+    };
+  }
 
-    if (!hasRealSource) {
-      outcomes.push({
-        criterionId: crit.id,
-        criterionName: crit.name,
-        dimension: crit.dimension,
-        domain: crit.domain,
-        verificationMethod: crit.verificationMethod,
-        status: 'NOT_VERIFIED',
-        verificationLevel: 'INCONCLUSIVE',
-        scoreImpact: 0,
-        evidenceSummary: `Código-fonte real não disponível (estado de ingestão: ${ingestionState}). Critério não pôde ser verificado tecnicamente.`,
-        evidenceReferences: [],
-        limitations: [`Ingestão em estado ${ingestionState} impede verificação estática/AST.`],
-        evaluatedAt: nowIso,
-      });
-      continue;
-    }
+  const coverageBySoftware: Record<string, number> = {};
+  let allHaveFullCoverage = true;
+  let anyHasCoverage = false;
 
-    // Evaluate specific criteria based on real code evidence and active findings
-    const dimFindings = activeFindings.filter((f) =>
-      f.mqrImpacts.some((m) => (m.benchmarkCategory || m.category) === crit.dimension)
+  for (const sw of softwares) {
+    const avail = sourceAvailabilityBySoftware[sw.id];
+    const swOutcomes = (criteriaOutcomesBySoftware[sw.id] || []).filter(
+      (o) => o.dimension === category
     );
+    const isSwNotApplicable =
+      swOutcomes.length > 0 && swOutcomes.every((o) => o.status === 'NOT_APPLICABLE');
 
-    if (crit.id === 'CRIT-FUNC-KDBX-003') {
-      const hasKdf = /(argon2id|argon2|pbkdf2Sync|scryptSync)/i.test(allCode);
-      const hasAead = /(aes-256-gcm|chacha20-poly1305|createCipheriv)/i.test(allCode);
-      if (hasKdf && hasAead) {
-        outcomes.push({
-          criterionId: crit.id,
-          criterionName: crit.name,
-          dimension: crit.dimension,
-          domain: crit.domain,
-          verificationMethod: crit.verificationMethod,
-          status: 'PASSED_VALIDATED',
-          verificationLevel: 'IMPLEMENTATION_FOUND',
-          scoreImpact: 0,
-          evidenceSummary: 'Primitivas Argon2id/PBKDF2 e cifragem autenticada AES-256-GCM/ChaCha20-Poly1305 identificadas no código-fonte.',
-          evidenceReferences: filePaths.slice(0, 3),
-          limitations: crit.knownLimitations,
-          evaluatedAt: nowIso,
-        });
-      } else {
-        outcomes.push({
-          criterionId: crit.id,
-          criterionName: crit.name,
-          dimension: crit.dimension,
-          domain: crit.domain,
-          verificationMethod: crit.verificationMethod,
-          status: 'FAILED_VALIDATED',
-          verificationLevel: 'NOT_FOUND',
-          scoreImpact: -1.5,
-          evidenceSummary: 'Cofre de senhas/segredos sem evidência completa de derivação KDF forte (Argon2id/PBKDF2) + cifragem autenticada AEAD.',
-          evidenceReferences: filePaths.slice(0, 2),
-          limitations: crit.knownLimitations,
-          evaluatedAt: nowIso,
-        });
-      }
-      continue;
-    }
-
-    if (crit.id === 'CRIT-SEC-003') {
-      const weakCrypto = activeFindings.filter((f) => f.cwe === 'CWE-327' || /MD5|SHA-?1|DES/i.test(f.title));
-      const strongCrypto = /(aes-256-gcm|chacha20-poly1305|argon2id|pbkdf2Sync|scryptSync|crypto\.subtle|createHmac\(\s*['"]sha256['"])/i.test(allCode);
-      if (weakCrypto.length > 0) {
-        outcomes.push({
-          criterionId: crit.id,
-          criterionName: crit.name,
-          dimension: crit.dimension,
-          domain: crit.domain,
-          verificationMethod: crit.verificationMethod,
-          status: 'FAILED_VALIDATED',
-          verificationLevel: 'IMPLEMENTATION_FOUND',
-          scoreImpact: -1.2,
-          evidenceSummary: `Detectado uso de primitiva criptográfica fraca ou obsoleta (${weakCrypto.map((w) => w.originalRuleId).join(', ')}).`,
-          evidenceReferences: weakCrypto.map((w) => `${w.filePath}:${w.lineNumber}`),
-          limitations: crit.knownLimitations,
-          evaluatedAt: nowIso,
-        });
-      } else if (strongCrypto) {
-        outcomes.push({
-          criterionId: crit.id,
-          criterionName: crit.name,
-          dimension: crit.dimension,
-          domain: crit.domain,
-          verificationMethod: crit.verificationMethod,
-          status: 'PASSED_VALIDATED',
-          verificationLevel: 'IMPLEMENTATION_FOUND',
-          scoreImpact: 0.15,
-          evidenceSummary: 'Primitivas criptográficas fortes (AES-256-GCM / SHA-256 / Argon2id / PBKDF2) verificadas positivamente no código.',
-          evidenceReferences: filePaths.slice(0, 3),
-          limitations: crit.knownLimitations,
-          evaluatedAt: nowIso,
-        });
-      } else {
-        outcomes.push({
-          criterionId: crit.id,
-          criterionName: crit.name,
-          dimension: crit.dimension,
-          domain: crit.domain,
-          verificationMethod: crit.verificationMethod,
-          status: 'INCONCLUSIVE',
-          verificationLevel: 'INCONCLUSIVE',
-          scoreImpact: 0,
-          evidenceSummary: 'Nenhum algoritmo fraco detectado, porém não há evidência positiva de implementação de criptografia em repouso/autenticada nos arquivos analisados.',
-          evidenceReferences: [],
-          limitations: ['Ausência de padrão vulnerável isoladamente não comprova implementação de proteção criptográfica.'],
-          evaluatedAt: nowIso,
-        });
-      }
-      continue;
-    }
-
-    if (dimFindings.length > 0) {
-      const totalDeduction = dimFindings.reduce((acc, f) => {
-        const imp = f.mqrImpacts.find((m) => (m.benchmarkCategory || m.category) === crit.dimension);
-        return acc + (imp ? imp.scoreDeduction : -0.25);
-      }, 0);
-      outcomes.push({
-        criterionId: crit.id,
-        criterionName: crit.name,
-        dimension: crit.dimension,
-        domain: crit.domain,
-        verificationMethod: crit.verificationMethod,
-        status: 'FAILED_VALIDATED',
-        verificationLevel: 'IMPLEMENTATION_FOUND',
-        scoreImpact: Number(totalDeduction.toFixed(2)),
-        evidenceSummary: `${dimFindings.length} apontamento(s) confirmado(s) em ${crit.dimension}: ${dimFindings
-          .slice(0, 3)
-          .map((f) => `${f.originalRuleId} (${f.filePath}:${f.lineNumber})`)
-          .join('; ')}.`,
-        evidenceReferences: dimFindings.map((f) => `${f.filePath}:${f.lineNumber}`),
-        limitations: crit.knownLimitations,
-        evaluatedAt: nowIso,
-      });
+    if (isSwNotApplicable) {
+      coverageBySoftware[sw.id] = 0;
+      allHaveFullCoverage = false;
+    } else if (avail === 'FULL_SOURCE') {
+      coverageBySoftware[sw.id] = 100;
+      anyHasCoverage = true;
+    } else if (avail === 'PARTIAL_SOURCE') {
+      coverageBySoftware[sw.id] = 55;
+      allHaveFullCoverage = false;
+      anyHasCoverage = true;
     } else {
-      const hasTests = filePaths.some((p) => /\.(test|spec)\.(ts|tsx|js|jsx|py|go|rs|java|cs)$/i.test(p));
-      outcomes.push({
-        criterionId: crit.id,
-        criterionName: crit.name,
-        dimension: crit.dimension,
-        domain: crit.domain,
-        verificationMethod: crit.verificationMethod,
-        status: 'PASSED_VALIDATED',
-        verificationLevel: hasTests ? 'VALIDATED_BY_TEST' : 'IMPLEMENTATION_FOUND',
-        scoreImpact: 0,
-        evidenceSummary: `Inspeção estática/AST concluída em ${filePaths.length} arquivo(s) elegível(is) sem violações para ${crit.id}.`,
-        evidenceReferences: filePaths.slice(0, 3),
-        limitations: crit.knownLimitations,
-        evaluatedAt: nowIso,
-      });
+      coverageBySoftware[sw.id] = 0;
+      allHaveFullCoverage = false;
     }
   }
 
-  return outcomes;
+  const status: DimensionComparabilityEntry['status'] = allHaveFullCoverage
+    ? 'COMPARABLE'
+    : anyHasCoverage
+      ? 'PARTIALLY_COMPARABLE'
+      : 'NOT_COMPARABLE';
+
+  const notesMap: Record<DimensionComparabilityEntry['status'], string> = {
+    COMPARABLE: 'Mesma metodologia, versão de algoritmo e disponibilidade integral de código.',
+    PARTIALLY_COMPARABLE:
+      'Comparabilidade parcial devido a diferença de cobertura ou aplicabilidade entre os alvos.',
+    NOT_COMPARABLE: 'Dimensão não comparável por ausência de artefatos verificáveis.',
+    NOT_APPLICABLE: 'Dimensão marcada como NÃO APLICÁVEL pelo perfil de domínio.',
+  };
+
+  return {
+    category,
+    comparable: status === 'COMPARABLE',
+    status,
+    coverageBySoftware,
+    sourceAvailabilityBySoftware,
+    commonCriteriaCount: EVALUATION_CRITERIA_CATALOG.filter((c) => c.dimension === category).length,
+    notes: notesMap[status],
+  };
+}
+
+function checkComparabilityPremises(
+  softwares: Software[],
+  environmentEquivalent: boolean,
+  blockingReasons: string[]
+): {
+  sourceAvailabilityBySoftware: Record<string, SourceAvailabilityKind>;
+  domainCompatible: boolean;
+  sourceAvailabilityCompatible: boolean;
+} {
+  const sourceAvailabilityBySoftware: Record<string, SourceAvailabilityKind> = {};
+  const domainsBySoftware: Record<string, string> = {};
+  const blockedIngestionStates = new Set([
+    'METADATA_ONLY',
+    'SOURCE_FAILED',
+    'PUBLIC_DOCUMENTATION_ONLY',
+  ]);
+
+  for (const sw of softwares) {
+    sourceAvailabilityBySoftware[sw.id] = determineSourceAvailability(sw);
+    domainsBySoftware[sw.id] = inferSoftwareDomainKey(sw);
+    const ing = determineSourceIngestionState(sw);
+    if (blockedIngestionStates.has(ing)) {
+      blockingReasons.push(
+        `Software "${sw.name}" possui estado de ingestão ${ing} (sem código-fonte auditável completo).`
+      );
+    }
+  }
+
+  const distinctDomains = Array.from(new Set(Object.values(domainsBySoftware)));
+  const domainCompatible =
+    distinctDomains.length <= 1 ||
+    distinctDomains.every((d) =>
+      ['PASSWORD_MANAGER', 'SECRETS_VAULT', 'PASSWORD_SECURITY_VAULT'].includes(d)
+    ) ||
+    distinctDomains.every((d) => ['API_SERVICE', 'MICROSERVICES', 'WEB_APP'].includes(d));
+
+  if (!domainCompatible && softwares.length > 1) {
+    blockingReasons.push(
+      `Domínios funcionais incompatíveis para comparação direta: ${softwares
+        .map((s) => `${s.name} (${domainsBySoftware[s.id]})`)
+        .join(' vs ')}.`
+    );
+  }
+
+  const availabilities = Object.values(sourceAvailabilityBySoftware);
+  const hasFullSource = availabilities.includes('FULL_SOURCE');
+  const hasNonSource = availabilities.some((a) =>
+    ['PUBLIC_DOCUMENTATION_ONLY', 'CLOSED_SOURCE', 'MANUAL_ASSESSMENT'].includes(a)
+  );
+  const sourceAvailabilityCompatible =
+    !(hasFullSource && hasNonSource) && !availabilities.includes('CLOSED_SOURCE');
+
+  if (!sourceAvailabilityCompatible && softwares.length > 1) {
+    blockingReasons.push(
+      `Assimetria severa de disponibilidade de código-fonte entre os softwares (${softwares
+        .map((s) => `${s.name}: ${sourceAvailabilityBySoftware[s.id]}`)
+        .join(' vs ')}) impede declaração justa de vencedor oficial.`
+    );
+  }
+
+  if (!environmentEquivalent && softwares.length > 1) {
+    blockingReasons.push(
+      'Ambientes de execução ou limites de recursos não equivalentes entre os softwares avaliados.'
+    );
+  }
+
+  return { sourceAvailabilityBySoftware, domainCompatible, sourceAvailabilityCompatible };
+}
+
+function resolveOverallComparabilityStatus(params: {
+  overallComparable: boolean;
+  domainCompatible: boolean;
+  sourceAvailabilityCompatible: boolean;
+  hasBlockingReasons: boolean;
+}): NonNullable<ComparabilityReport['overallStatus']> {
+  if (params.overallComparable) return 'COMPARABLE';
+  if (!params.domainCompatible) return 'NOT_COMPARABLE';
+  if (!params.sourceAvailabilityCompatible || params.hasBlockingReasons) {
+    return 'INCONCLUSIVE_COMPARISON';
+  }
+  return 'PARTIALLY_COMPARABLE';
 }
 
 export function evaluateSoftwareComparability(params: {
@@ -509,141 +713,29 @@ export function evaluateSoftwareComparability(params: {
 
   const blockingReasons: string[] = [];
   const warnings: string[] = [];
-  const sourceAvailabilityBySoftware: Record<string, SourceAvailabilityKind> = {};
-  const domainsBySoftware: Record<string, string> = {};
-
-  for (const sw of softwares) {
-    sourceAvailabilityBySoftware[sw.id] = determineSourceAvailability(sw);
-    domainsBySoftware[sw.id] = inferSoftwareDomainKey(sw);
-  }
-
-  const distinctDomains = Array.from(new Set(Object.values(domainsBySoftware)));
-  const domainCompatible =
-    distinctDomains.length <= 1 ||
-    distinctDomains.every((d) => ['PASSWORD_MANAGER', 'SECRETS_VAULT', 'PASSWORD_SECURITY_VAULT'].includes(d)) ||
-    distinctDomains.every((d) => ['API_SERVICE', 'MICROSERVICES', 'WEB_APP'].includes(d));
-
-  if (!domainCompatible && softwares.length > 1) {
-    blockingReasons.push(
-      `Domínios funcionais incompatíveis para comparação direta: ${softwares
-        .map((s) => `${s.name} (${domainsBySoftware[s.id]})`)
-        .join(' vs ')}.`
-    );
-  }
-
-  const availabilities = Object.values(sourceAvailabilityBySoftware);
-  const hasFullSource = availabilities.includes('FULL_SOURCE');
-  const hasNonSource = availabilities.some((a) =>
-    ['PUBLIC_DOCUMENTATION_ONLY', 'CLOSED_SOURCE', 'MANUAL_ASSESSMENT'].includes(a)
-  );
-  const sourceAvailabilityCompatible = !(hasFullSource && hasNonSource) && !availabilities.includes('CLOSED_SOURCE');
-
-  if (!sourceAvailabilityCompatible && softwares.length > 1) {
-    blockingReasons.push(
-      `Assimetria severa de disponibilidade de código-fonte entre os softwares (${softwares
-        .map((s) => `${s.name}: ${sourceAvailabilityBySoftware[s.id]}`)
-        .join(' vs ')}) impede declaração justa de vencedor oficial.`
-    );
-  }
-
-  for (const sw of softwares) {
-    const ing = determineSourceIngestionState(sw);
-    if (ing === 'METADATA_ONLY' || ing === 'SOURCE_FAILED' || ing === 'PUBLIC_DOCUMENTATION_ONLY') {
-      blockingReasons.push(
-        `Software "${sw.name}" possui estado de ingestão ${ing} (sem código-fonte auditável completo).`
-      );
-    }
-  }
-
-  if (!environmentEquivalent && softwares.length > 1) {
-    blockingReasons.push(
-      'Ambientes de execução ou limites de recursos não equivalentes entre os softwares avaliados.'
-    );
-  }
+  const { sourceAvailabilityBySoftware, domainCompatible, sourceAvailabilityCompatible } =
+    checkComparabilityPremises(softwares, environmentEquivalent, blockingReasons);
 
   const enabledCats =
-    paramEnabledCategories && paramEnabledCategories.length > 0
+    paramEnabledCategories?.length
       ? paramEnabledCategories
-      : profile?.enabledCategories && profile.enabledCategories.length > 0
-      ? profile.enabledCategories
-      : ALL_12_CATEGORIES;
+      : profile?.enabledCategories?.length
+        ? profile.enabledCategories
+        : ALL_12_CATEGORIES;
   const notApplicableCats = paramNotApplicableCategories || profile?.notApplicableCategories || [];
 
-  const dimensionMatrix: DimensionComparabilityEntry[] = ALL_12_CATEGORIES.map((category) => {
-    if (notApplicableCats.includes(category)) {
-      return {
-        category,
-        comparable: false,
-        status: 'NOT_APPLICABLE',
-        coverageBySoftware: Object.fromEntries(softwares.map((s) => [s.id, 0])),
-        sourceAvailabilityBySoftware,
-        commonCriteriaCount: 0,
-        notes: 'Dimensão marcada como NÃO APLICÁVEL pelo perfil de domínio.',
-      };
-    }
-
-    if (!enabledCats.includes(category)) {
-      return {
-        category,
-        comparable: false,
-        status: 'NOT_COMPARABLE',
-        coverageBySoftware: Object.fromEntries(softwares.map((s) => [s.id, 0])),
-        sourceAvailabilityBySoftware,
-        commonCriteriaCount: 0,
-        notes: 'Dimensão desabilitada no escopo configurado.',
-      };
-    }
-
-    const coverageBySoftware: Record<string, number> = {};
-    let allHaveFullCoverage = true;
-    let anyHasCoverage = false;
-
-    for (const sw of softwares) {
-      const avail = sourceAvailabilityBySoftware[sw.id];
-      const swOutcomes = (criteriaOutcomesBySoftware[sw.id] || []).filter((o) => o.dimension === category);
-      const isSwNotApplicable =
-        swOutcomes.length > 0 && swOutcomes.every((o) => o.status === 'NOT_APPLICABLE');
-
-      if (isSwNotApplicable) {
-        coverageBySoftware[sw.id] = 0;
-        allHaveFullCoverage = false;
-      } else if (avail === 'FULL_SOURCE') {
-        coverageBySoftware[sw.id] = 100;
-        anyHasCoverage = true;
-      } else if (avail === 'PARTIAL_SOURCE') {
-        coverageBySoftware[sw.id] = 55;
-        allHaveFullCoverage = false;
-        anyHasCoverage = true;
-      } else {
-        coverageBySoftware[sw.id] = 0;
-        allHaveFullCoverage = false;
-      }
-    }
-
-    const status: DimensionComparabilityEntry['status'] = allHaveFullCoverage
-      ? 'COMPARABLE'
-      : anyHasCoverage
-      ? 'PARTIALLY_COMPARABLE'
-      : 'NOT_COMPARABLE';
-
-    return {
+  const dimensionMatrix = ALL_12_CATEGORIES.map((category) =>
+    buildDimensionComparabilityEntry({
       category,
-      comparable: status === 'COMPARABLE',
-      status,
-      coverageBySoftware,
+      softwares,
+      enabledCats,
+      notApplicableCats,
       sourceAvailabilityBySoftware,
-      commonCriteriaCount: EVALUATION_CRITERIA_CATALOG.filter((c) => c.dimension === category).length,
-      notes:
-        status === 'COMPARABLE'
-          ? 'Mesma metodologia, versão de algoritmo e disponibilidade integral de código.'
-          : status === 'PARTIALLY_COMPARABLE'
-          ? 'Comparabilidade parcial devido a diferença de cobertura ou aplicabilidade entre os alvos.'
-          : 'Dimensão não comparável por ausência de artefatos verificáveis.',
-    };
-  });
+      criteriaOutcomesBySoftware,
+    })
+  );
 
-  const comparableDimensionsCount = dimensionMatrix.filter((d) => d.comparable).length;
-  const scopeCompatible = comparableDimensionsCount > 0;
+  const scopeCompatible = dimensionMatrix.some((d) => d.comparable);
   if (!scopeCompatible) {
     blockingReasons.push('Nenhuma dimensão possui cobertura equivalente para comparação técnica.');
   }
@@ -656,20 +748,18 @@ export function evaluateSoftwareComparability(params: {
     blockingReasons.length === 0;
 
   const canDeclareOfficialWinner = softwares.length > 1 && overallComparable;
-
-  if (!canDeclareOfficialWinner && softwares.length > 1 && warnings.length === 0) {
+  if (!canDeclareOfficialWinner && softwares.length > 1) {
     warnings.push(
       'Declaração de vencedor oficial bloqueada pelo Motor de Imparcialidade: consulte as razões de bloqueio e a matriz de comparabilidade por dimensão.'
     );
   }
 
-  const overallStatus: NonNullable<ComparabilityReport['overallStatus']> = overallComparable
-    ? 'COMPARABLE'
-    : !domainCompatible
-    ? 'NOT_COMPARABLE'
-    : !sourceAvailabilityCompatible || blockingReasons.length > 0
-    ? 'INCONCLUSIVE_COMPARISON'
-    : 'PARTIALLY_COMPARABLE';
+  const overallStatus = resolveOverallComparabilityStatus({
+    overallComparable,
+    domainCompatible,
+    sourceAvailabilityCompatible,
+    hasBlockingReasons: blockingReasons.length > 0,
+  });
 
   return {
     overallComparable,
@@ -689,7 +779,7 @@ export function evaluateSoftwareComparability(params: {
   };
 }
 
-export function buildPreAnalysisSummary(
+function normalizePreAnalysisCallArgs(
   paramsOrSoftware:
     | {
         software: Software;
@@ -700,7 +790,11 @@ export function buildPreAnalysisSummary(
   enabledCategoriesArg?: BenchmarkCategoryKey[],
   weightsArg?: Record<BenchmarkCategoryKey, number>,
   profileIdArg?: string
-): PreAnalysisSummary {
+): {
+  software: Software;
+  profile: Partial<BenchmarkProfileConfig>;
+  adapters: ToolAdapterInfo[];
+} {
   const isObjectCall = (
     val:
       | {
@@ -715,69 +809,47 @@ export function buildPreAnalysisSummary(
     adapters?: ToolAdapterInfo[];
   } => typeof val === 'object' && val !== null && 'software' in val;
 
-  const software: Software = isObjectCall(paramsOrSoftware)
-    ? paramsOrSoftware.software
-    : paramsOrSoftware;
-  const matchedProfile = getProfileByIdOrDomain(
-    isObjectCall(paramsOrSoftware) ? paramsOrSoftware.profile?.id : profileIdArg,
-    software.functionalDomain
-  );
-  const profile: Partial<BenchmarkProfileConfig> = isObjectCall(paramsOrSoftware)
-    ? paramsOrSoftware.profile || {}
-    : {
-        id: profileIdArg || matchedProfile?.id || 'custom-profile',
-        name: matchedProfile?.name || 'Perfil Customizado',
-        enabledCategories: enabledCategoriesArg || matchedProfile?.recommendedCategories || ALL_12_CATEGORIES,
-        notApplicableCategories: matchedProfile?.notApplicableCategories || [],
-        weights: weightsArg || matchedProfile?.weights,
-      };
-  const adapters: ToolAdapterInfo[] = isObjectCall(paramsOrSoftware)
-    ? paramsOrSoftware.adapters || []
-    : [];
+  if (isObjectCall(paramsOrSoftware)) {
+    return {
+      software: paramsOrSoftware.software,
+      profile: paramsOrSoftware.profile || {},
+      adapters: paramsOrSoftware.adapters || [],
+    };
+  }
 
-  const ingestionState = determineSourceIngestionState(software);
-  const sourceAvailability = determineSourceAvailability(software);
-  const inv = software.inventory;
-  const sourceFiles = Object.keys(software.sourceFilesContent || {});
-  const filesDiscovered = inv?.discoveredFilesCount ?? inv?.totalFiles ?? sourceFiles.length;
-  const filesReceived = inv?.receivedFilesCount ?? inv?.totalFiles ?? sourceFiles.length;
-  const filesEligible = inv?.eligibleFiles ?? sourceFiles.length;
-  const totalLinesOfCode =
-    inv?.totalLinesOfCode ??
-    Object.values(software.sourceFilesContent || {}).reduce(
-      (acc, c) => acc + c.split(/\r?\n/).filter((l) => l.trim().length > 0).length,
-      0
-    );
-  const filesIgnored = inv?.ignoredFilesCount ?? Math.max(0, filesDiscovered - filesEligible);
-  const filesUnsupported = inv?.unsupportedFilesCount ?? 0;
+  const matchedProfile = getProfileByIdOrDomain(profileIdArg, paramsOrSoftware.functionalDomain);
+  return {
+    software: paramsOrSoftware,
+    profile: {
+      id: profileIdArg || matchedProfile?.id || 'custom-profile',
+      name: matchedProfile?.name || 'Perfil Customizado',
+      enabledCategories:
+        enabledCategoriesArg || matchedProfile?.recommendedCategories || ALL_12_CATEGORIES,
+      notApplicableCategories: matchedProfile?.notApplicableCategories || [],
+      weights: weightsArg || matchedProfile?.weights,
+    },
+    adapters: [],
+  };
+}
 
-  const availableTools =
-    adapters.length > 0
-      ? adapters
-          .filter((a) => a.status === 'OPERATIONAL' || a.status === 'INTEGRAÇÃO CONFIGURADA')
-          .map((a) => a.name)
-      : [
-          'WinHood Native AST Engine',
-          'WinHood Native SAST (Taint Mode)',
-          'WinHood Native Secret Scanner',
-          'WinHood Native Quality & Complexity Analyzer',
-          'WinHood Native Architecture Graph Analyzer',
-        ];
-  const missingTools = adapters
-    .filter((a) => a.status === 'FERRAMENTA NÃO INSTALADA' || a.status === 'INTEGRAÇÃO NÃO CONFIGURADA')
-    .map((a) => `${a.name} (${a.status})`);
+const DEFAULT_NATIVE_TOOLS = [
+  'WinHood Native AST Engine',
+  'WinHood Native SAST (Taint Mode)',
+  'WinHood Native Secret Scanner',
+  'WinHood Native Quality & Complexity Analyzer',
+  'WinHood Native Architecture Graph Analyzer',
+];
 
-  const enabledCats =
-    profile.enabledCategories && profile.enabledCategories.length > 0
-      ? profile.enabledCategories
-      : ALL_12_CATEGORIES;
-  const swDomain = inferSoftwareDomainKey(software);
-  const domainProfile = getProfileByIdOrDomain(profile.id, swDomain);
-  const notApplicableCats =
-    profile.notApplicableCategories && profile.notApplicableCategories.length > 0
-      ? profile.notApplicableCategories
-      : domainProfile?.notApplicableCategories || [];
-
+function computePreAnalysisCriteriaCounts(
+  swDomain: string,
+  enabledCats: BenchmarkCategoryKey[],
+  notApplicableCats: BenchmarkCategoryKey[],
+  filesEligible: number
+): {
+  applicableCriteriaCount: number;
+  notApplicableCriteriaCount: number;
+  nonExecutableCriteriaCount: number;
+} {
   let applicableCriteriaCount = 0;
   let notApplicableCriteriaCount = 0;
   let nonExecutableCriteriaCount = 0;
@@ -794,6 +866,92 @@ export function buildPreAnalysisSummary(
       applicableCriteriaCount += 1;
     }
   }
+  return { applicableCriteriaCount, notApplicableCriteriaCount, nonExecutableCriteriaCount };
+}
+
+function resolvePreAnalysisFileCounts(software: Software) {
+  const inv = software.inventory;
+  const sourceFiles = Object.keys(software.sourceFilesContent || {});
+  const filesDiscovered = inv?.discoveredFilesCount ?? inv?.totalFiles ?? sourceFiles.length;
+  const filesReceived = inv?.receivedFilesCount ?? inv?.totalFiles ?? sourceFiles.length;
+  const filesEligible = inv?.eligibleFiles ?? sourceFiles.length;
+  const totalLinesOfCode =
+    inv?.totalLinesOfCode ??
+    Object.values(software.sourceFilesContent || {}).reduce(
+      (acc, c) => acc + c.split(/\r?\n/).filter((l) => l.trim().length > 0).length,
+      0
+    );
+  const filesIgnored = inv?.ignoredFilesCount ?? Math.max(0, filesDiscovered - filesEligible);
+  const filesUnsupported = inv?.unsupportedFilesCount ?? 0;
+  return {
+    inv,
+    filesDiscovered,
+    filesReceived,
+    filesEligible,
+    totalLinesOfCode,
+    filesIgnored,
+    filesUnsupported,
+  };
+}
+
+function resolvePreAnalysisToolLists(adapters: ToolAdapterInfo[]) {
+  const availableTools =
+    adapters.length > 0
+      ? adapters
+          .filter((a) => a.status === 'OPERATIONAL' || a.status === 'INTEGRAÇÃO CONFIGURADA')
+          .map((a) => a.name)
+      : DEFAULT_NATIVE_TOOLS;
+  const missingTools = adapters
+    .filter(
+      (a) => a.status === 'FERRAMENTA NÃO INSTALADA' || a.status === 'INTEGRAÇÃO NÃO CONFIGURADA'
+    )
+    .map((a) => `${a.name} (${a.status})`);
+  return { availableTools, missingTools };
+}
+
+export function buildPreAnalysisSummary(
+  paramsOrSoftware:
+    | {
+        software: Software;
+        profile?: BenchmarkProfileConfig;
+        adapters?: ToolAdapterInfo[];
+      }
+    | Software,
+  enabledCategoriesArg?: BenchmarkCategoryKey[],
+  weightsArg?: Record<BenchmarkCategoryKey, number>,
+  profileIdArg?: string
+): PreAnalysisSummary {
+  const { software, profile, adapters } = normalizePreAnalysisCallArgs(
+    paramsOrSoftware,
+    enabledCategoriesArg,
+    weightsArg,
+    profileIdArg
+  );
+
+  const ingestionState = determineSourceIngestionState(software);
+  const sourceAvailability = determineSourceAvailability(software);
+  const {
+    inv,
+    filesDiscovered,
+    filesReceived,
+    filesEligible,
+    totalLinesOfCode,
+    filesIgnored,
+    filesUnsupported,
+  } = resolvePreAnalysisFileCounts(software);
+  const { availableTools, missingTools } = resolvePreAnalysisToolLists(adapters);
+
+  const enabledCats = profile.enabledCategories?.length
+    ? profile.enabledCategories
+    : ALL_12_CATEGORIES;
+  const swDomain = inferSoftwareDomainKey(software);
+  const domainProfile = getProfileByIdOrDomain(profile.id, swDomain);
+  const notApplicableCats = profile.notApplicableCategories?.length
+    ? profile.notApplicableCategories
+    : domainProfile?.notApplicableCategories || [];
+
+  const { applicableCriteriaCount, notApplicableCriteriaCount, nonExecutableCriteriaCount } =
+    computePreAnalysisCriteriaCounts(swDomain, enabledCats, notApplicableCats, filesEligible);
 
   const limitations: string[] = [];
   if (filesEligible === 0) {
@@ -816,8 +974,12 @@ export function buildPreAnalysisSummary(
     filesEligible === 0
       ? 0
       : sourceAvailability === 'FULL_SOURCE'
-      ? Math.round((applicableCriteriaCount / Math.max(1, applicableCriteriaCount + nonExecutableCriteriaCount)) * 100)
-      : 50;
+        ? Math.round(
+            (applicableCriteriaCount /
+              Math.max(1, applicableCriteriaCount + nonExecutableCriteriaCount)) *
+              100
+          )
+        : 50;
 
   return {
     softwareId: software.id,

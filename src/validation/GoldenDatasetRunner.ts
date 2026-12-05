@@ -301,6 +301,39 @@ export class GoldenDatasetRunner {
     return GoldenDatasetRunner.runValidationSuite('INTERNAL_HOLDOUT');
   }
 
+  private static resolvePrimaryValidationDataset(
+    datasetMode: GoldenDatasetRole,
+    options?: GoldenValidationOptions
+  ): {
+    primaryCorpus: typeof GOLDEN_DATASET_CORPUS;
+    primaryVersion: string;
+    primaryOriginLabel: GoldenDatasetOriginLabel;
+  } {
+    const defaultCorpus =
+      datasetMode === 'INTERNAL_HOLDOUT'
+        ? INTERNAL_HOLDOUT_CORPUS
+        : datasetMode === 'DEVELOPMENT'
+          ? DEVELOPMENT_DATASET_CORPUS
+          : GOLDEN_DATASET_CORPUS;
+    const defaultVersion =
+      datasetMode === 'INTERNAL_HOLDOUT'
+        ? INTERNAL_HOLDOUT_VERSION
+        : datasetMode === 'DEVELOPMENT'
+          ? DEVELOPMENT_DATASET_VERSION
+          : GOLDEN_DATASET_VERSION;
+    const defaultOrigin: GoldenDatasetOriginLabel =
+      datasetMode === 'INTERNAL_HOLDOUT'
+        ? INTERNAL_HOLDOUT_ORIGIN_LABEL
+        : datasetMode === 'DEVELOPMENT'
+          ? DEVELOPMENT_DATASET_ORIGIN_LABEL
+          : GOLDEN_DATASET_ORIGIN_LABEL;
+    return {
+      primaryCorpus: options?.customCorpus ?? defaultCorpus,
+      primaryVersion: options?.customVersion ?? defaultVersion,
+      primaryOriginLabel: options?.customOriginLabel ?? defaultOrigin,
+    };
+  }
+
   public static runValidationSuite(
     datasetMode: GoldenDatasetRole = 'REGRESSION',
     options?: GoldenValidationOptions
@@ -308,29 +341,8 @@ export class GoldenDatasetRunner {
     const startMs = performance.now();
     const memBefore = process.memoryUsage().rss;
 
-    const primaryCorpus =
-      options?.customCorpus ??
-      (datasetMode === 'INTERNAL_HOLDOUT'
-        ? INTERNAL_HOLDOUT_CORPUS
-        : datasetMode === 'DEVELOPMENT'
-          ? DEVELOPMENT_DATASET_CORPUS
-          : GOLDEN_DATASET_CORPUS);
-
-    const primaryVersion =
-      options?.customVersion ??
-      (datasetMode === 'INTERNAL_HOLDOUT'
-        ? INTERNAL_HOLDOUT_VERSION
-        : datasetMode === 'DEVELOPMENT'
-          ? DEVELOPMENT_DATASET_VERSION
-          : GOLDEN_DATASET_VERSION);
-
-    const primaryOriginLabel: GoldenDatasetOriginLabel =
-      options?.customOriginLabel ??
-      (datasetMode === 'INTERNAL_HOLDOUT'
-        ? INTERNAL_HOLDOUT_ORIGIN_LABEL
-        : datasetMode === 'DEVELOPMENT'
-          ? DEVELOPMENT_DATASET_ORIGIN_LABEL
-          : GOLDEN_DATASET_ORIGIN_LABEL);
+    const { primaryCorpus, primaryVersion, primaryOriginLabel } =
+      GoldenDatasetRunner.resolvePrimaryValidationDataset(datasetMode, options);
 
     const datasetSha256 = crypto
       .createHash('sha256')

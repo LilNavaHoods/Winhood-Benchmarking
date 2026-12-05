@@ -287,6 +287,92 @@ export class SandboxExecutor {
     };
   }
 
+  private static materializeSandboxFiles(
+    realTmpRoot: string,
+    filesMap: Record<string, string>,
+    testFiles: string[],
+    probe: ReturnType<typeof SandboxExecutor.probeHostIsolation>,
+    startedAt: string,
+    startMs: number,
+    options: {
+      escapeStderrPrefix: string;
+      escapeDigestSeed: string;
+      escapeLimitationPrefix: string;
+    }
+  ): { blockedResult?: SandboxedCommandResult; safeTestFiles: string[] } {
+    for (const [relPath, content] of Object.entries(filesMap || {})) {
+      const cleanRel = relPath.replace(/^\/+/, '');
+      const resolved = path.resolve(realTmpRoot, cleanRel);
+      if (!resolved.startsWith(realTmpRoot + path.sep) && resolved !== realTmpRoot) {
+        return {
+          blockedResult: SandboxExecutor.buildBlockedSandboxResult({
+            isolationMode: probe.isolationMode,
+            stderr: `${options.escapeStderrPrefix}: ${relPath}`,
+            stderrDigestSeed: options.escapeDigestSeed,
+            startedAt,
+            durationMs: Math.round(performance.now() - startMs),
+            limitations: [`${options.escapeLimitationPrefix}: ${relPath}`],
+          }),
+          safeTestFiles: [],
+        };
+      }
+      fs.mkdirSync(path.dirname(resolved), { recursive: true });
+      fs.writeFileSync(resolved, content, 'utf8');
+    }
+
+    const safeTestFiles = testFiles.map((tf) => tf.replace(/^\/+/, ''));
+    for (const tf of safeTestFiles) {
+      const resolvedTf = path.resolve(realTmpRoot, tf);
+      if (!resolvedTf.startsWith(realTmpRoot + path.sep)) {
+        throw new Error(`Test path outside sandbox root: ${tf}`);
+      }
+    }
+    return { safeTestFiles };
+  }
+
+  private static cleanUpSandboxDirectory(realTmpRoot: string): boolean {
+    try {
+      if (fs.existsSync(realTmpRoot)) {
+        fs.rmSync(realTmpRoot, { recursive: true, force: true });
+      }
+      return !fs.existsSync(realTmpRoot);
+    } catch {
+      return false;
+    }
+  }
+
+  private static buildSpawnedSandboxResult(params: {
+    res: ReturnType<typeof SandboxExecutor.spawnDockerNodeTests>;
+    dockerAvailable: boolean;
+    timeoutMs: number;
+    startMs: number;
+    startedAt: string;
+    limitations: string[];
+  }): SandboxedCommandResult {
+    const { res, dockerAvailable, timeoutMs, startMs, startedAt, limitations } = params;
+    const durationMs = Math.max(1, Math.round(performance.now() - startMs));
+    const stdout = res.stdout || '';
+    const stderr = res.stderr || '';
+    const timedOut = Boolean(res.error && (res.error as NodeJS.ErrnoException).code === 'ETIMEDOUT');
+
+    return {
+      executed: !timedOut && res.status !== null && !res.error,
+      blocked: false,
+      isolationMode: dockerAvailable ? 'RESTRICTED_CONTAINER' : 'NODE_PERMISSION_SUBPROCESS',
+      isolationState: 'EXECUTION_TERMINATED',
+      recoveryVerified: false,
+      exitCode: res.status,
+      stdout,
+      stderr: timedOut ? `Timeout excedido (${timeoutMs}ms): processo encerrado.\n${stderr}` : stderr,
+      stdoutSha256: crypto.createHash('sha256').update(stdout, 'utf8').digest('hex'),
+      stderrSha256: crypto.createHash('sha256').update(stderr, 'utf8').digest('hex'),
+      durationMs,
+      startedAt,
+      completedAt: new Date().toISOString(),
+      limitations,
+    };
+  }
+
   private static executeSandboxedNodeTest(
     params: {
       filesMap: Record<string, string>;
@@ -326,69 +412,48 @@ export class SandboxExecutor {
     let result: SandboxedCommandResult | null = null;
 
     try {
-      for (const [relPath, content] of Object.entries(params.filesMap || {})) {
-        const cleanRel = relPath.replace(/^\/+/, '');
-        const resolved = path.resolve(realTmpRoot, cleanRel);
-        if (!resolved.startsWith(realTmpRoot + path.sep) && resolved !== realTmpRoot) {
-          result = SandboxExecutor.buildBlockedSandboxResult({
-            isolationMode: probe.isolationMode,
-            stderr: `${options.escapeStderrPrefix}: ${relPath}`,
-            stderrDigestSeed: options.escapeDigestSeed,
-            startedAt,
-            durationMs: Math.round(performance.now() - startMs),
-            limitations: [`${options.escapeLimitationPrefix}: ${relPath}`],
-          });
-          return result;
-        }
-        fs.mkdirSync(path.dirname(resolved), { recursive: true });
-        fs.writeFileSync(resolved, content, 'utf8');
-      }
-
-      const safeTestFiles = params.testFiles.map((tf) => tf.replace(/^\/+/, ''));
-      for (const tf of safeTestFiles) {
-        const resolvedTf = path.resolve(realTmpRoot, tf);
-        if (!resolvedTf.startsWith(realTmpRoot + path.sep)) {
-          throw new Error(`Test path outside sandbox root: ${tf}`);
-        }
+      const materialized = SandboxExecutor.materializeSandboxFiles(
+        realTmpRoot,
+        params.filesMap || {},
+        params.testFiles,
+        probe,
+        startedAt,
+        startMs,
+        options
+      );
+      if (materialized.blockedResult) {
+        result = materialized.blockedResult;
+        return result;
       }
 
       const childEnv = buildMinimalSandboxEnv(realTmpRoot);
       const nodeRuntime = resolveNodeRuntimeForSubprocess();
       const res = probe.dockerAvailable
-        ? SandboxExecutor.spawnDockerNodeTests(realTmpRoot, params.filesMap || {}, safeTestFiles, timeoutMs, childEnv)
-        : SandboxExecutor.spawnNodePermissionTests(realTmpRoot, safeTestFiles, nodeRuntime.executablePath, timeoutMs, childEnv);
+        ? SandboxExecutor.spawnDockerNodeTests(
+            realTmpRoot,
+            params.filesMap || {},
+            materialized.safeTestFiles,
+            timeoutMs,
+            childEnv
+          )
+        : SandboxExecutor.spawnNodePermissionTests(
+            realTmpRoot,
+            materialized.safeTestFiles,
+            nodeRuntime.executablePath,
+            timeoutMs,
+            childEnv
+          );
 
-      const durationMs = Math.max(1, Math.round(performance.now() - startMs));
-      const stdout = res.stdout || '';
-      const stderr = res.stderr || '';
-      const timedOut = Boolean(res.error && (res.error as NodeJS.ErrnoException).code === 'ETIMEDOUT');
-
-      result = {
-        executed: !timedOut && res.status !== null && !res.error,
-        blocked: false,
-        isolationMode: probe.dockerAvailable ? 'RESTRICTED_CONTAINER' : 'NODE_PERMISSION_SUBPROCESS',
-        isolationState: 'EXECUTION_TERMINATED',
-        recoveryVerified: false,
-        exitCode: res.status,
-        stdout,
-        stderr: timedOut ? `Timeout excedido (${timeoutMs}ms): processo encerrado.\n${stderr}` : stderr,
-        stdoutSha256: crypto.createHash('sha256').update(stdout, 'utf8').digest('hex'),
-        stderrSha256: crypto.createHash('sha256').update(stderr, 'utf8').digest('hex'),
-        durationMs,
+      result = SandboxExecutor.buildSpawnedSandboxResult({
+        res,
+        dockerAvailable: probe.dockerAvailable,
+        timeoutMs,
+        startMs,
         startedAt,
-        completedAt: new Date().toISOString(),
         limitations: probe.limitations,
-      };
+      });
     } finally {
-      let cleaned: boolean;
-      try {
-        if (fs.existsSync(realTmpRoot)) {
-          fs.rmSync(realTmpRoot, { recursive: true, force: true });
-        }
-        cleaned = !fs.existsSync(realTmpRoot);
-      } catch {
-        cleaned = false;
-      }
+      const cleaned = SandboxExecutor.cleanUpSandboxDirectory(realTmpRoot);
       if (result && (options.verifyRecoveryInFinally || !result.blocked)) {
         result.recoveryVerified = cleaned;
         result.isolationState = cleaned ? 'RECOVERY_VERIFIED' : 'ISOLATION_FAILED';
