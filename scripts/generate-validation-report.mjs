@@ -9,10 +9,31 @@ import { auditDockerProductionConfig } from '../src/security/DockerProductionAud
 import { RuleRegistry, RULE_CATALOG_VERSION } from '../src/analyzers/RuleRegistry.ts';
 import { ReproducibilityValidationReportGenerator } from '../src/reports/ReproducibilityValidationReport.ts';
 
+const TRUSTED_GIT_PATHS = ['/usr/bin/git', '/usr/local/bin/git', '/bin/git'];
+const FIXED_SYSTEM_PATH = '/usr/bin:/bin:/usr/local/bin';
+
+function resolveTrustedBinary(candidates) {
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
 function resolveCommitOrWorkspaceHash(rootDir, pkgVersion) {
-  const gitRes = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: rootDir, encoding: 'utf8', timeout: 3000 });
-  if (gitRes.status === 0 && gitRes.stdout.trim()) {
-    return gitRes.stdout.trim();
+  const gitBinary = resolveTrustedBinary(TRUSTED_GIT_PATHS);
+  if (gitBinary) {
+    const gitRes = spawnSync(gitBinary, ['rev-parse', 'HEAD'], {
+      cwd: rootDir,
+      encoding: 'utf8',
+      timeout: 3000,
+      shell: false,
+      env: { ...process.env, PATH: FIXED_SYSTEM_PATH },
+    });
+    if (gitRes.status === 0 && gitRes.stdout.trim()) {
+      return gitRes.stdout.trim();
+    }
   }
   return crypto
     .createHash('sha256')

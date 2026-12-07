@@ -85,10 +85,14 @@ jobs:
           grep -q "^SF:src/" coverage/lcov.info
           ! grep -q "^SF:/" coverage/lcov.info
 
-      - name: Verify NPM vulnerability governance and documentation links
+      - name: Verify NPM vulnerability governance, scanner assets, documentation links and Compose config
         run: |
           node scripts/verify-npm-audit.mjs
+          node scripts/verify-scanner-assets.mjs
           node scripts/verify-doc-links.mjs
+          if command -v docker >/dev/null 2>&1; then
+            docker compose --env-file .env.docker.example config -q
+          fi
 
       - name: Check SonarCloud token availability (fail-transparent, never claim pass when absent)
         id: sonar_check

@@ -5,6 +5,7 @@ import http from 'node:http';
 import path from 'node:path';
 import express from 'express';
 import { EphemeralWorkspaceManager } from '../execution/EphemeralWorkspaceManager';
+import { isWeakOrPlaceholderSecret } from '../security/KeyManagementService';
 import { registerGracefulShutdown } from '../server/gracefulShutdown';
 import {
   ALLOWED_SCANNER_TOOL_IDS,
@@ -1677,6 +1678,11 @@ export function createScannerWorkerApp(options?: {
     ''
   ).trim();
 
+  if (expectedToken.length > 0 && isWeakOrPlaceholderSecret(expectedToken)) {
+    throw new Error(
+      'SCANNER_WORKER_WEAK_OR_PLACEHOLDER_TOKEN: WINHOOD_SCANNER_WORKER_TOKEN contém placeholder de exemplo ou valor de baixa entropia. Gere um token criptográfico real (>= 32 bytes hex) via ./scripts/docker-up.sh.'
+    );
+  }
   if (process.env.NODE_ENV === 'production' && expectedToken.length < 24) {
     throw new Error(
       'SCANNER_WORKER_TOKEN_REQUIRED: WINHOOD_SCANNER_WORKER_TOKEN (>= 24 caracteres) é obrigatório em produção.'

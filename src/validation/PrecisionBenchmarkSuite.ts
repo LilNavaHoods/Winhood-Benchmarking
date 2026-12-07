@@ -186,12 +186,51 @@ export function computePrecisionBenchmarkMetrics(counts: {
   };
 }
 
-function makeCase(
-  raw: Omit<PrecisionBenchmarkCase, 'contentSha256'>
+interface BenchmarkCaseMeta {
+  expectedRuleIds?: string[];
+  analyzerMode?: PrecisionBenchmarkCase['analyzerMode'];
+  provenanceClass?: BenchmarkProvenanceClass;
+  origin: string;
+  referenceStandard: string;
+  license?: string;
+  sanitizationScenario?: PrecisionBenchmarkCase['sanitizationScenario'];
+}
+
+function defineBenchmarkCase(
+  caseId: string,
+  title: string,
+  category: PrecisionBenchmarkCategory,
+  cwe: string,
+  expectedVulnerable: boolean,
+  filesMap: Record<string, string>,
+  meta: BenchmarkCaseMeta,
 ): PrecisionBenchmarkCase {
   return {
-    ...raw,
-    contentSha256: computeGoldenCaseContentSha256(raw.filesMap),
+    caseId,
+    title,
+    category,
+    cwe,
+    expectedVulnerable,
+    ...(meta.expectedRuleIds ? { expectedRuleIds: meta.expectedRuleIds } : {}),
+    analyzerMode: meta.analyzerMode ?? 'NATIVE_SAST_IAC_SECRETS',
+    provenanceClass: meta.provenanceClass ?? 'INTERNAL_SYNTHETIC',
+    origin: meta.origin,
+    referenceStandard: meta.referenceStandard,
+    license: meta.license ?? 'MIT',
+    sanitizationScenario: meta.sanitizationScenario ?? (expectedVulnerable ? 'NONE' : 'CORRECT_SANITIZER'),
+    filesMap,
+    contentSha256: computeGoldenCaseContentSha256(filesMap),
+  };
+}
+
+function makeNpmLockFixture(name: string, deps: Record<string, string>): Record<string, string> {
+  const packages: Record<string, { version: string; license: string }> = {};
+  for (const [pkgName, version] of Object.entries(deps)) {
+    packages[`node_modules/${pkgName}`] = { version, license: 'MIT' };
+  }
+  return {
+    'package.json': JSON.stringify({ name, version: '1.0.0', dependencies: deps }),
+    'package-lock.json': JSON.stringify({ lockfileVersion: 3, packages }),
   };
 }
 
@@ -199,20 +238,13 @@ const FAKE_AWS_TEST_KEY = ['AKIA', 'WXYZ9876543210AB'].join('');
 
 export const INDEPENDENT_PRECISION_BENCHMARK_CORPUS: PrecisionBenchmarkCase[] = [
   // 1. SQL INJECTION (OWASP Benchmark-style adapted + sanitization pairs)
-  makeCase({
-    caseId: 'PB-SQLI-01-POS',
-    title: 'OWASP-style SQL Injection via string concatenation',
-    category: 'SQL_INJECTION',
-    cwe: 'CWE-89',
-    expectedVulnerable: true,
-    expectedRuleIds: ['taint:S3649', 'ts:S3649'],
-    analyzerMode: 'NATIVE_SAST_IAC_SECRETS',
-    provenanceClass: 'REFERENCE_PATTERN_ADAPTED',
-    origin: 'Adapted from OWASP Benchmark CWE-89 pattern (TypeScript port)',
-    referenceStandard: 'OWASP Benchmark v1.2 (CWE-89)',
-    license: 'Apache-2.0',
-    sanitizationScenario: 'NONE',
-    filesMap: {
+  defineBenchmarkCase(
+    'PB-SQLI-01-POS',
+    'OWASP-style SQL Injection via string concatenation',
+    'SQL_INJECTION',
+    'CWE-89',
+    true,
+    {
       'src/owasp/sqliPos.ts': [
         'export function lookupAccount(userQuery: string, db: { query: (s: string) => unknown }) {',
         '  const sql = "SELECT id, email FROM accounts WHERE username = \'" + userQuery + "\'";',
@@ -220,21 +252,21 @@ export const INDEPENDENT_PRECISION_BENCHMARK_CORPUS: PrecisionBenchmarkCase[] = 
         '}',
       ].join('\n'),
     },
-  }),
-  makeCase({
-    caseId: 'PB-SQLI-02-WRONG-SAN',
-    title: 'SQL Injection with incorrect sanitizer (encodeURIComponent)',
-    category: 'SQL_INJECTION',
-    cwe: 'CWE-89',
-    expectedVulnerable: true,
-    expectedRuleIds: ['taint:S3649', 'ts:S3649'],
-    analyzerMode: 'NATIVE_SAST_IAC_SECRETS',
-    provenanceClass: 'INTERNAL_SYNTHETIC',
-    origin: 'WinHood Sanitization Precision Suite',
-    referenceStandard: 'CWE-89 Context-Mismatch Sanitizer',
-    license: 'MIT',
-    sanitizationScenario: 'INCORRECT_SANITIZER',
-    filesMap: {
+    {
+      expectedRuleIds: ['taint:S3649', 'ts:S3649'],
+      provenanceClass: 'REFERENCE_PATTERN_ADAPTED',
+      origin: 'Adapted from OWASP Benchmark CWE-89 pattern (TypeScript port)',
+      referenceStandard: 'OWASP Benchmark v1.2 (CWE-89)',
+      license: 'Apache-2.0',
+    },
+  ),
+  defineBenchmarkCase(
+    'PB-SQLI-02-WRONG-SAN',
+    'SQL Injection with incorrect sanitizer (encodeURIComponent)',
+    'SQL_INJECTION',
+    'CWE-89',
+    true,
+    {
       'src/san/sqliWrongSan.ts': [
         'export function searchWithUrlEncode(userQuery: string, db: { query: (s: string) => unknown }) {',
         '  const wrong = encodeURIComponent(userQuery);',
@@ -242,40 +274,40 @@ export const INDEPENDENT_PRECISION_BENCHMARK_CORPUS: PrecisionBenchmarkCase[] = 
         '}',
       ].join('\n'),
     },
-  }),
-  makeCase({
-    caseId: 'PB-SQLI-03-NEG-PARAM',
-    title: 'OWASP-style safe SQL via parameterized Prepared Statement',
-    category: 'SQL_INJECTION',
-    cwe: 'CWE-89',
-    expectedVulnerable: false,
-    analyzerMode: 'NATIVE_SAST_IAC_SECRETS',
-    provenanceClass: 'REFERENCE_PATTERN_ADAPTED',
-    origin: 'Adapted from OWASP Benchmark CWE-89 safe baseline (TypeScript port)',
-    referenceStandard: 'OWASP Benchmark v1.2 (CWE-89 Safe)',
-    license: 'Apache-2.0',
-    sanitizationScenario: 'CORRECT_SANITIZER',
-    filesMap: {
+    {
+      expectedRuleIds: ['taint:S3649', 'ts:S3649'],
+      origin: 'WinHood Sanitization Precision Suite',
+      referenceStandard: 'CWE-89 Context-Mismatch Sanitizer',
+      sanitizationScenario: 'INCORRECT_SANITIZER',
+    },
+  ),
+  defineBenchmarkCase(
+    'PB-SQLI-03-NEG-PARAM',
+    'OWASP-style safe SQL via parameterized Prepared Statement',
+    'SQL_INJECTION',
+    'CWE-89',
+    false,
+    {
       'src/owasp/sqliNeg.ts': [
         'export function lookupAccountSafe(userQuery: string, db: { query: (s: string, p: unknown[]) => unknown }) {',
         '  return db.query("SELECT id, email FROM accounts WHERE username = ?", [userQuery]);',
         '}',
       ].join('\n'),
     },
-  }),
-  makeCase({
-    caseId: 'PB-SQLI-04-NEG-NUM',
-    title: 'SQL safe after numeric parseInt coercion',
-    category: 'SQL_INJECTION',
-    cwe: 'CWE-89',
-    expectedVulnerable: false,
-    analyzerMode: 'NATIVE_SAST_IAC_SECRETS',
-    provenanceClass: 'INTERNAL_SYNTHETIC',
-    origin: 'WinHood Sanitization Precision Suite',
-    referenceStandard: 'CWE-89 Numeric Coercion Safe',
-    license: 'MIT',
-    sanitizationScenario: 'CORRECT_SANITIZER',
-    filesMap: {
+    {
+      provenanceClass: 'REFERENCE_PATTERN_ADAPTED',
+      origin: 'Adapted from OWASP Benchmark CWE-89 safe baseline (TypeScript port)',
+      referenceStandard: 'OWASP Benchmark v1.2 (CWE-89 Safe)',
+      license: 'Apache-2.0',
+    },
+  ),
+  defineBenchmarkCase(
+    'PB-SQLI-04-NEG-NUM',
+    'SQL safe after numeric parseInt coercion',
+    'SQL_INJECTION',
+    'CWE-89',
+    false,
+    {
       'src/san/sqliNumericSafe.ts': [
         'export function lookupByNumericId(userId: string, db: { query: (s: string, p?: unknown[]) => unknown }) {',
         '  const safeNum = parseInt(userId, 10);',
@@ -283,23 +315,20 @@ export const INDEPENDENT_PRECISION_BENCHMARK_CORPUS: PrecisionBenchmarkCase[] = 
         '}',
       ].join('\n'),
     },
-  }),
+    {
+      origin: 'WinHood Sanitization Precision Suite',
+      referenceStandard: 'CWE-89 Numeric Coercion Safe',
+    },
+  ),
 
   // 2. XSS (OWASP-style positive + negative)
-  makeCase({
-    caseId: 'PB-XSS-01-POS',
-    title: 'Reflected XSS via unescaped HTML sink',
-    category: 'XSS',
-    cwe: 'CWE-79',
-    expectedVulnerable: true,
-    expectedRuleIds: ['taint:S5131'],
-    analyzerMode: 'NATIVE_SAST_IAC_SECRETS',
-    provenanceClass: 'REFERENCE_PATTERN_ADAPTED',
-    origin: 'Adapted from OWASP Benchmark CWE-79 pattern',
-    referenceStandard: 'OWASP Benchmark v1.2 (CWE-79)',
-    license: 'Apache-2.0',
-    sanitizationScenario: 'NONE',
-    filesMap: {
+  defineBenchmarkCase(
+    'PB-XSS-01-POS',
+    'Reflected XSS via unescaped HTML sink',
+    'XSS',
+    'CWE-79',
+    true,
+    {
       'src/owasp/xssPos.ts': [
         'declare function renderHtml(html: string): string;',
         'export function welcomePage(userTitle: string) {',
@@ -308,20 +337,21 @@ export const INDEPENDENT_PRECISION_BENCHMARK_CORPUS: PrecisionBenchmarkCase[] = 
         '}',
       ].join('\n'),
     },
-  }),
-  makeCase({
-    caseId: 'PB-XSS-02-NEG-ESCAPED',
-    title: 'XSS neutralized via escapeHtml contextual sanitizer',
-    category: 'XSS',
-    cwe: 'CWE-79',
-    expectedVulnerable: false,
-    analyzerMode: 'NATIVE_SAST_IAC_SECRETS',
-    provenanceClass: 'REFERENCE_PATTERN_ADAPTED',
-    origin: 'Adapted from OWASP Benchmark CWE-79 safe baseline',
-    referenceStandard: 'OWASP Benchmark v1.2 (CWE-79 Safe)',
-    license: 'Apache-2.0',
-    sanitizationScenario: 'CORRECT_SANITIZER',
-    filesMap: {
+    {
+      expectedRuleIds: ['taint:S5131'],
+      provenanceClass: 'REFERENCE_PATTERN_ADAPTED',
+      origin: 'Adapted from OWASP Benchmark CWE-79 pattern',
+      referenceStandard: 'OWASP Benchmark v1.2 (CWE-79)',
+      license: 'Apache-2.0',
+    },
+  ),
+  defineBenchmarkCase(
+    'PB-XSS-02-NEG-ESCAPED',
+    'XSS neutralized via escapeHtml contextual sanitizer',
+    'XSS',
+    'CWE-79',
+    false,
+    {
       'src/owasp/xssNeg.ts': [
         'declare function escapeHtml(v: string): string;',
         'declare function renderHtml(html: string): string;',
@@ -331,23 +361,22 @@ export const INDEPENDENT_PRECISION_BENCHMARK_CORPUS: PrecisionBenchmarkCase[] = 
         '}',
       ].join('\n'),
     },
-  }),
+    {
+      provenanceClass: 'REFERENCE_PATTERN_ADAPTED',
+      origin: 'Adapted from OWASP Benchmark CWE-79 safe baseline',
+      referenceStandard: 'OWASP Benchmark v1.2 (CWE-79 Safe)',
+      license: 'Apache-2.0',
+    },
+  ),
 
   // 3. COMMAND INJECTION
-  makeCase({
-    caseId: 'PB-CMDI-01-POS',
-    title: 'OS Command Injection via execSync shell concatenation',
-    category: 'COMMAND_INJECTION',
-    cwe: 'CWE-78',
-    expectedVulnerable: true,
-    expectedRuleIds: ['taint:S2076', 'ts:S2076'],
-    analyzerMode: 'NATIVE_SAST_IAC_SECRETS',
-    provenanceClass: 'REFERENCE_PATTERN_ADAPTED',
-    origin: 'Adapted from NIST Juliet CWE-78 OS Command Injection pattern',
-    referenceStandard: 'NIST Juliet Test Suite (CWE-78)',
-    license: 'CC0-1.0',
-    sanitizationScenario: 'NONE',
-    filesMap: {
+  defineBenchmarkCase(
+    'PB-CMDI-01-POS',
+    'OS Command Injection via execSync shell concatenation',
+    'COMMAND_INJECTION',
+    'CWE-78',
+    true,
+    {
       'src/juliet/cmdiPos.ts': [
         'import { execSync } from "node:child_process";',
         'export function pingHost(target: string) {',
@@ -355,20 +384,21 @@ export const INDEPENDENT_PRECISION_BENCHMARK_CORPUS: PrecisionBenchmarkCase[] = 
         '}',
       ].join('\n'),
     },
-  }),
-  makeCase({
-    caseId: 'PB-CMDI-02-NEG-EXECFILE',
-    title: 'Safe process invocation via execFileSync with shell: false & RegExp.exec validation',
-    category: 'COMMAND_INJECTION',
-    cwe: 'CWE-78',
-    expectedVulnerable: false,
-    analyzerMode: 'NATIVE_SAST_IAC_SECRETS',
-    provenanceClass: 'REFERENCE_PATTERN_ADAPTED',
-    origin: 'Adapted from NIST Juliet CWE-78 safe baseline',
-    referenceStandard: 'NIST Juliet Test Suite (CWE-78 Safe)',
-    license: 'CC0-1.0',
-    sanitizationScenario: 'CORRECT_SANITIZER',
-    filesMap: {
+    {
+      expectedRuleIds: ['taint:S2076', 'ts:S2076'],
+      provenanceClass: 'REFERENCE_PATTERN_ADAPTED',
+      origin: 'Adapted from NIST Juliet CWE-78 OS Command Injection pattern',
+      referenceStandard: 'NIST Juliet Test Suite (CWE-78)',
+      license: 'CC0-1.0',
+    },
+  ),
+  defineBenchmarkCase(
+    'PB-CMDI-02-NEG-EXECFILE',
+    'Safe process invocation via execFileSync with shell: false & RegExp.exec validation',
+    'COMMAND_INJECTION',
+    'CWE-78',
+    false,
+    {
       'src/juliet/cmdiNeg.ts': [
         'import { execFileSync } from "node:child_process";',
         'export function pingHostSafe(target: string) {',
@@ -379,23 +409,22 @@ export const INDEPENDENT_PRECISION_BENCHMARK_CORPUS: PrecisionBenchmarkCase[] = 
         '}',
       ].join('\n'),
     },
-  }),
+    {
+      provenanceClass: 'REFERENCE_PATTERN_ADAPTED',
+      origin: 'Adapted from NIST Juliet CWE-78 safe baseline',
+      referenceStandard: 'NIST Juliet Test Suite (CWE-78 Safe)',
+      license: 'CC0-1.0',
+    },
+  ),
 
   // 4. PATH TRAVERSAL
-  makeCase({
-    caseId: 'PB-PATH-01-POS',
-    title: 'Path Traversal via unvalidated file path read',
-    category: 'PATH_TRAVERSAL',
-    cwe: 'CWE-22',
-    expectedVulnerable: true,
-    expectedRuleIds: ['taint:S2083'],
-    analyzerMode: 'NATIVE_SAST_IAC_SECRETS',
-    provenanceClass: 'REFERENCE_PATTERN_ADAPTED',
-    origin: 'Adapted from NIST Juliet CWE-22 Relative Path Traversal pattern',
-    referenceStandard: 'NIST Juliet Test Suite (CWE-22)',
-    license: 'CC0-1.0',
-    sanitizationScenario: 'NONE',
-    filesMap: {
+  defineBenchmarkCase(
+    'PB-PATH-01-POS',
+    'Path Traversal via unvalidated file path read',
+    'PATH_TRAVERSAL',
+    'CWE-22',
+    true,
+    {
       'src/juliet/pathPos.ts': [
         'import fs from "node:fs";',
         'export function readExport(filePath: string) {',
@@ -403,20 +432,21 @@ export const INDEPENDENT_PRECISION_BENCHMARK_CORPUS: PrecisionBenchmarkCase[] = 
         '}',
       ].join('\n'),
     },
-  }),
-  makeCase({
-    caseId: 'PB-PATH-02-NEG-BASENAME',
-    title: 'Path Traversal neutralized via path.basename confinement',
-    category: 'PATH_TRAVERSAL',
-    cwe: 'CWE-22',
-    expectedVulnerable: false,
-    analyzerMode: 'NATIVE_SAST_IAC_SECRETS',
-    provenanceClass: 'REFERENCE_PATTERN_ADAPTED',
-    origin: 'Adapted from NIST Juliet CWE-22 safe baseline',
-    referenceStandard: 'NIST Juliet Test Suite (CWE-22 Safe)',
-    license: 'CC0-1.0',
-    sanitizationScenario: 'CORRECT_SANITIZER',
-    filesMap: {
+    {
+      expectedRuleIds: ['taint:S2083'],
+      provenanceClass: 'REFERENCE_PATTERN_ADAPTED',
+      origin: 'Adapted from NIST Juliet CWE-22 Relative Path Traversal pattern',
+      referenceStandard: 'NIST Juliet Test Suite (CWE-22)',
+      license: 'CC0-1.0',
+    },
+  ),
+  defineBenchmarkCase(
+    'PB-PATH-02-NEG-BASENAME',
+    'Path Traversal neutralized via path.basename confinement',
+    'PATH_TRAVERSAL',
+    'CWE-22',
+    false,
+    {
       'src/juliet/pathNeg.ts': [
         'import fs from "node:fs";',
         'import path from "node:path";',
@@ -426,43 +456,42 @@ export const INDEPENDENT_PRECISION_BENCHMARK_CORPUS: PrecisionBenchmarkCase[] = 
         '}',
       ].join('\n'),
     },
-  }),
+    {
+      provenanceClass: 'REFERENCE_PATTERN_ADAPTED',
+      origin: 'Adapted from NIST Juliet CWE-22 safe baseline',
+      referenceStandard: 'NIST Juliet Test Suite (CWE-22 Safe)',
+      license: 'CC0-1.0',
+    },
+  ),
 
   // 5. SSRF
-  makeCase({
-    caseId: 'PB-SSRF-01-POS',
-    title: 'SSRF via unvalidated outbound fetch URL',
-    category: 'SSRF',
-    cwe: 'CWE-918',
-    expectedVulnerable: true,
-    expectedRuleIds: ['taint:S5144'],
-    analyzerMode: 'NATIVE_SAST_IAC_SECRETS',
-    provenanceClass: 'REFERENCE_PATTERN_ADAPTED',
-    origin: 'Adapted from OWASP Top 10 A10:2021 SSRF pattern',
-    referenceStandard: 'OWASP A10:2021 (CWE-918)',
-    license: 'MIT',
-    sanitizationScenario: 'NONE',
-    filesMap: {
+  defineBenchmarkCase(
+    'PB-SSRF-01-POS',
+    'SSRF via unvalidated outbound fetch URL',
+    'SSRF',
+    'CWE-918',
+    true,
+    {
       'src/ssrf/ssrfPos.ts': [
         'export async function fetchPreview(webhookUrl: string) {',
         '  return fetch(webhookUrl);',
         '}',
       ].join('\n'),
     },
-  }),
-  makeCase({
-    caseId: 'PB-SSRF-02-NEG-GUARD',
-    title: 'SSRF blocked via SsrfGuard validation',
-    category: 'SSRF',
-    cwe: 'CWE-918',
-    expectedVulnerable: false,
-    analyzerMode: 'NATIVE_SAST_IAC_SECRETS',
-    provenanceClass: 'INTERNAL_SYNTHETIC',
-    origin: 'WinHood SSRF Guard Precision Suite',
-    referenceStandard: 'OWASP A10:2021 Safe Baseline',
-    license: 'MIT',
-    sanitizationScenario: 'CORRECT_SANITIZER',
-    filesMap: {
+    {
+      expectedRuleIds: ['taint:S5144'],
+      provenanceClass: 'REFERENCE_PATTERN_ADAPTED',
+      origin: 'Adapted from OWASP Top 10 A10:2021 SSRF pattern',
+      referenceStandard: 'OWASP A10:2021 (CWE-918)',
+    },
+  ),
+  defineBenchmarkCase(
+    'PB-SSRF-02-NEG-GUARD',
+    'SSRF blocked via SsrfGuard validation',
+    'SSRF',
+    'CWE-918',
+    false,
+    {
       'src/ssrf/ssrfNeg.ts': [
         'declare const SsrfGuard: { assertSafeExternalUrl: (u: string) => string };',
         'export async function fetchPreviewSafe(webhookUrl: string) {',
@@ -471,61 +500,52 @@ export const INDEPENDENT_PRECISION_BENCHMARK_CORPUS: PrecisionBenchmarkCase[] = 
         '}',
       ].join('\n'),
     },
-  }),
+    {
+      origin: 'WinHood SSRF Guard Precision Suite',
+      referenceStandard: 'OWASP A10:2021 Safe Baseline',
+    },
+  ),
 
   // 6. HARDCODED SECRETS
-  makeCase({
-    caseId: 'PB-SEC-01-POS-AWS',
-    title: 'Hardcoded AWS Access Key literal',
-    category: 'HARDCODED_SECRETS',
-    cwe: 'CWE-798',
-    expectedVulnerable: true,
-    expectedRuleIds: ['sec:S6418-AWS', 'ts:S6418'],
-    analyzerMode: 'NATIVE_SAST_IAC_SECRETS',
-    provenanceClass: 'INTERNAL_SYNTHETIC',
-    origin: 'WinHood Secrets Precision Suite',
-    referenceStandard: 'CWE-798 Hardcoded Credentials',
-    license: 'MIT',
-    sanitizationScenario: 'NONE',
-    filesMap: {
-      'src/secrets/awsPos.ts': `export const awsKey = "${FAKE_AWS_TEST_KEY}";\n`,
+  defineBenchmarkCase(
+    'PB-SEC-01-POS-AWS',
+    'Hardcoded AWS Access Key literal',
+    'HARDCODED_SECRETS',
+    'CWE-798',
+    true,
+    { 'src/secrets/awsPos.ts': `export const awsKey = "${FAKE_AWS_TEST_KEY}";\n` },
+    {
+      expectedRuleIds: ['sec:S6418-AWS', 'ts:S6418'],
+      origin: 'WinHood Secrets Precision Suite',
+      referenceStandard: 'CWE-798 Hardcoded Credentials',
     },
-  }),
-  makeCase({
-    caseId: 'PB-SEC-02-NEG-ENV',
-    title: 'Safe secret resolution via environment variable & documented example',
-    category: 'HARDCODED_SECRETS',
-    cwe: 'CWE-798',
-    expectedVulnerable: false,
-    analyzerMode: 'NATIVE_SAST_IAC_SECRETS',
-    provenanceClass: 'INTERNAL_SYNTHETIC',
-    origin: 'WinHood Secrets Precision Suite',
-    referenceStandard: 'CWE-798 Safe Environment Binding',
-    license: 'MIT',
-    sanitizationScenario: 'CORRECT_SANITIZER',
-    filesMap: {
+  ),
+  defineBenchmarkCase(
+    'PB-SEC-02-NEG-ENV',
+    'Safe secret resolution via environment variable & documented example',
+    'HARDCODED_SECRETS',
+    'CWE-798',
+    false,
+    {
       'src/secrets/awsNeg.ts': [
         'export const awsKey = process.env.AWS_ACCESS_KEY_ID || "";',
         'export const docsExample = "AKIAIOSFODNN7EXAMPLE";',
       ].join('\n'),
     },
-  }),
+    {
+      origin: 'WinHood Secrets Precision Suite',
+      referenceStandard: 'CWE-798 Safe Environment Binding',
+    },
+  ),
 
   // 7. INSECURE DESERIALIZATION
-  makeCase({
-    caseId: 'PB-DESER-01-POS',
-    title: 'Insecure Deserialization via unserialize() on untrusted payload',
-    category: 'INSECURE_DESERIALIZATION',
-    cwe: 'CWE-502',
-    expectedVulnerable: true,
-    expectedRuleIds: ['taint:S5135'],
-    analyzerMode: 'NATIVE_SAST_IAC_SECRETS',
-    provenanceClass: 'REFERENCE_PATTERN_ADAPTED',
-    origin: 'Adapted from OWASP A08:2021 CWE-502 pattern',
-    referenceStandard: 'OWASP A08:2021 (CWE-502)',
-    license: 'MIT',
-    sanitizationScenario: 'NONE',
-    filesMap: {
+  defineBenchmarkCase(
+    'PB-DESER-01-POS',
+    'Insecure Deserialization via unserialize() on untrusted payload',
+    'INSECURE_DESERIALIZATION',
+    'CWE-502',
+    true,
+    {
       'src/deser/deserPos.ts': [
         'declare function unserialize(raw: string): unknown;',
         'export function hydrateState(payload: string) {',
@@ -533,153 +553,116 @@ export const INDEPENDENT_PRECISION_BENCHMARK_CORPUS: PrecisionBenchmarkCase[] = 
         '}',
       ].join('\n'),
     },
-  }),
-  makeCase({
-    caseId: 'PB-DESER-02-NEG-JSON',
-    title: 'Safe deserialization via JSON.parse',
-    category: 'INSECURE_DESERIALIZATION',
-    cwe: 'CWE-502',
-    expectedVulnerable: false,
-    analyzerMode: 'NATIVE_SAST_IAC_SECRETS',
-    provenanceClass: 'INTERNAL_SYNTHETIC',
-    origin: 'WinHood Deserialization Precision Suite',
-    referenceStandard: 'CWE-502 Safe JSON Deserialization',
-    license: 'MIT',
-    sanitizationScenario: 'CORRECT_SANITIZER',
-    filesMap: {
+    {
+      expectedRuleIds: ['taint:S5135'],
+      provenanceClass: 'REFERENCE_PATTERN_ADAPTED',
+      origin: 'Adapted from OWASP A08:2021 CWE-502 pattern',
+      referenceStandard: 'OWASP A08:2021 (CWE-502)',
+    },
+  ),
+  defineBenchmarkCase(
+    'PB-DESER-02-NEG-JSON',
+    'Safe deserialization via JSON.parse',
+    'INSECURE_DESERIALIZATION',
+    'CWE-502',
+    false,
+    {
       'src/deser/deserNeg.ts': [
         'export function hydrateStateSafe(payload: string) {',
         '  return JSON.parse(payload) as Record<string, unknown>;',
         '}',
       ].join('\n'),
     },
-  }),
+    {
+      origin: 'WinHood Deserialization Precision Suite',
+      referenceStandard: 'CWE-502 Safe JSON Deserialization',
+    },
+  ),
 
   // 8. VULNERABLE DEPENDENCIES (SCA)
-  makeCase({
-    caseId: 'PB-SCA-01-POS-NPM',
-    title: 'Vulnerable npm lockfile (jsonwebtoken 8.5.1 + lodash 4.17.20)',
-    category: 'VULNERABLE_DEPENDENCIES',
-    cwe: 'CWE-1395',
-    expectedVulnerable: true,
-    expectedRuleIds: ['CVE-2022-23529', 'CVE-2021-23337'],
-    analyzerMode: 'SCA_SBOM',
-    provenanceClass: 'REFERENCE_PATTERN_ADAPTED',
-    origin: 'Published CVE-2022-23529 & CVE-2021-23337 manifest fixture',
-    referenceStandard: 'NVD / OSV.dev Advisory Baseline',
-    license: 'MIT',
-    sanitizationScenario: 'NONE',
-    filesMap: {
-      'package.json': JSON.stringify({
-        name: 'sca-vuln-npm',
-        version: '1.0.0',
-        dependencies: { jsonwebtoken: '8.5.1', lodash: '4.17.20' },
-      }),
-      'package-lock.json': JSON.stringify({
-        lockfileVersion: 3,
-        packages: {
-          'node_modules/jsonwebtoken': { version: '8.5.1', license: 'MIT' },
-          'node_modules/lodash': { version: '4.17.20', license: 'MIT' },
-        },
-      }),
+  defineBenchmarkCase(
+    'PB-SCA-01-POS-NPM',
+    'Vulnerable npm lockfile (jsonwebtoken 8.5.1 + lodash 4.17.20)',
+    'VULNERABLE_DEPENDENCIES',
+    'CWE-1395',
+    true,
+    makeNpmLockFixture('sca-vuln-npm', { jsonwebtoken: '8.5.1', lodash: '4.17.20' }),
+    {
+      expectedRuleIds: ['CVE-2022-23529', 'CVE-2021-23337'],
+      analyzerMode: 'SCA_SBOM',
+      provenanceClass: 'REFERENCE_PATTERN_ADAPTED',
+      origin: 'Published CVE-2022-23529 & CVE-2021-23337 manifest fixture',
+      referenceStandard: 'NVD / OSV.dev Advisory Baseline',
     },
-  }),
-  makeCase({
-    caseId: 'PB-SCA-02-POS-LOG4J',
-    title: 'Vulnerable Maven dependency (Log4Shell CVE-2021-44228 CISA KEV)',
-    category: 'VULNERABLE_DEPENDENCIES',
-    cwe: 'CWE-502',
-    expectedVulnerable: true,
-    expectedRuleIds: ['CVE-2021-44228'],
-    analyzerMode: 'SCA_SBOM',
-    provenanceClass: 'REFERENCE_PATTERN_ADAPTED',
-    origin: 'Published CVE-2021-44228 (CISA KEV) pom.xml fixture',
-    referenceStandard: 'CISA KEV / NVD CVE-2021-44228',
-    license: 'Apache-2.0',
-    sanitizationScenario: 'NONE',
-    filesMap: {
+  ),
+  defineBenchmarkCase(
+    'PB-SCA-02-POS-LOG4J',
+    'Vulnerable Maven dependency (Log4Shell CVE-2021-44228 CISA KEV)',
+    'VULNERABLE_DEPENDENCIES',
+    'CWE-502',
+    true,
+    {
       'pom.xml':
         '<project><dependencies><dependency><groupId>org.apache.logging.log4j</groupId><artifactId>log4j-core</artifactId><version>2.14.1</version></dependency></dependencies></project>',
     },
-  }),
-  makeCase({
-    caseId: 'PB-SCA-03-NEG-PATCHED',
-    title: 'Patched npm lockfile (jsonwebtoken 9.0.2 + lodash 4.17.21)',
-    category: 'VULNERABLE_DEPENDENCIES',
-    cwe: 'CWE-1395',
-    expectedVulnerable: false,
-    analyzerMode: 'SCA_SBOM',
-    provenanceClass: 'INTERNAL_SYNTHETIC',
-    origin: 'WinHood SCA Patched Baseline',
-    referenceStandard: 'NVD Fixed Releases',
-    license: 'MIT',
-    sanitizationScenario: 'CORRECT_SANITIZER',
-    filesMap: {
-      'package.json': JSON.stringify({
-        name: 'sca-safe-npm',
-        version: '1.0.0',
-        dependencies: { jsonwebtoken: '9.0.2', lodash: '4.17.21' },
-      }),
-      'package-lock.json': JSON.stringify({
-        lockfileVersion: 3,
-        packages: {
-          'node_modules/jsonwebtoken': { version: '9.0.2', license: 'MIT' },
-          'node_modules/lodash': { version: '4.17.21', license: 'MIT' },
-        },
-      }),
+    {
+      expectedRuleIds: ['CVE-2021-44228'],
+      analyzerMode: 'SCA_SBOM',
+      provenanceClass: 'REFERENCE_PATTERN_ADAPTED',
+      origin: 'Published CVE-2021-44228 (CISA KEV) pom.xml fixture',
+      referenceStandard: 'CISA KEV / NVD CVE-2021-44228',
+      license: 'Apache-2.0',
     },
-  }),
+  ),
+  defineBenchmarkCase(
+    'PB-SCA-03-NEG-PATCHED',
+    'Patched npm lockfile (jsonwebtoken 9.0.2 + lodash 4.17.21)',
+    'VULNERABLE_DEPENDENCIES',
+    'CWE-1395',
+    false,
+    makeNpmLockFixture('sca-safe-npm', { jsonwebtoken: '9.0.2', lodash: '4.17.21' }),
+    {
+      analyzerMode: 'SCA_SBOM',
+      origin: 'WinHood SCA Patched Baseline',
+      referenceStandard: 'NVD Fixed Releases',
+    },
+  ),
 
   // 9. IAC — DOCKER
-  makeCase({
-    caseId: 'PB-IAC-DOCKER-01-POS',
-    title: 'Dockerfile with :latest tag and missing non-root USER',
-    category: 'IAC_DOCKER',
-    cwe: 'CWE-250',
-    expectedVulnerable: true,
-    expectedRuleIds: ['iac:DOCKER-001'],
-    analyzerMode: 'NATIVE_SAST_IAC_SECRETS',
-    provenanceClass: 'INTERNAL_SYNTHETIC',
-    origin: 'CIS Docker Benchmark 4.1 / WinHood IaC Suite',
-    referenceStandard: 'CIS Docker Benchmark',
-    license: 'MIT',
-    sanitizationScenario: 'NONE',
-    filesMap: {
-      'Dockerfile.insecure': 'FROM node:latest\nWORKDIR /app\nCMD ["node", "index.js"]\n',
+  defineBenchmarkCase(
+    'PB-IAC-DOCKER-01-POS',
+    'Dockerfile with :latest tag and missing non-root USER',
+    'IAC_DOCKER',
+    'CWE-250',
+    true,
+    { 'Dockerfile.insecure': 'FROM node:latest\nWORKDIR /app\nCMD ["node", "index.js"]\n' },
+    {
+      expectedRuleIds: ['iac:DOCKER-001'],
+      origin: 'CIS Docker Benchmark 4.1 / WinHood IaC Suite',
+      referenceStandard: 'CIS Docker Benchmark',
     },
-  }),
-  makeCase({
-    caseId: 'PB-IAC-DOCKER-02-NEG',
-    title: 'Hardened Dockerfile with pinned version and non-root USER 1001',
-    category: 'IAC_DOCKER',
-    cwe: 'CWE-250',
-    expectedVulnerable: false,
-    analyzerMode: 'NATIVE_SAST_IAC_SECRETS',
-    provenanceClass: 'INTERNAL_SYNTHETIC',
-    origin: 'CIS Docker Benchmark 4.1 Safe Baseline',
-    referenceStandard: 'CIS Docker Benchmark Safe',
-    license: 'MIT',
-    sanitizationScenario: 'CORRECT_SANITIZER',
-    filesMap: {
-      'Dockerfile.hardened': 'FROM node:22.21.1-bookworm-slim AS runtime\nUSER 1001\nCMD ["node", "index.js"]\n',
+  ),
+  defineBenchmarkCase(
+    'PB-IAC-DOCKER-02-NEG',
+    'Hardened Dockerfile with pinned version and non-root USER 1001',
+    'IAC_DOCKER',
+    'CWE-250',
+    false,
+    { 'Dockerfile.hardened': 'FROM node:22.21.1-bookworm-slim AS runtime\nUSER 1001\nCMD ["node", "index.js"]\n' },
+    {
+      origin: 'CIS Docker Benchmark 4.1 Safe Baseline',
+      referenceStandard: 'CIS Docker Benchmark Safe',
     },
-  }),
+  ),
 
   // 10. IAC — KUBERNETES
-  makeCase({
-    caseId: 'PB-IAC-K8S-01-POS',
-    title: 'Kubernetes Deployment with privileged: true and runAsUser: 0',
-    category: 'IAC_KUBERNETES',
-    cwe: 'CWE-250',
-    expectedVulnerable: true,
-    expectedRuleIds: ['iac:K8S-001'],
-    analyzerMode: 'NATIVE_SAST_IAC_SECRETS',
-    provenanceClass: 'INTERNAL_SYNTHETIC',
-    origin: 'CIS Kubernetes Benchmark 5.2 / WinHood IaC Suite',
-    referenceStandard: 'CIS Kubernetes Benchmark',
-    license: 'MIT',
-    sanitizationScenario: 'NONE',
-    filesMap: {
+  defineBenchmarkCase(
+    'PB-IAC-K8S-01-POS',
+    'Kubernetes Deployment with privileged: true and runAsUser: 0',
+    'IAC_KUBERNETES',
+    'CWE-250',
+    true,
+    {
       'k8s/insecure.yaml': [
         'apiVersion: apps/v1',
         'kind: Deployment',
@@ -693,20 +676,19 @@ export const INDEPENDENT_PRECISION_BENCHMARK_CORPUS: PrecisionBenchmarkCase[] = 
         '            runAsUser: 0',
       ].join('\n'),
     },
-  }),
-  makeCase({
-    caseId: 'PB-IAC-K8S-02-NEG',
-    title: 'Hardened Kubernetes Deployment (non-root, no privilege escalation)',
-    category: 'IAC_KUBERNETES',
-    cwe: 'CWE-250',
-    expectedVulnerable: false,
-    analyzerMode: 'NATIVE_SAST_IAC_SECRETS',
-    provenanceClass: 'INTERNAL_SYNTHETIC',
-    origin: 'CIS Kubernetes Benchmark 5.2 Safe Baseline',
-    referenceStandard: 'CIS Kubernetes Benchmark Safe',
-    license: 'MIT',
-    sanitizationScenario: 'CORRECT_SANITIZER',
-    filesMap: {
+    {
+      expectedRuleIds: ['iac:K8S-001'],
+      origin: 'CIS Kubernetes Benchmark 5.2 / WinHood IaC Suite',
+      referenceStandard: 'CIS Kubernetes Benchmark',
+    },
+  ),
+  defineBenchmarkCase(
+    'PB-IAC-K8S-02-NEG',
+    'Hardened Kubernetes Deployment (non-root, no privilege escalation)',
+    'IAC_KUBERNETES',
+    'CWE-250',
+    false,
+    {
       'k8s/hardened.yaml': [
         'apiVersion: apps/v1',
         'kind: Deployment',
@@ -721,23 +703,20 @@ export const INDEPENDENT_PRECISION_BENCHMARK_CORPUS: PrecisionBenchmarkCase[] = 
         '            allowPrivilegeEscalation: false',
       ].join('\n'),
     },
-  }),
+    {
+      origin: 'CIS Kubernetes Benchmark 5.2 Safe Baseline',
+      referenceStandard: 'CIS Kubernetes Benchmark Safe',
+    },
+  ),
 
   // 11. IAC — TERRAFORM
-  makeCase({
-    caseId: 'PB-IAC-TF-01-POS',
-    title: 'Terraform Security Group open to 0.0.0.0/0 & unencrypted storage',
-    category: 'IAC_TERRAFORM',
-    cwe: 'CWE-284',
-    expectedVulnerable: true,
-    expectedRuleIds: ['iac:TF-001', 'iac:TF-002'],
-    analyzerMode: 'NATIVE_SAST_IAC_SECRETS',
-    provenanceClass: 'INTERNAL_SYNTHETIC',
-    origin: 'CIS AWS Foundations Benchmark / WinHood IaC Suite',
-    referenceStandard: 'CIS AWS Foundations',
-    license: 'MIT',
-    sanitizationScenario: 'NONE',
-    filesMap: {
+  defineBenchmarkCase(
+    'PB-IAC-TF-01-POS',
+    'Terraform Security Group open to 0.0.0.0/0 & unencrypted storage',
+    'IAC_TERRAFORM',
+    'CWE-284',
+    true,
+    {
       'infra/open.tf': [
         'resource "aws_security_group" "api" {',
         '  ingress { cidr_blocks = ["0.0.0.0/0"] }',
@@ -747,20 +726,19 @@ export const INDEPENDENT_PRECISION_BENCHMARK_CORPUS: PrecisionBenchmarkCase[] = 
         '}',
       ].join('\n'),
     },
-  }),
-  makeCase({
-    caseId: 'PB-IAC-TF-02-NEG',
-    title: 'Hardened Terraform VPC CIDR & encrypted RDS storage',
-    category: 'IAC_TERRAFORM',
-    cwe: 'CWE-284',
-    expectedVulnerable: false,
-    analyzerMode: 'NATIVE_SAST_IAC_SECRETS',
-    provenanceClass: 'INTERNAL_SYNTHETIC',
-    origin: 'CIS AWS Foundations Safe Baseline',
-    referenceStandard: 'CIS AWS Foundations Safe',
-    license: 'MIT',
-    sanitizationScenario: 'CORRECT_SANITIZER',
-    filesMap: {
+    {
+      expectedRuleIds: ['iac:TF-001', 'iac:TF-002'],
+      origin: 'CIS AWS Foundations Benchmark / WinHood IaC Suite',
+      referenceStandard: 'CIS AWS Foundations',
+    },
+  ),
+  defineBenchmarkCase(
+    'PB-IAC-TF-02-NEG',
+    'Hardened Terraform VPC CIDR & encrypted RDS storage',
+    'IAC_TERRAFORM',
+    'CWE-284',
+    false,
+    {
       'infra/hardened.tf': [
         'resource "aws_security_group" "api" {',
         '  ingress { cidr_blocks = ["10.42.0.0/16"] }',
@@ -770,23 +748,20 @@ export const INDEPENDENT_PRECISION_BENCHMARK_CORPUS: PrecisionBenchmarkCase[] = 
         '}',
       ].join('\n'),
     },
-  }),
+    {
+      origin: 'CIS AWS Foundations Safe Baseline',
+      referenceStandard: 'CIS AWS Foundations Safe',
+    },
+  ),
 
   // 12. IAC — CI/CD PIPELINES
-  makeCase({
-    caseId: 'PB-IAC-CICD-01-POS',
-    title: 'GitHub Actions workflow with write-all, unpinned tag and script injection',
-    category: 'IAC_CICD',
-    cwe: 'CWE-94',
-    expectedVulnerable: true,
-    expectedRuleIds: ['iac:GHA-001', 'iac:GHA-002'],
-    analyzerMode: 'NATIVE_SAST_IAC_SECRETS',
-    provenanceClass: 'INTERNAL_SYNTHETIC',
-    origin: 'OpenSSF Scorecard / WinHood CI/CD Suite',
-    referenceStandard: 'OpenSSF Scorecard (Token-Permissions & Pinned-Dependencies)',
-    license: 'MIT',
-    sanitizationScenario: 'NONE',
-    filesMap: {
+  defineBenchmarkCase(
+    'PB-IAC-CICD-01-POS',
+    'GitHub Actions workflow with write-all, unpinned tag and script injection',
+    'IAC_CICD',
+    'CWE-94',
+    true,
+    {
       '.github/workflows/insecure.yml': [
         'permissions: write-all',
         'jobs:',
@@ -796,20 +771,19 @@ export const INDEPENDENT_PRECISION_BENCHMARK_CORPUS: PrecisionBenchmarkCase[] = 
         '      - run: echo "${{ github.event.pull_request.title }}"',
       ].join('\n'),
     },
-  }),
-  makeCase({
-    caseId: 'PB-IAC-CICD-02-NEG',
-    title: 'Hardened GitHub Actions workflow (contents: read, SHA-pinned, env-bound)',
-    category: 'IAC_CICD',
-    cwe: 'CWE-94',
-    expectedVulnerable: false,
-    analyzerMode: 'NATIVE_SAST_IAC_SECRETS',
-    provenanceClass: 'INTERNAL_SYNTHETIC',
-    origin: 'OpenSSF Scorecard Safe Baseline',
-    referenceStandard: 'OpenSSF Scorecard Safe',
-    license: 'MIT',
-    sanitizationScenario: 'CORRECT_SANITIZER',
-    filesMap: {
+    {
+      expectedRuleIds: ['iac:GHA-001', 'iac:GHA-002'],
+      origin: 'OpenSSF Scorecard / WinHood CI/CD Suite',
+      referenceStandard: 'OpenSSF Scorecard (Token-Permissions & Pinned-Dependencies)',
+    },
+  ),
+  defineBenchmarkCase(
+    'PB-IAC-CICD-02-NEG',
+    'Hardened GitHub Actions workflow (contents: read, SHA-pinned, env-bound)',
+    'IAC_CICD',
+    'CWE-94',
+    false,
+    {
       '.github/workflows/hardened.yml': [
         'permissions:',
         '  contents: read',
@@ -822,22 +796,20 @@ export const INDEPENDENT_PRECISION_BENCHMARK_CORPUS: PrecisionBenchmarkCase[] = 
         '        run: printf "%s" "$PR_TITLE"',
       ].join('\n'),
     },
-  }),
+    {
+      origin: 'OpenSSF Scorecard Safe Baseline',
+      referenceStandard: 'OpenSSF Scorecard Safe',
+    },
+  ),
 
   // 13. MULTI-FILE PROJECTS (Clean vs Vulnerable)
-  makeCase({
-    caseId: 'PB-PROJ-01-CLEAN',
-    title: 'Clean multi-file project (zero vulnerabilities across code, deps & IaC)',
-    category: 'MULTI_FILE_PROJECT',
-    cwe: 'CWE-NONE',
-    expectedVulnerable: false,
-    analyzerMode: 'FULL_PIPELINE',
-    provenanceClass: 'INTERNAL_SYNTHETIC',
-    origin: 'WinHood Clean Project Control Suite',
-    referenceStandard: 'Zero-FP Multi-Layer Project Control',
-    license: 'MIT',
-    sanitizationScenario: 'CORRECT_SANITIZER',
-    filesMap: {
+  defineBenchmarkCase(
+    'PB-PROJ-01-CLEAN',
+    'Clean multi-file project (zero vulnerabilities across code, deps & IaC)',
+    'MULTI_FILE_PROJECT',
+    'CWE-NONE',
+    false,
+    {
       'src/service.ts': [
         'export function getUserById(id: string, db: { query: (q: string, p: unknown[]) => unknown }) {',
         '  const numId = parseInt(id, 10);',
@@ -851,21 +823,19 @@ export const INDEPENDENT_PRECISION_BENCHMARK_CORPUS: PrecisionBenchmarkCase[] = 
       }),
       Dockerfile: 'FROM node:22.21.1-bookworm-slim\nUSER 1001\nCMD ["node", "dist/index.js"]\n',
     },
-  }),
-  makeCase({
-    caseId: 'PB-PROJ-02-VULN',
-    title: 'Vulnerable multi-file project (cross-file SQLi + vulnerable dep + insecure Dockerfile)',
-    category: 'MULTI_FILE_PROJECT',
-    cwe: 'CWE-89',
-    expectedVulnerable: true,
-    expectedRuleIds: ['taint:S3649', 'CVE-2021-23337', 'iac:DOCKER-001'],
-    analyzerMode: 'FULL_PIPELINE',
-    provenanceClass: 'INTERNAL_SYNTHETIC',
-    origin: 'WinHood Multi-File Vulnerable Control Suite',
-    referenceStandard: 'Multi-Layer Project Detection Control',
-    license: 'MIT',
-    sanitizationScenario: 'NONE',
-    filesMap: {
+    {
+      analyzerMode: 'FULL_PIPELINE',
+      origin: 'WinHood Clean Project Control Suite',
+      referenceStandard: 'Zero-FP Multi-Layer Project Control',
+    },
+  ),
+  defineBenchmarkCase(
+    'PB-PROJ-02-VULN',
+    'Vulnerable multi-file project (cross-file SQLi + vulnerable dep + insecure Dockerfile)',
+    'MULTI_FILE_PROJECT',
+    'CWE-89',
+    true,
+    {
       'src/controller.ts': [
         'import { runLookup } from "./repo";',
         'export function handleSearch(userQuery: string, db: { query: (q: string) => unknown }) {',
@@ -884,7 +854,13 @@ export const INDEPENDENT_PRECISION_BENCHMARK_CORPUS: PrecisionBenchmarkCase[] = 
       }),
       Dockerfile: 'FROM node:latest\nCMD ["node", "dist/index.js"]\n',
     },
-  }),
+    {
+      expectedRuleIds: ['taint:S3649', 'CVE-2021-23337', 'iac:DOCKER-001'],
+      analyzerMode: 'FULL_PIPELINE',
+      origin: 'WinHood Multi-File Vulnerable Control Suite',
+      referenceStandard: 'Multi-Layer Project Detection Control',
+    },
+  ),
 ];
 
 function buildSoftwareFixture(item: PrecisionBenchmarkCase, ts: string): Software {
@@ -916,7 +892,7 @@ function buildSoftwareFixture(item: PrecisionBenchmarkCase, ts: string): Softwar
       totalSizeBytes: Object.values(item.filesMap).reduce((a, c) => a + Buffer.byteLength(c, 'utf8'), 0),
       languageBreakdown: { Mixed: Object.keys(item.filesMap).length },
       files: [],
-      isolatedStoragePath: '/tmp/winhood-precision-bench',
+      isolatedStoragePath: 'memory://winhood-precision-bench',
       verifiedIntegrity: true,
     },
     sourceFilesContent: item.filesMap,

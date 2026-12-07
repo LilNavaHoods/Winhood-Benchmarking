@@ -10,6 +10,7 @@ import { runCli, WINHOOD_CLI_VERSION } from '../../cli/winhood-cli';
 import { buildOpenApiSpec } from '../api/openApiSpec';
 import { PrDecorationAdapter } from '../integrations/ci/PrDecorationAdapter';
 import { createWinHoodApp } from '../../server';
+import { stripTrailingSlashes } from './cliEnrichment';
 
 
 test('WinHood CLI executes rules, analyze --deterministic, gate exit codes (0/1/3), and sbom', async () => {
@@ -1256,5 +1257,17 @@ test('WH-AUD-003 & WH-AUD-004: Modularized domain routers (src/server/routes/*) 
   }
 });
 
+test('stripTrailingSlashes strips trailing slashes in O(n) linear time without regex backtracking', () => {
+  assert.equal(stripTrailingSlashes(''), '');
+  assert.equal(stripTrailingSlashes('/'), '');
+  assert.equal(stripTrailingSlashes('////'), '');
+  assert.equal(stripTrailingSlashes('/api/cli/ingest-run///'), '/api/cli/ingest-run');
+  assert.equal(stripTrailingSlashes('/worker/execute'), '/worker/execute');
 
-
+  const adversarial = `/api/prefix/${'/'.repeat(100_000)}`;
+  const startedAt = Date.now();
+  const stripped = stripTrailingSlashes(adversarial);
+  const elapsedMs = Date.now() - startedAt;
+  assert.equal(stripped, '/api/prefix');
+  assert.ok(elapsedMs < 50, `Expected linear O(n) execution (< 50ms), took ${elapsedMs}ms`);
+});

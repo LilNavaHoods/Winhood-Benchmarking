@@ -1,9 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { auditDockerProductionConfig } from './DockerProductionAudit';
+import { KeyManagementService, isWeakOrPlaceholderSecret } from './KeyManagementService';
+import { createScannerWorkerApp } from '../worker/scannerWorkerServer';
 
 test('auditDockerProductionConfig approves real repository Docker production manifests (11/11 controls)', () => {
   const report = auditDockerProductionConfig(process.cwd());
@@ -101,17 +104,13 @@ test('auditDockerProductionConfig flags insecure Dockerfiles, compose exposures,
     assert.equal(report.failedControls, 11);
 
     const byId = new Map(report.controls.map((c) => [c.controlId, c]));
-    assert.equal(byId.get('DOCKER-SEC-01')?.status, 'FAILED');
-    assert.equal(byId.get('DOCKER-SEC-02')?.status, 'FAILED');
-    assert.equal(byId.get('DOCKER-SEC-03')?.status, 'FAILED');
-    assert.equal(byId.get('DOCKER-SEC-04')?.status, 'FAILED');
-    assert.equal(byId.get('DOCKER-SEC-05')?.status, 'FAILED');
-    assert.equal(byId.get('DOCKER-SEC-06')?.status, 'FAILED');
-    assert.equal(byId.get('DOCKER-SEC-07')?.status, 'FAILED');
-    assert.equal(byId.get('DOCKER-SEC-08')?.status, 'FAILED');
-    assert.equal(byId.get('DOCKER-SEC-09')?.status, 'FAILED');
-    assert.equal(byId.get('DOCKER-SEC-10')?.status, 'FAILED');
-    assert.equal(byId.get('DOCKER-SEC-11')?.status, 'FAILED');
+    for (const id of [
+      'DOCKER-SEC-01', 'DOCKER-SEC-02', 'DOCKER-SEC-03', 'DOCKER-SEC-04',
+      'DOCKER-SEC-05', 'DOCKER-SEC-06', 'DOCKER-SEC-07', 'DOCKER-SEC-08',
+      'DOCKER-SEC-09', 'DOCKER-SEC-10', 'DOCKER-SEC-11',
+    ]) {
+      assert.equal(byId.get(id)?.status, 'FAILED', `Expected ${id} to fail on insecure fixture`);
+    }
   } finally {
     fs.rmSync(insecureDir, { recursive: true, force: true });
   }
@@ -138,4 +137,87 @@ test('auditDockerProductionConfig flags compose missing ports and missing worker
   } finally {
     fs.rmSync(partialDir, { recursive: true, force: true });
   }
+});
+
+test('auditDockerProductionConfig executes in O(n) linear time on large adversarial padding inputs (anti-ReDoS)', () => {
+  const redosDir = fs.mkdtempSync(path.join(os.tmpdir(), 'winhood-docker-redos-'));
+  try {
+    const padSpaces = ' '.repeat(12000);
+    fs.writeFileSync(
+      path.join(redosDir, 'Dockerfile'),
+      `${padSpaces}FROM node:22.21.1-bookworm-slim\nRUN chmod${padSpaces}700${padSpaces}/tmp/winhood-workspaces\n${padSpaces}USER winhood\n${padSpaces}HEALTHCHECK CMD true /api/health\n`,
+      'utf8',
+    );
+    fs.writeFileSync(
+      path.join(redosDir, 'Dockerfile.scanner-worker'),
+      `${padSpaces}FROM node:22.21.1-bookworm-slim\n${padSpaces}USER winhood\n`,
+      'utf8',
+    );
+    fs.writeFileSync(
+      path.join(redosDir, 'docker-compose.yml'),
+      `services:\n  winhood:\n    ports:\n      - "${' '.repeat(4000)}127.0.0.1:3000:3000"\nnetworks:\n  winhood_scanner_internal:\n${'    key: val\n'.repeat(500)}    internal: true\n`,
+      'utf8',
+    );
+    fs.writeFileSync(path.join(redosDir, '.env.docker.example'), 'NODE_ENV=production\n', 'utf8');
+
+    const startedAt = Date.now();
+    const report = auditDockerProductionConfig(redosDir);
+    const elapsedMs = Date.now() - startedAt;
+
+    assert.equal(report.totalControls, 11);
+    assert.ok(elapsedMs < 250, `Expected linear-time O(n) audit (< 250ms), took ${elapsedMs}ms`);
+  } finally {
+    fs.rmSync(redosDir, { recursive: true, force: true });
+  }
+});
+
+test('fail-closed secret validation rejects .env.docker.example placeholders in KMS and scanner worker', () => {
+  const examplePlaceholder = 'replace-with-64-hex-chars-generated-by-docker-up-script-00000000';
+  const lowEntropySecret = '0'.repeat(64);
+  const strongSecret = crypto.randomBytes(32).toString('hex');
+
+  assert.equal(isWeakOrPlaceholderSecret(examplePlaceholder), true);
+  assert.equal(isWeakOrPlaceholderSecret(lowEntropySecret), true);
+  assert.equal(isWeakOrPlaceholderSecret('changeme-production-secret'), true);
+  assert.equal(isWeakOrPlaceholderSecret(''), true);
+  assert.equal(isWeakOrPlaceholderSecret(strongSecret), false);
+  assert.equal(KeyManagementService.isWeakOrPlaceholderSecret(examplePlaceholder), true);
+
+  // 1. KeyManagementService must reject copied .env.docker.example master secret fail-closed
+  const prevMaster = process.env.WINHOOD_KEYSTORE_MASTER_SECRET;
+  const prevLegacy = process.env.WINHOOD_MASTER_KEY_SECRET;
+  try {
+    process.env.WINHOOD_KEYSTORE_MASTER_SECRET = examplePlaceholder;
+    assert.throws(
+      () => KeyManagementService.assertSecretDomainSeparation(),
+      /KEYSTORE_WEAK_OR_PLACEHOLDER_SECRET/,
+    );
+
+    delete process.env.WINHOOD_KEYSTORE_MASTER_SECRET;
+    process.env.WINHOOD_MASTER_KEY_SECRET = lowEntropySecret;
+    assert.throws(
+      () => KeyManagementService.assertSecretDomainSeparation(),
+      /KEYSTORE_WEAK_OR_PLACEHOLDER_SECRET/,
+    );
+
+    delete process.env.WINHOOD_MASTER_KEY_SECRET;
+    process.env.WINHOOD_KEYSTORE_MASTER_SECRET = strongSecret;
+    assert.doesNotThrow(() => KeyManagementService.assertSecretDomainSeparation());
+  } finally {
+    if (prevMaster === undefined) delete process.env.WINHOOD_KEYSTORE_MASTER_SECRET;
+    else process.env.WINHOOD_KEYSTORE_MASTER_SECRET = prevMaster;
+    if (prevLegacy === undefined) delete process.env.WINHOOD_MASTER_KEY_SECRET;
+    else process.env.WINHOOD_MASTER_KEY_SECRET = prevLegacy;
+  }
+
+  // 2. Scanner worker must reject copied .env.docker.example worker token fail-closed
+  assert.throws(
+    () => createScannerWorkerApp({ workerToken: examplePlaceholder }),
+    /SCANNER_WORKER_WEAK_OR_PLACEHOLDER_TOKEN/,
+  );
+  assert.throws(
+    () => createScannerWorkerApp({ workerToken: lowEntropySecret }),
+    /SCANNER_WORKER_WEAK_OR_PLACEHOLDER_TOKEN/,
+  );
+  assert.doesNotThrow(() => createScannerWorkerApp({ workerToken: strongSecret }));
 });

@@ -569,6 +569,14 @@ function buildWorkerDispatchOutcomeFromResponse(
   };
 }
 
+export function stripTrailingSlashes(pathname: string): string {
+  let end = pathname.length;
+  while (end > 0 && pathname.charCodeAt(end - 1) === 47) {
+    end -= 1;
+  }
+  return pathname.slice(0, end);
+}
+
 export async function dispatchToScannerWorker(params: {
   workerUrl: string;
   workerToken?: string;
@@ -579,7 +587,7 @@ export async function dispatchToScannerWorker(params: {
   collectedAt?: string;
 }): Promise<CliWorkerDispatchOutcome> {
   const parsedUrl = assertHttpUrl(params.workerUrl, '--worker-url');
-  const trimmedPath = parsedUrl.pathname.replace(/\/+$/, '');
+  const trimmedPath = stripTrailingSlashes(parsedUrl.pathname);
   const isDirectEndpoint =
     trimmedPath.endsWith('/worker/execute') || trimmedPath.endsWith('/api/scanner-worker/analyze');
 
@@ -676,7 +684,7 @@ export async function pushCliRunToDashboard(params: {
   payload: Record<string, unknown>;
 }): Promise<CliPushResult> {
   const parsedUrl = assertHttpUrl(params.pushUrl, '--push-url');
-  const trimmedPath = parsedUrl.pathname.replace(/\/+$/, '');
+  const trimmedPath = stripTrailingSlashes(parsedUrl.pathname);
   const endpoint = trimmedPath.endsWith('/api/cli/ingest-run')
     ? parsedUrl.toString()
     : `${parsedUrl.origin}${trimmedPath}/api/cli/ingest-run`;

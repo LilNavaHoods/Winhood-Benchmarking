@@ -1,8 +1,8 @@
 # WinHood External Validation & Reproducibility Report (v4.4.0)
 
-- **Generated At:** 2026-12-07T14:44:00.707Z
+- **Generated At:** 2026-12-07T17:20:59.954Z
 - **Commit / Workspace SHA-256:** `f6870c2aaf7faeada5614edee52352b10f8d9c126c4f65c04cf95e2ff5729a75`
-- **Report SHA-256:** `fa319ebf794e8b4f86fdfa98e2508ca04f65e475ea6b46f303029ad6d47093e4`
+- **Report SHA-256:** `43e61dafc72952c36638d8fa7583c9f7fb3d08bffe67cafe6548e234d1a825e3`
 - **Environment:** linux 4.19.0-gvisor (x64) | Node v22.23.5 | 4 CPUs | 12288 MB RAM
 - **Project / Rule Catalog:** WinHood Benchmarking Precision Corpus + Production Manifests (29 files) | Catalog v4.4.1 (36 rules)
 
@@ -74,7 +74,7 @@
 ## 7. SHA-256 Evidence Digests
 
 - `ruleCatalog`: `bc6e218e73de281af04e58b937f7672981e7d7b3298679d01fb803455a9e063f`
-- `precisionBenchmarkReport`: `c27a8b78ebdfeabb9c9c231a35ebab878906b8d7f1ad2a53092413245943d84e`
-- `sonarParityReport`: `bb75c03d32f41cc39745fb3ae50e03581d897e5dc1b96d257111e2ffdd1958c8`
-- `dockerProductionAudit`: `65d295039743f9037c188fbbaea1b6438559fbf0eed299dacde5bef21dc065b8`
+- `precisionBenchmarkReport`: `a0a8de816d360d84f702022f844b1fe1c8cff94f3edeefd965af3c9a8fbdb917`
+- `sonarParityReport`: `26703e54974136d707d764f256a16310631611b988836f84459d38dea6a344b3`
+- `dockerProductionAudit`: `4a0ef7b8f50276968d133b3bd9afea04552d2e38458edb28e251bcb27116a8d4`
 

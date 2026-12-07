@@ -154,6 +154,181 @@ function buildControl(
   };
 }
 
+function splitLines(content: string): string[] {
+  return content.replaceAll('\r\n', '\n').split('\n');
+}
+
+function stripSurroundingQuotes(raw: string): string {
+  const trimmed = raw.trim();
+  if (
+    trimmed.length >= 2 &&
+    ((trimmed.startsWith('"') && trimmed.endsWith('"')) || (trimmed.startsWith("'") && trimmed.endsWith("'")))
+  ) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
+function splitWhitespaceTokens(line: string): string[] {
+  const tokens: string[] = [];
+  let current = '';
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i]!;
+    if (ch === ' ' || ch === '\t') {
+      if (current.length > 0) {
+        tokens.push(current);
+        current = '';
+      }
+    } else {
+      current += ch;
+    }
+  }
+  if (current.length > 0) {
+    tokens.push(current);
+  }
+  return tokens;
+}
+
+function isDigitsOnly(value: string): boolean {
+  if (value.length === 0) return false;
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code < 48 || code > 57) return false;
+  }
+  return true;
+}
+
+function isDecimalNumber(value: string): boolean {
+  if (value.length === 0) return false;
+  let seenDigit = false;
+  let seenDot = false;
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code >= 48 && code <= 57) {
+      seenDigit = true;
+    } else if (code === 46 && !seenDot) {
+      seenDot = true;
+    } else {
+      return false;
+    }
+  }
+  return seenDigit;
+}
+
+function isHexChar(code: number): boolean {
+  return (code >= 48 && code <= 57) || (code >= 65 && code <= 70) || (code >= 97 && code <= 102);
+}
+
+function isHexTokenOfMinLen(rawValue: string, minLen: number): boolean {
+  const clean = stripSurroundingQuotes(rawValue);
+  if (clean.length < minLen) return false;
+  for (let i = 0; i < clean.length; i += 1) {
+    if (!isHexChar(clean.charCodeAt(i))) return false;
+  }
+  return true;
+}
+
+function isYamlKeyValue(line: string, expectedKey: string, expectedValue?: string): boolean {
+  const trimmed = line.trim();
+  if (!trimmed || trimmed.startsWith('#')) return false;
+  const colonIdx = trimmed.indexOf(':');
+  if (colonIdx <= 0) return false;
+  const key = trimmed.slice(0, colonIdx).trim();
+  if (key !== expectedKey) return false;
+  const value = stripSurroundingQuotes(trimmed.slice(colonIdx + 1));
+  if (expectedValue !== undefined) {
+    return value === expectedValue;
+  }
+  return value.length > 0;
+}
+
+function getYamlKeyValue(line: string, expectedKey: string): string | null {
+  const trimmed = line.trim();
+  if (!trimmed || trimmed.startsWith('#')) return null;
+  const colonIdx = trimmed.indexOf(':');
+  if (colonIdx <= 0) return null;
+  const key = trimmed.slice(0, colonIdx).trim();
+  if (key !== expectedKey) return null;
+  return stripSurroundingQuotes(trimmed.slice(colonIdx + 1));
+}
+
+function leadingSpacesCount(line: string): number {
+  let count = 0;
+  while (count < line.length && line[count] === ' ') {
+    count += 1;
+  }
+  return count;
+}
+
+function extractComposeIndentedSection(compose: string, sectionKey: string): string[] {
+  const lines = splitLines(compose);
+  const header = `  ${sectionKey}:`;
+  const collected: string[] = [];
+  let active = false;
+
+  for (const line of lines) {
+    if (!active) {
+      if (line === header || line.startsWith(`${header} `)) {
+        active = true;
+      }
+      continue;
+    }
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) {
+      continue;
+    }
+    const indent = leadingSpacesCount(line);
+    if (indent <= 2 && trimmed.includes(':')) {
+      break;
+    }
+    collected.push(line);
+  }
+  return collected;
+}
+
+function hasFlagWithValue(content: string, flag: string, expectedValue: string): boolean {
+  for (const line of splitLines(content)) {
+    const tokens = splitWhitespaceTokens(line);
+    for (let i = 0; i < tokens.length - 1; i += 1) {
+      if (tokens[i] === flag && tokens[i + 1] === expectedValue) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function extractListItemValue(line: string): string | null {
+  const trimmed = line.trim();
+  if (!trimmed.startsWith('-')) return null;
+  const rest = trimmed.slice(1).trim();
+  if (!rest) return null;
+  return stripSurroundingQuotes(rest);
+}
+
+function isPortMappingCandidate(entry: string): boolean {
+  if (entry.startsWith('/') || entry.includes(':/') || entry.includes(':ro') || entry.includes(':rw')) {
+    return false;
+  }
+  const lastColon = entry.lastIndexOf(':');
+  if (lastColon <= 0 || lastColon === entry.length - 1) {
+    return false;
+  }
+  return isDigitsOnly(entry.slice(lastColon + 1));
+}
+
+function countOccurrences(text: string, needle: string): number {
+  let count = 0;
+  let offset = 0;
+  while (true) {
+    const idx = text.indexOf(needle, offset);
+    if (idx === -1) break;
+    count += 1;
+    offset = idx + needle.length;
+  }
+  return count;
+}
+
 function checkNonRootExecution(manifests: LoadedManifests): DockerSecurityControlResult {
   const evidence: string[] = [];
   const findings: string[] = [];
@@ -167,9 +342,14 @@ function checkNonRootExecution(manifests: LoadedManifests): DockerSecurityContro
       findings.push(`${item.name} ausente.`);
       continue;
     }
-    const userMatches = Array.from(item.content.matchAll(/^\s*USER\s+(\S+)/gm)).map((m) => m[1]);
-    const lastUser = userMatches[userMatches.length - 1];
-    const hasUid1001 = /--uid\s+1001/.test(item.content) && /--gid\s+1001/.test(item.content);
+    let lastUser: string | undefined;
+    for (const line of splitLines(item.content)) {
+      const tokens = splitWhitespaceTokens(line);
+      if (tokens.length >= 2 && tokens[0] === 'USER') {
+        lastUser = tokens[1];
+      }
+    }
+    const hasUid1001 = hasFlagWithValue(item.content, '--uid', '1001') && hasFlagWithValue(item.content, '--gid', '1001');
     if (!lastUser || lastUser === 'root' || lastUser === '0') {
       findings.push(`${item.name} não termina com USER não-root (último USER=${lastUser ?? 'ausente'}).`);
     } else {
@@ -205,10 +385,9 @@ function checkNoDockerSocketMount(manifests: LoadedManifests): DockerSecurityCon
       findings.push(`${src.name} ausente para auditoria de docker.sock.`);
       continue;
     }
-    const nonCommentLines = src.content
-      .split(/\r?\n/)
-      .filter((line) => !line.trim().startsWith('#'));
-    const hasSockMount = nonCommentLines.some((line) => /docker\.sock/i.test(line));
+    const hasSockMount = splitLines(src.content)
+      .filter((line) => !line.trim().startsWith('#'))
+      .some((line) => line.toLowerCase().includes('docker.sock'));
     if (hasSockMount) {
       findings.push(`${src.name} referencia/monta docker.sock fora de comentários.`);
     } else {
@@ -233,11 +412,13 @@ function checkLoopbackOnlyPorts(manifests: LoadedManifests): DockerSecurityContr
     return buildControl('DOCKER-SEC-03', 'Exposição de portas restrita a 127.0.0.1', 'CRITICAL', evidence, findings);
   }
 
-  const portMappings = Array.from(
-    manifests.compose.matchAll(/^\s*-\s*["']?([^"'\n]+:\d+)["']?\s*$/gm),
-  )
-    .map((m) => m[1].trim())
-    .filter((entry) => !entry.startsWith('/') && !entry.includes(':/') && !entry.includes(':ro') && !entry.includes(':rw'));
+  const portMappings: string[] = [];
+  for (const line of splitLines(manifests.compose)) {
+    const item = extractListItemValue(line);
+    if (item && isPortMappingCandidate(item)) {
+      portMappings.push(item);
+    }
+  }
 
   if (portMappings.length === 0) {
     findings.push('Nenhum mapeamento de porta encontrado em docker-compose.yml.');
@@ -268,23 +449,24 @@ function checkWorkerNetworkIsolation(manifests: LoadedManifests): DockerSecurity
     return buildControl('DOCKER-SEC-04', 'Rede interna isolada para scanner-worker', 'CRITICAL', evidence, findings);
   }
 
-  const hasInternalNetwork = /winhood_scanner_internal:\s*\n(?:\s+\w+:\s+\S+\n)*?\s+internal:\s*true/.test(manifests.compose);
+  const internalNetLines = extractComposeIndentedSection(manifests.compose, 'winhood_scanner_internal');
+  const hasInternalNetwork = internalNetLines.some((line) => isYamlKeyValue(line, 'internal', 'true'));
   if (hasInternalNetwork) {
     evidence.push('rede winhood_scanner_internal configurada com internal: true');
   } else {
     findings.push('Rede winhood_scanner_internal sem internal: true.');
   }
 
-  const workerSection = manifests.compose.split(/^\s{2}winhood-scanner-worker:/m)[1]?.split(/^\s{2}[a-z0-9_-]+:/m)[0] ?? '';
-  if (!workerSection) {
+  const workerLines = extractComposeIndentedSection(manifests.compose, 'winhood-scanner-worker');
+  if (workerLines.length === 0) {
     findings.push('Serviço winhood-scanner-worker não encontrado em docker-compose.yml.');
   } else {
-    if (/^\s+ports:/m.test(workerSection)) {
+    if (workerLines.some((line) => line.trim().startsWith('ports:'))) {
       findings.push('winhood-scanner-worker não deve expor portas ao host.');
     } else {
       evidence.push('winhood-scanner-worker sem publicação de portas no host');
     }
-    if (/winhood_public/.test(workerSection)) {
+    if (workerLines.some((line) => line.includes('winhood_public'))) {
       findings.push('winhood-scanner-worker conectado indevidamente à rede pública.');
     } else {
       evidence.push('winhood-scanner-worker restrito à rede interna');
@@ -308,16 +490,20 @@ function checkReadOnlyAndTmpfs(manifests: LoadedManifests): DockerSecurityContro
     return buildControl('DOCKER-SEC-05', 'Filesystem read-only no worker e tmpfs endurecido', 'HIGH', evidence, findings);
   }
 
-  const workerSection = manifests.compose.split(/^\s{2}winhood-scanner-worker:/m)[1]?.split(/^\s{2}[a-z0-9_-]+:/m)[0] ?? '';
-  if (/^\s+read_only:\s*true/m.test(workerSection)) {
+  const workerLines = extractComposeIndentedSection(manifests.compose, 'winhood-scanner-worker');
+  if (workerLines.some((line) => isYamlKeyValue(line, 'read_only', 'true'))) {
     evidence.push('winhood-scanner-worker com read_only: true');
   } else {
     findings.push('winhood-scanner-worker sem read_only: true.');
   }
 
-  const tmpfsEntries = Array.from(manifests.compose.matchAll(/^\s*-\s*(\/[^:\s]+:[^\n]+)$/gm))
-    .map((m) => m[1])
-    .filter((entry) => entry.includes('noexec') || entry.includes('size='));
+  const tmpfsEntries: string[] = [];
+  for (const line of splitLines(manifests.compose)) {
+    const entry = extractListItemValue(line);
+    if (entry && entry.startsWith('/') && entry.includes(':') && (entry.includes('noexec') || entry.includes('size='))) {
+      tmpfsEntries.push(entry);
+    }
+  }
 
   if (tmpfsEntries.length < 2) {
     findings.push('Montagens tmpfs endurecidas insuficientes (esperado app + worker).');
@@ -348,19 +534,30 @@ function checkCapabilitiesAndNoNewPrivs(manifests: LoadedManifests): DockerSecur
     return buildControl('DOCKER-SEC-06', 'cap_drop ALL e no-new-privileges', 'CRITICAL', evidence, findings);
   }
 
-  const capDropMatches = manifests.compose.match(/cap_drop:\s*\n\s*-\s*ALL/g) ?? [];
-  const noNewPrivsMatches = manifests.compose.match(/no-new-privileges:true/g) ?? [];
+  const lines = splitLines(manifests.compose);
+  let capDropCount = 0;
+  let noNewPrivsCount = 0;
 
-  if (capDropMatches.length >= 2) {
-    evidence.push(`cap_drop: [ALL] aplicado em ${capDropMatches.length} serviços core`);
-  } else {
-    findings.push(`cap_drop: [ALL] encontrado em apenas ${capDropMatches.length} serviço(s) (esperado >= 2).`);
+  for (let i = 0; i < lines.length; i += 1) {
+    const trimmed = lines[i]!.trim();
+    if (trimmed === 'cap_drop:' && i + 1 < lines.length && extractListItemValue(lines[i + 1]!) === 'ALL') {
+      capDropCount += 1;
+    }
+    if (trimmed.includes('no-new-privileges:true')) {
+      noNewPrivsCount += 1;
+    }
   }
 
-  if (noNewPrivsMatches.length >= 2) {
-    evidence.push(`no-new-privileges:true aplicado em ${noNewPrivsMatches.length} serviços`);
+  if (capDropCount >= 2) {
+    evidence.push(`cap_drop: [ALL] aplicado em ${capDropCount} serviços core`);
   } else {
-    findings.push(`no-new-privileges:true encontrado em apenas ${noNewPrivsMatches.length} serviço(s).`);
+    findings.push(`cap_drop: [ALL] encontrado em apenas ${capDropCount} serviço(s) (esperado >= 2).`);
+  }
+
+  if (noNewPrivsCount >= 2) {
+    evidence.push(`no-new-privileges:true aplicado em ${noNewPrivsCount} serviços`);
+  } else {
+    findings.push(`no-new-privileges:true encontrado em apenas ${noNewPrivsCount} serviço(s).`);
   }
 
   return buildControl(
@@ -380,24 +577,36 @@ function checkResourceLimits(manifests: LoadedManifests): DockerSecurityControlR
     return buildControl('DOCKER-SEC-07', 'Limites de memória, PIDs e CPU', 'HIGH', evidence, findings);
   }
 
-  const memLimits = manifests.compose.match(/^\s+mem_limit:\s*\S+/gm) ?? [];
-  const pidsLimits = manifests.compose.match(/^\s+pids_limit:\s*\d+/gm) ?? [];
-  const cpuLimits = manifests.compose.match(/^\s+cpus:\s*["']?[\d.]+["']?/gm) ?? [];
+  let memCount = 0;
+  let pidsCount = 0;
+  let cpuCount = 0;
 
-  if (memLimits.length >= 2) {
-    evidence.push(`mem_limit definido (${memLimits.length} serviços)`);
+  for (const line of splitLines(manifests.compose)) {
+    if (leadingSpacesCount(line) === 0) continue;
+    const memVal = getYamlKeyValue(line, 'mem_limit');
+    if (memVal) memCount += 1;
+
+    const pidsVal = getYamlKeyValue(line, 'pids_limit');
+    if (pidsVal && isDigitsOnly(pidsVal)) pidsCount += 1;
+
+    const cpuVal = getYamlKeyValue(line, 'cpus');
+    if (cpuVal && isDecimalNumber(cpuVal)) cpuCount += 1;
+  }
+
+  if (memCount >= 2) {
+    evidence.push(`mem_limit definido (${memCount} serviços)`);
   } else {
     findings.push('mem_limit ausente nos serviços principais.');
   }
 
-  if (pidsLimits.length >= 2) {
-    evidence.push(`pids_limit definido (${pidsLimits.length} serviços)`);
+  if (pidsCount >= 2) {
+    evidence.push(`pids_limit definido (${pidsCount} serviços)`);
   } else {
     findings.push('pids_limit ausente nos serviços principais.');
   }
 
-  if (cpuLimits.length >= 1) {
-    evidence.push(`cpus definido (${cpuLimits.length} serviço(s))`);
+  if (cpuCount >= 1) {
+    evidence.push(`cpus definido (${cpuCount} serviço(s))`);
   } else {
     findings.push('Limite de cpus ausente no scanner-worker.');
   }
@@ -409,6 +618,17 @@ function checkResourceLimits(manifests: LoadedManifests): DockerSecurityControlR
     evidence,
     findings,
   );
+}
+
+function lineHasChmod700Workspace(line: string): boolean {
+  if (!line.includes('/tmp/winhood-workspaces')) return false;
+  const tokens = splitWhitespaceTokens(line);
+  for (let i = 0; i < tokens.length - 1; i += 1) {
+    if (tokens[i] === 'chmod' && tokens[i + 1] === '700') {
+      return tokens.slice(i + 2).some((token) => token.includes('/tmp/winhood-workspaces'));
+    }
+  }
+  return false;
 }
 
 function checkTempWorkspaceIsolation(manifests: LoadedManifests): DockerSecurityControlResult {
@@ -424,12 +644,12 @@ function checkTempWorkspaceIsolation(manifests: LoadedManifests): DockerSecurity
       findings.push(`${item.name} ausente.`);
       continue;
     }
-    if (/WINHOOD_TEMP_WORKSPACE_DIR=\/tmp\/winhood-workspaces/.test(item.content)) {
+    if (item.content.includes('WINHOOD_TEMP_WORKSPACE_DIR=/tmp/winhood-workspaces')) {
       evidence.push(`${item.name}: WINHOOD_TEMP_WORKSPACE_DIR configurado`);
     } else {
       findings.push(`${item.name}: WINHOOD_TEMP_WORKSPACE_DIR não configurado.`);
     }
-    if (/chmod\s+700\s+[^\n]*\/tmp\/winhood-workspaces/.test(item.content)) {
+    if (splitLines(item.content).some((line) => lineHasChmod700Workspace(line))) {
       evidence.push(`${item.name}: permissão restritiva chmod 700 em /tmp/winhood-workspaces`);
     } else {
       findings.push(`${item.name}: permissão chmod 700 ausente para /tmp/winhood-workspaces.`);
@@ -445,6 +665,16 @@ function checkTempWorkspaceIsolation(manifests: LoadedManifests): DockerSecurity
   );
 }
 
+function extractDockerfileFromImage(line: string): string | null {
+  const tokens = splitWhitespaceTokens(line);
+  if (tokens.length < 2 || tokens[0]!.toUpperCase() !== 'FROM') return null;
+  let idx = 1;
+  while (idx < tokens.length && tokens[idx]!.startsWith('--')) {
+    idx += 1;
+  }
+  return tokens[idx] ?? null;
+}
+
 function checkPinnedImagesAndBinaryChecksums(manifests: LoadedManifests): DockerSecurityControlResult {
   const evidence: string[] = [];
   const findings: string[] = [];
@@ -458,12 +688,16 @@ function checkPinnedImagesAndBinaryChecksums(manifests: LoadedManifests): Docker
       findings.push(`${item.name} ausente.`);
       continue;
     }
-    const fromLines = Array.from(item.content.matchAll(/^\s*FROM\s+(\S+)/gm)).map((m) => m[1]);
+    const fromLines: string[] = [];
+    for (const line of splitLines(item.content)) {
+      const img = extractDockerfileFromImage(line);
+      if (img) fromLines.push(img);
+    }
     if (fromLines.length === 0) {
       findings.push(`${item.name}: nenhuma instrução FROM encontrada.`);
     }
     for (const img of fromLines) {
-      if (/:latest$/i.test(img) || !img.includes(':')) {
+      if (img.toLowerCase().endsWith(':latest') || !img.includes(':')) {
         findings.push(`${item.name}: imagem base mutável sem tag fixada (${img}).`);
       } else {
         evidence.push(`${item.name}: FROM ${img}`);
@@ -472,15 +706,15 @@ function checkPinnedImagesAndBinaryChecksums(manifests: LoadedManifests): Docker
   }
 
   if (manifests.workerDockerfile) {
-    const shaChecks = manifests.workerDockerfile.match(/sha256sum\s+-c/g) ?? [];
-    const tlsChecks = manifests.workerDockerfile.match(/--proto\s+'=https'\s+--tlsv1\.2/g) ?? [];
-    if (shaChecks.length >= 4) {
-      evidence.push(`Dockerfile.scanner-worker: ${shaChecks.length} verificações sha256sum -c de binários externos`);
+    const shaChecks = countOccurrences(manifests.workerDockerfile, 'sha256sum -c');
+    const tlsChecks = countOccurrences(manifests.workerDockerfile, "--proto '=https' --tlsv1.2");
+    if (shaChecks >= 4) {
+      evidence.push(`Dockerfile.scanner-worker: ${shaChecks} verificações sha256sum -c de binários externos`);
     } else {
-      findings.push(`Dockerfile.scanner-worker possui apenas ${shaChecks.length} verificação(ões) sha256sum -c (esperado >= 4).`);
+      findings.push(`Dockerfile.scanner-worker possui apenas ${shaChecks} verificação(ões) sha256sum -c (esperado >= 4).`);
     }
-    if (tlsChecks.length >= 4) {
-      evidence.push(`Dockerfile.scanner-worker: ${tlsChecks.length} downloads com HTTPS/TLS 1.2 obrigatório`);
+    if (tlsChecks >= 4) {
+      evidence.push(`Dockerfile.scanner-worker: ${tlsChecks} downloads com HTTPS/TLS 1.2 obrigatório`);
     } else {
       findings.push('Dockerfile.scanner-worker sem reforço --proto "=https" --tlsv1.2 em todos os downloads.');
     }
@@ -502,20 +736,49 @@ function checkSecretsProtection(manifests: LoadedManifests): DockerSecurityContr
   if (!manifests.envExample) {
     findings.push('.env.docker.example ausente.');
   } else {
-    const hasKeystorePlaceholder = /WINHOOD_KEYSTORE_MASTER_SECRET=replace-with/i.test(manifests.envExample);
-    const hasWorkerPlaceholder = /WINHOOD_SCANNER_WORKER_TOKEN=replace-with/i.test(manifests.envExample);
+    let hasKeystorePlaceholder = false;
+    let hasWorkerPlaceholder = false;
+    let hasRealHexSecret = false;
+
+    for (const line of splitLines(manifests.envExample)) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('#')) continue;
+      const eqIdx = trimmed.indexOf('=');
+      if (eqIdx <= 0) continue;
+      const key = trimmed.slice(0, eqIdx).trim();
+      const val = trimmed.slice(eqIdx + 1).trim();
+      if (key === 'WINHOOD_KEYSTORE_MASTER_SECRET' && val.toLowerCase().startsWith('replace-with')) {
+        hasKeystorePlaceholder = true;
+      }
+      if (key === 'WINHOOD_SCANNER_WORKER_TOKEN' && val.toLowerCase().startsWith('replace-with')) {
+        hasWorkerPlaceholder = true;
+      }
+      if (
+        (key === 'WINHOOD_KEYSTORE_MASTER_SECRET' || key === 'WINHOOD_SCANNER_WORKER_TOKEN') &&
+        val.length === 64 &&
+        isHexTokenOfMinLen(val, 64)
+      ) {
+        hasRealHexSecret = true;
+      }
+    }
+
     if (hasKeystorePlaceholder && hasWorkerPlaceholder) {
       evidence.push('.env.docker.example contém apenas placeholders (sem segredos reais)');
     } else {
       findings.push('.env.docker.example não utiliza placeholders explícitos para segredos obrigatórios.');
     }
-    if (/WINHOOD_(?:KEYSTORE_MASTER_SECRET|SCANNER_WORKER_TOKEN)=[0-9a-f]{64}\b/i.test(manifests.envExample)) {
+    if (hasRealHexSecret) {
       findings.push('.env.docker.example contém possível segredo hexadecimal real de 64 caracteres.');
     }
   }
 
   if (manifests.compose) {
-    if (/WINHOOD_(?:KEYSTORE_MASTER_SECRET|SCANNER_WORKER_TOKEN)\s*:\s*["']?[0-9a-f]{32,}/i.test(manifests.compose)) {
+    const hasEmbeddedSecret = splitLines(manifests.compose).some((line) => {
+      const k1 = getYamlKeyValue(line, 'WINHOOD_KEYSTORE_MASTER_SECRET');
+      const k2 = getYamlKeyValue(line, 'WINHOOD_SCANNER_WORKER_TOKEN');
+      return (k1 !== null && isHexTokenOfMinLen(k1, 32)) || (k2 !== null && isHexTokenOfMinLen(k2, 32));
+    });
+    if (hasEmbeddedSecret) {
       findings.push('docker-compose.yml contém segredo embutido no bloco environment.');
     } else {
       evidence.push('docker-compose.yml não embute segredos no environment (usa env_file .env.docker)');
@@ -544,14 +807,21 @@ function checkHealthchecksConfigured(manifests: LoadedManifests): DockerSecurity
       findings.push(`${item.name} ausente.`);
       continue;
     }
-    if (/^\s*HEALTHCHECK\b/m.test(item.content) && item.content.includes(item.endpoint)) {
+    const hasHealthcheck = splitLines(item.content).some((line) => {
+      const tokens = splitWhitespaceTokens(line);
+      return tokens[0] === 'HEALTHCHECK';
+    });
+    if (hasHealthcheck && item.content.includes(item.endpoint)) {
       evidence.push(`${item.name}: HEALTHCHECK configurado em ${item.endpoint}`);
     } else {
       findings.push(`${item.name}: HEALTHCHECK ausente ou sem verificação em ${item.endpoint}.`);
     }
   }
 
-  if (manifests.compose && /condition:\s*service_healthy/.test(manifests.compose)) {
+  const hasServiceHealthy = manifests.compose
+    ? splitLines(manifests.compose).some((line) => isYamlKeyValue(line, 'condition', 'service_healthy'))
+    : false;
+  if (hasServiceHealthy) {
     evidence.push('docker-compose.yml: depends_on aguarda condition: service_healthy');
   } else {
     findings.push('docker-compose.yml não aguarda service_healthy no depends_on do worker.');

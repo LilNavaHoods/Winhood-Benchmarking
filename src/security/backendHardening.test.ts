@@ -1468,7 +1468,7 @@ test('P0 Stabilization Regression: package-lock.json strict parity with package.
   assert.match(ciYml, /needs:\s*\[linux-validation,\s*docker-first-validation,\s*windows-desktop-validation\]/);
   assert.match(ciYml, /"dockerJobResult":\s*"\$\{\{\s*needs\.docker-first-validation\.result\s*\}\}"/);
 
-  // 4. Shell scripts must retain executable mode (0755) on POSIX systems
+  // 4. Shell scripts must retain least-privilege executable mode (0750, no world bits) on POSIX systems
   if (process.platform !== 'win32') {
     const shellScripts = [
       'scripts/docker-up.sh',
@@ -1479,7 +1479,8 @@ test('P0 Stabilization Regression: package-lock.json strict parity with package.
     ];
     for (const relScript of shellScripts) {
       const mode = fs.statSync(path.join(rootDir, relScript)).mode;
-      assert.ok((mode & 0o111) === 0o111, `${relScript} must have executable permissions (+x)`);
+      assert.ok((mode & 0o110) === 0o110, `${relScript} must have owner/group executable permissions (0750)`);
+      assert.strictEqual(mode & 0o007, 0, `${relScript} must not grant world (other) permissions`);
     }
   }
 });

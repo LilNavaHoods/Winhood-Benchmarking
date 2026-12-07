@@ -99,8 +99,35 @@ function buildSyntheticFiles(fileCount, prefix) {
   return files;
 }
 
+const TRUSTED_DOCKER_PATHS = ['/usr/bin/docker', '/usr/local/bin/docker', '/bin/docker'];
+const FIXED_SYSTEM_PATH = '/usr/bin:/bin:/usr/local/bin';
+
+function resolveTrustedBinary(candidates) {
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
 function detectDockerDaemon() {
-  const dockerVersionRes = spawnSync('docker', ['--version'], { encoding: 'utf8', timeout: 5000 });
+  const dockerBinary = resolveTrustedBinary(TRUSTED_DOCKER_PATHS);
+  if (!dockerBinary) {
+    return {
+      status: 'NOT_EXECUTED',
+      dockerVersion: null,
+      composeVersion: null,
+      reason: 'Docker CLI/daemon não disponível neste ambiente; execução de containers não realizada (registrada honestamente como NOT_EXECUTED).',
+    };
+  }
+  const spawnOpts = {
+    encoding: 'utf8',
+    timeout: 5000,
+    shell: false,
+    env: { ...process.env, PATH: FIXED_SYSTEM_PATH },
+  };
+  const dockerVersionRes = spawnSync(dockerBinary, ['--version'], spawnOpts);
   if (dockerVersionRes.error || dockerVersionRes.status !== 0) {
     return {
       status: 'NOT_EXECUTED',
@@ -109,8 +136,8 @@ function detectDockerDaemon() {
       reason: 'Docker CLI/daemon não disponível neste ambiente; execução de containers não realizada (registrada honestamente como NOT_EXECUTED).',
     };
   }
-  const infoRes = spawnSync('docker', ['info'], { encoding: 'utf8', timeout: 5000 });
-  const composeRes = spawnSync('docker', ['compose', 'version'], { encoding: 'utf8', timeout: 5000 });
+  const infoRes = spawnSync(dockerBinary, ['info'], spawnOpts);
+  const composeRes = spawnSync(dockerBinary, ['compose', 'version'], spawnOpts);
   if (infoRes.status !== 0) {
     return {
       status: 'NOT_EXECUTED',

@@ -63,7 +63,7 @@ async function bundleEntry(label, entryPath, outFile, options = {}) {
   }
 
   if (options.executable) {
-    fs.chmodSync(outFile, 0o755);
+    fs.chmodSync(outFile, 0o750);
   }
 
   const sizeBytes = fs.statSync(outFile).size;
@@ -103,7 +103,7 @@ async function runServerBuild() {
     const absScript = path.join(rootDir, relScript);
     if (fs.existsSync(absScript)) {
       try {
-        fs.chmodSync(absScript, 0o755);
+        fs.chmodSync(absScript, 0o750);
       } catch {
         // ignore chmod on Windows
       }

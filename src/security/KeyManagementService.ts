@@ -410,6 +410,43 @@ export function decryptWithAes256GcmEnvelope(
   }
 }
 
+const PLACEHOLDER_SECRET_PREFIXES = [
+  'replace-with',
+  'replace_with',
+  'replace-me',
+  'replace_me',
+  'your-secret',
+  'your_secret',
+  'changeme',
+  'change-me',
+  'change_me',
+  'placeholder',
+  'example-secret',
+  'example_secret',
+  'todo-secret',
+  'dummy-secret',
+  'insecure-',
+];
+
+/**
+ * Returns true if a secret value is empty, matches known template/example placeholders
+ * (such as .env.docker.example's replace-with-* strings), or has degenerate low entropy
+ * (fewer than 4 distinct characters).
+ */
+export function isWeakOrPlaceholderSecret(value: string): boolean {
+  const trimmed = value.trim();
+  if (!trimmed) return true;
+  const lower = trimmed.toLowerCase();
+  if (PLACEHOLDER_SECRET_PREFIXES.some((prefix) => lower.startsWith(prefix))) {
+    return true;
+  }
+  if (lower.includes('generated-by-docker-up-script')) {
+    return true;
+  }
+  const distinctChars = new Set(trimmed);
+  return distinctChars.size < 4;
+}
+
 export class KeyManagementService {
   private static readonly DEFAULT_STORE_PATH = path.resolve(
     process.cwd(),
@@ -452,34 +489,59 @@ export class KeyManagementService {
 
   /**
    * Validates strict domain separation across secret environment variables.
-   * Rejects reuse of identical secret strings across different cryptographic purposes
-   * and forbids SONAR_SECRET_SALT from acting as a keystore master secret.
+   * Rejects reuse of identical secret strings across different cryptographic purposes,
+   * forbids SONAR_SECRET_SALT from acting as a keystore master secret, and fails closed
+   * if template placeholders or degenerate low-entropy values are supplied.
    */
+  public static isWeakOrPlaceholderSecret(value: string): boolean {
+    return isWeakOrPlaceholderSecret(value);
+  }
+
   public static assertSecretDomainSeparation(): void {
     const masterSecret = (process.env.WINHOOD_KEYSTORE_MASTER_SECRET || '').trim();
+    const legacyMaster = (process.env.WINHOOD_MASTER_KEY_SECRET || '').trim();
     const hmacSecret = (process.env.WINHOOD_EVIDENCE_HMAC_SECRET || '').trim();
     const vaultSecret = (process.env.WINHOOD_VAULT_SECRET || '').trim();
     const sonarSalt = (process.env.SONAR_SECRET_SALT || '').trim();
 
-    if (masterSecret.length > 0 && sonarSalt.length > 0 && masterSecret === sonarSalt) {
-      throw new Error(
-        'KEYSTORE_SECRET_DOMAIN_VIOLATION: SONAR_SECRET_SALT é exclusivo de integração/migração legada e não pode ser reutilizado como WINHOOD_KEYSTORE_MASTER_SECRET.'
-      );
+    const masterCandidates: Array<[string, string]> = [
+      ['WINHOOD_KEYSTORE_MASTER_SECRET', masterSecret],
+      ['WINHOOD_MASTER_KEY_SECRET', legacyMaster],
+    ];
+    for (const [envName, val] of masterCandidates) {
+      if (val.length > 0 && isWeakOrPlaceholderSecret(val)) {
+        throw new Error(
+          `KEYSTORE_WEAK_OR_PLACEHOLDER_SECRET: ${envName} contém placeholder de exemplo ou valor de baixa entropia. Gere um segredo criptográfico real (>= 32 bytes hex) via ./scripts/docker-up.sh.`
+        );
+      }
     }
-    if (masterSecret.length > 0 && hmacSecret.length > 0 && masterSecret === hmacSecret) {
-      throw new Error(
-        'KEYSTORE_SECRET_DOMAIN_VIOLATION: WINHOOD_KEYSTORE_MASTER_SECRET e WINHOOD_EVIDENCE_HMAC_SECRET devem ser segredos independentes.'
-      );
-    }
-    if (masterSecret.length > 0 && vaultSecret.length > 0 && masterSecret === vaultSecret) {
-      throw new Error(
-        'KEYSTORE_SECRET_DOMAIN_VIOLATION: WINHOOD_KEYSTORE_MASTER_SECRET e WINHOOD_VAULT_SECRET devem ser segredos independentes.'
-      );
-    }
-    if (hmacSecret.length > 0 && vaultSecret.length > 0 && hmacSecret === vaultSecret) {
-      throw new Error(
-        'KEYSTORE_SECRET_DOMAIN_VIOLATION: WINHOOD_EVIDENCE_HMAC_SECRET e WINHOOD_VAULT_SECRET devem ser segredos independentes.'
-      );
+
+    const forbiddenPairs: Array<[string, string, string]> = [
+      [
+        masterSecret,
+        sonarSalt,
+        'KEYSTORE_SECRET_DOMAIN_VIOLATION: SONAR_SECRET_SALT é exclusivo de integração/migração legada e não pode ser reutilizado como WINHOOD_KEYSTORE_MASTER_SECRET.',
+      ],
+      [
+        masterSecret,
+        hmacSecret,
+        'KEYSTORE_SECRET_DOMAIN_VIOLATION: WINHOOD_KEYSTORE_MASTER_SECRET e WINHOOD_EVIDENCE_HMAC_SECRET devem ser segredos independentes.',
+      ],
+      [
+        masterSecret,
+        vaultSecret,
+        'KEYSTORE_SECRET_DOMAIN_VIOLATION: WINHOOD_KEYSTORE_MASTER_SECRET e WINHOOD_VAULT_SECRET devem ser segredos independentes.',
+      ],
+      [
+        hmacSecret,
+        vaultSecret,
+        'KEYSTORE_SECRET_DOMAIN_VIOLATION: WINHOOD_EVIDENCE_HMAC_SECRET e WINHOOD_VAULT_SECRET devem ser segredos independentes.',
+      ],
+    ];
+    for (const [left, right, errorMessage] of forbiddenPairs) {
+      if (left.length > 0 && right.length > 0 && left === right) {
+        throw new Error(errorMessage);
+      }
     }
   }
 
