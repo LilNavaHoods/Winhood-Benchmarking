@@ -620,12 +620,40 @@ function checkResourceLimits(manifests: LoadedManifests): DockerSecurityControlR
   );
 }
 
-function lineHasChmod700Workspace(line: string): boolean {
-  if (!line.includes('/tmp/winhood-workspaces')) return false;
+function extractEnvVarValue(content: string, varName: string): string | null {
+  const prefix = `${varName}=`;
+  for (const line of splitLines(content)) {
+    const trimmed = line.trim();
+    if (trimmed.length === 0 || trimmed.startsWith('#')) continue;
+    for (const rawToken of splitWhitespaceTokens(trimmed)) {
+      if (!rawToken.startsWith(prefix)) continue;
+      let val = rawToken.slice(prefix.length);
+      if (val.endsWith('\\')) {
+        val = val.slice(0, -1);
+      }
+      val = stripSurroundingQuotes(val);
+      if (val.length > 0) return val;
+    }
+  }
+  return null;
+}
+
+function isDedicatedWorkspaceDirectory(dirPath: string): boolean {
+  if (!dirPath.startsWith('/')) return false;
+  const segments = dirPath.split('/').filter((segment) => segment.length > 0);
+  if (segments.length < 2) return false;
+  return segments[segments.length - 1] === 'winhood-workspaces';
+}
+
+function lineHasChmod700Path(line: string, targetPath: string): boolean {
+  if (!line.includes(targetPath)) return false;
   const tokens = splitWhitespaceTokens(line);
   for (let i = 0; i < tokens.length - 1; i += 1) {
     if (tokens[i] === 'chmod' && tokens[i + 1] === '700') {
-      return tokens.slice(i + 2).some((token) => token.includes('/tmp/winhood-workspaces'));
+      return tokens.slice(i + 2).some((token) => {
+        const cleaned = stripSurroundingQuotes(token.endsWith('\\') ? token.slice(0, -1) : token);
+        return cleaned === targetPath;
+      });
     }
   }
   return false;
@@ -644,15 +672,23 @@ function checkTempWorkspaceIsolation(manifests: LoadedManifests): DockerSecurity
       findings.push(`${item.name} ausente.`);
       continue;
     }
-    if (item.content.includes('WINHOOD_TEMP_WORKSPACE_DIR=/tmp/winhood-workspaces')) {
-      evidence.push(`${item.name}: WINHOOD_TEMP_WORKSPACE_DIR configurado`);
+    const workspaceDir = extractEnvVarValue(item.content, 'WINHOOD_TEMP_WORKSPACE_DIR');
+    if (workspaceDir && isDedicatedWorkspaceDirectory(workspaceDir)) {
+      evidence.push(`${item.name}: WINHOOD_TEMP_WORKSPACE_DIR configurado (${workspaceDir})`);
+    } else if (workspaceDir) {
+      findings.push(
+        `${item.name}: WINHOOD_TEMP_WORKSPACE_DIR deve apontar para subdiretório dedicado (encontrado: ${workspaceDir}).`,
+      );
+      continue;
     } else {
       findings.push(`${item.name}: WINHOOD_TEMP_WORKSPACE_DIR não configurado.`);
+      continue;
     }
-    if (splitLines(item.content).some((line) => lineHasChmod700Workspace(line))) {
-      evidence.push(`${item.name}: permissão restritiva chmod 700 em /tmp/winhood-workspaces`);
+
+    if (splitLines(item.content).some((line) => lineHasChmod700Path(line, workspaceDir))) {
+      evidence.push(`${item.name}: permissão restritiva chmod 700 em ${workspaceDir}`);
     } else {
-      findings.push(`${item.name}: permissão chmod 700 ausente para /tmp/winhood-workspaces.`);
+      findings.push(`${item.name}: permissão chmod 700 ausente para ${workspaceDir}.`);
     }
   }
 

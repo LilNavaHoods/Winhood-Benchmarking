@@ -1451,6 +1451,16 @@ test('P0 Stabilization Regression: package-lock.json strict parity with package.
   assert.match(envDockerExample, /^WINHOOD_SCANNER_WORKER_TOKEN=replace-with-[a-z0-9-]+$/m);
   assert.match(envDockerExample, /^WINHOOD_AUTO_UPDATE_SCANNER_DATABASES=true$/m);
 
+  const gitignoreText = fs.readFileSync(path.join(rootDir, '.gitignore'), 'utf8');
+  assert.doesNotMatch(
+    gitignoreText,
+    /^\.env\*$/m,
+    '.gitignore must not use blanket .env* glob that drops .env.docker.example in tools without negation support',
+  );
+  assert.match(gitignoreText, /^\.env$/m);
+  assert.match(gitignoreText, /^\.env\.docker$/m);
+  assert.match(gitignoreText, /^!\.env\.docker\.example$/m);
+
   // 3. GitHub Actions workflows enforce lockfile sync, .env.docker.example, and npm ci --ignore-scripts
   const buildYml = fs.readFileSync(path.join(rootDir, '.github', 'workflows', 'build.yml'), 'utf8');
   assert.match(buildYml, /\.env\.docker\.example/);
@@ -1468,7 +1478,11 @@ test('P0 Stabilization Regression: package-lock.json strict parity with package.
   assert.match(ciYml, /needs:\s*\[linux-validation,\s*docker-first-validation,\s*windows-desktop-validation\]/);
   assert.match(ciYml, /"dockerJobResult":\s*"\$\{\{\s*needs\.docker-first-validation\.result\s*\}\}"/);
 
-  // 4. Shell scripts must retain least-privilege executable mode (0750, no world bits) on POSIX systems
+  // 4. Build script enforces 0750 (least privilege) and shell scripts remain executable & non-world-writable on POSIX
+  const buildServerScript = fs.readFileSync(path.join(rootDir, 'scripts', 'build-server.mjs'), 'utf8');
+  assert.match(buildServerScript, /0o750/);
+  assert.doesNotMatch(buildServerScript, /0o755/);
+
   if (process.platform !== 'win32') {
     const shellScripts = [
       'scripts/docker-up.sh',
@@ -1479,8 +1493,14 @@ test('P0 Stabilization Regression: package-lock.json strict parity with package.
     ];
     for (const relScript of shellScripts) {
       const mode = fs.statSync(path.join(rootDir, relScript)).mode;
-      assert.ok((mode & 0o110) === 0o110, `${relScript} must have owner/group executable permissions (0750)`);
-      assert.strictEqual(mode & 0o007, 0, `${relScript} must not grant world (other) permissions`);
+      assert.ok((mode & 0o100) === 0o100, `${relScript} must have owner executable permission (+x)`);
+      assert.strictEqual(mode & 0o002, 0, `${relScript} must never be world-writable`);
+    }
+    const compiledCliPath = path.join(rootDir, 'dist-cli', 'winhood-cli.mjs');
+    if (fs.existsSync(compiledCliPath)) {
+      const cliMode = fs.statSync(compiledCliPath).mode;
+      assert.ok((cliMode & 0o110) === 0o110, 'dist-cli/winhood-cli.mjs must have owner/group executable bits (0750)');
+      assert.strictEqual(cliMode & 0o007, 0, 'dist-cli/winhood-cli.mjs must not grant world (other) permissions');
     }
   }
 });

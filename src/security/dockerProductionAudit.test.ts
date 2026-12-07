@@ -221,3 +221,63 @@ test('fail-closed secret validation rejects .env.docker.example placeholders in 
   );
   assert.doesNotThrow(() => createScannerWorkerApp({ workerToken: strongSecret }));
 });
+
+test('DOCKER-SEC-08 rejects bare shared temp root or mismatched chmod 700 path and approves dedicated subdirectory', () => {
+  const caseDir = fs.mkdtempSync(path.join(os.tmpdir(), 'winhood-docker-sec08-'));
+  try {
+    // Case 1: bare single-level directory must fail
+    fs.writeFileSync(
+      path.join(caseDir, 'Dockerfile'),
+      [
+        'FROM node:22.21.1-bookworm-slim',
+        'ENV WINHOOD_TEMP_WORKSPACE_DIR=/tmp',
+        'RUN chmod 700 /tmp',
+      ].join('\n'),
+      'utf8',
+    );
+    fs.writeFileSync(
+      path.join(caseDir, 'Dockerfile.scanner-worker'),
+      [
+        'FROM node:22.21.1-bookworm-slim',
+        'ENV WINHOOD_TEMP_WORKSPACE_DIR=/var/lib/winhood/winhood-workspaces \\',
+        'RUN chmod 700 /var/lib/winhood/other-dir',
+      ].join('\n'),
+      'utf8',
+    );
+    fs.writeFileSync(path.join(caseDir, 'docker-compose.yml'), 'services:\n  winhood:\n    image: test:1\n', 'utf8');
+    fs.writeFileSync(path.join(caseDir, '.env.docker.example'), 'NODE_ENV=production\n', 'utf8');
+
+    const failedReport = auditDockerProductionConfig(caseDir);
+    const failedSec08 = failedReport.controls.find((c) => c.controlId === 'DOCKER-SEC-08');
+    assert.equal(failedSec08?.status, 'FAILED');
+    assert.ok(failedSec08?.findings.some((f) => f.includes('subdiretório dedicado')));
+    assert.ok(failedSec08?.findings.some((f) => f.includes('chmod 700 ausente para /var/lib/winhood/winhood-workspaces')));
+
+    // Case 2: dedicated subdirectory with matching chmod 700 must pass
+    fs.writeFileSync(
+      path.join(caseDir, 'Dockerfile'),
+      [
+        'FROM node:22.21.1-bookworm-slim',
+        'ENV WINHOOD_TEMP_WORKSPACE_DIR="/var/lib/winhood/winhood-workspaces"',
+        'RUN mkdir -p /var/lib/winhood/winhood-workspaces && chmod 700 /var/lib/winhood/winhood-workspaces',
+      ].join('\n'),
+      'utf8',
+    );
+    fs.writeFileSync(
+      path.join(caseDir, 'Dockerfile.scanner-worker'),
+      [
+        'FROM node:22.21.1-bookworm-slim',
+        'ENV WINHOOD_TEMP_WORKSPACE_DIR=/run/winhood/winhood-workspaces \\',
+        'RUN chmod 700 /run/winhood/winhood-workspaces /data/scanner-cache',
+      ].join('\n'),
+      'utf8',
+    );
+
+    const passedReport = auditDockerProductionConfig(caseDir);
+    const passedSec08 = passedReport.controls.find((c) => c.controlId === 'DOCKER-SEC-08');
+    assert.equal(passedSec08?.status, 'PASSED');
+    assert.equal(passedSec08?.findings.length, 0);
+  } finally {
+    fs.rmSync(caseDir, { recursive: true, force: true });
+  }
+});

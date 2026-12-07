@@ -126,9 +126,9 @@
         "severity": "HIGH",
         "status": "PASSED",
         "evidence": [
-          "Dockerfile: WINHOOD_TEMP_WORKSPACE_DIR configurado",
+          "Dockerfile: WINHOOD_TEMP_WORKSPACE_DIR configurado (/tmp/winhood-workspaces)",
           "Dockerfile: permissão restritiva chmod 700 em /tmp/winhood-workspaces",
-          "Dockerfile.scanner-worker: WINHOOD_TEMP_WORKSPACE_DIR configurado",
+          "Dockerfile.scanner-worker: WINHOOD_TEMP_WORKSPACE_DIR configurado (/tmp/winhood-workspaces)",
           "Dockerfile.scanner-worker: permissão restritiva chmod 700 em /tmp/winhood-workspaces"
         ],
         "findings": []
@@ -174,8 +174,8 @@
         "findings": []
       }
     ],
-    "auditedAt": "2026-12-07T17:20:53.023Z",
-    "reportSha256": "c0d1a01da3cf7acc625ddf922f489545eb6978e51b2f83138748c39bc1921892"
+    "auditedAt": "2026-12-07T17:59:40.226Z",
+    "reportSha256": "fefcf4528206db168aa9fdbf581ae8d2ec8e7e5886f1186e5f92bb92ce1f6502"
   },
   "dockerDaemonExecution": {
     "status": "NOT_EXECUTED",
@@ -185,36 +185,36 @@
   },
   "selfHostedRuntimeAudit": {
     "status": "PASSED",
-    "workerStartupMs": 412,
-    "serverStartupMs": 1539,
+    "workerStartupMs": 403,
+    "serverStartupMs": 1541,
     "projectBenchmarks": [
       {
         "tier": "SMALL",
         "fileCount": 3,
-        "durationMs": 297,
+        "durationMs": 303,
         "findingsCount": 2,
-        "peakRssMb": 152.78,
-        "cpuUserMs": 100,
-        "cpuSystemMs": 20,
+        "peakRssMb": 152.09,
+        "cpuUserMs": 110,
+        "cpuSystemMs": 0,
         "status": "PASSED"
       },
       {
         "tier": "MEDIUM",
         "fileCount": 25,
-        "durationMs": 310,
+        "durationMs": 317,
         "findingsCount": 8,
-        "peakRssMb": 153.81,
-        "cpuUserMs": 30,
+        "peakRssMb": 153.05,
+        "cpuUserMs": 20,
         "cpuSystemMs": 0,
         "status": "PASSED"
       },
       {
         "tier": "LARGE",
         "fileCount": 100,
-        "durationMs": 446,
+        "durationMs": 473,
         "findingsCount": 30,
-        "peakRssMb": 158.66,
-        "cpuUserMs": 20,
+        "peakRssMb": 157.88,
+        "cpuUserMs": 10,
         "cpuSystemMs": 0,
         "status": "PASSED"
       }
@@ -224,7 +224,7 @@
       "parallelRuns": 3,
       "succeededRuns": 3,
       "failedRuns": 0,
-      "totalDurationMs": 889
+      "totalDurationMs": 933
     },
     "workerFailureRecoveryTest": {
       "status": "PASSED",
@@ -261,6 +261,6 @@
     },
     "failureRate": 0
   },
-  "auditedAt": "2026-12-07T17:20:58.692Z",
-  "reportSha256": "4a0ef7b8f50276968d133b3bd9afea04552d2e38458edb28e251bcb27116a8d4"
+  "auditedAt": "2026-12-07T17:59:45.890Z",
+  "reportSha256": "570666f829d6694eb1dd0ef80d7583615806a69be6212a64c3f6980acb5ca0db"
 }

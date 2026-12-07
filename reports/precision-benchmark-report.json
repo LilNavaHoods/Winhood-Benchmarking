@@ -1,7 +1,7 @@
 {
   "schemaVersion": "2.0.0",
   "reportId": "winhood-precision-c455beb3cc1c",
-  "generatedAt": "2026-12-07T17:20:52.204Z",
+  "generatedAt": "2026-12-07T17:59:39.432Z",
   "engineVersion": "4.3.0",
   "ruleCatalogVersion": "4.4.1",
   "ruleCatalogSha256": "bc6e218e73de281af04e58b937f7672981e7d7b3298679d01fb803455a9e063f",
@@ -745,7 +745,7 @@
       "classification": "TP",
       "contentSha256": "39036d1d517fdb3ddde7065be842ebe48a9d408850b6e96e92d5a0c37601d860",
       "contentHashVerified": true,
-      "durationMs": 33,
+      "durationMs": 30,
       "detectedRuleIds": [
         "taint:S3649",
         "ts:S3649"
@@ -1208,7 +1208,7 @@
       "classification": "TP",
       "contentSha256": "d782fada626a8bb44cddf0ac57e4a5fc842715f5c78ef5bcebfdd7b718810e7d",
       "contentHashVerified": true,
-      "durationMs": 43,
+      "durationMs": 41,
       "detectedRuleIds": [
         "CVE-2021-23337",
         "CVE-2022-23529"
@@ -1253,7 +1253,7 @@
       "classification": "TP",
       "contentSha256": "7b58d186a412c022732a8ed0740ed84fe31c7bdfd9824c1ef291e502afb706a8",
       "contentHashVerified": true,
-      "durationMs": 28,
+      "durationMs": 27,
       "detectedRuleIds": [
         "CVE-2021-44228"
       ],
@@ -1286,7 +1286,7 @@
       "classification": "TN",
       "contentSha256": "4e85e21ccda06f26ae8a867b6a93d6f22080c42aed4a41bcccb429aa88637dd3",
       "contentHashVerified": true,
-      "durationMs": 29,
+      "durationMs": 30,
       "detectedRuleIds": [],
       "evidence": []
     },
@@ -1559,7 +1559,7 @@
       "classification": "TN",
       "contentSha256": "14ad18a77fcb631b53032a71a0d9ddf8b641033a585a38ec4308be145d0c13df",
       "contentHashVerified": true,
-      "durationMs": 37,
+      "durationMs": 31,
       "detectedRuleIds": [],
       "evidence": []
     },
@@ -1578,7 +1578,7 @@
       "classification": "TP",
       "contentSha256": "a14ed50b862b7267db9cbd93a035895cbb35da278fd492bdb766145edf16da8e",
       "contentHashVerified": true,
-      "durationMs": 36,
+      "durationMs": 31,
       "detectedRuleIds": [
         "CVE-2021-23337",
         "iac:DOCKER-001",
@@ -1639,5 +1639,5 @@
     "Casos REFERENCE_PATTERN_ADAPTED e INTERNAL_SYNTHETIC validam regressão determinística de precisão, mas não substituem auditoria em repositórios externos de terceiros em larga escala.",
     "Análise SCA offline utiliza a baseline embarcada quando o cache sincronizado OSV/NVD ou o winhood-scanner-worker não estão conectados."
   ],
-  "reportSha256": "7b655106cd0bed1542819f522a5c6a5334cf8406b11aabaaa2229820ce305a9f"
+  "reportSha256": "7eb08d2bca23a1e068876095cffc886119999b51ae8b53edcb8cff483f53e823"
 }
