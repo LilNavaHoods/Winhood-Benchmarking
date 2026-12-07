@@ -174,7 +174,7 @@
         "findings": []
       }
     ],
-    "auditedAt": "2026-12-07T17:59:40.226Z",
+    "auditedAt": "2026-12-07T23:05:57.020Z",
     "reportSha256": "fefcf4528206db168aa9fdbf581ae8d2ec8e7e5886f1186e5f92bb92ce1f6502"
   },
   "dockerDaemonExecution": {
@@ -185,36 +185,36 @@
   },
   "selfHostedRuntimeAudit": {
     "status": "PASSED",
-    "workerStartupMs": 403,
+    "workerStartupMs": 415,
     "serverStartupMs": 1541,
     "projectBenchmarks": [
       {
         "tier": "SMALL",
         "fileCount": 3,
-        "durationMs": 303,
+        "durationMs": 313,
         "findingsCount": 2,
-        "peakRssMb": 152.09,
-        "cpuUserMs": 110,
+        "peakRssMb": 151.25,
+        "cpuUserMs": 90,
         "cpuSystemMs": 0,
         "status": "PASSED"
       },
       {
         "tier": "MEDIUM",
         "fileCount": 25,
-        "durationMs": 317,
+        "durationMs": 348,
         "findingsCount": 8,
-        "peakRssMb": 153.05,
-        "cpuUserMs": 20,
+        "peakRssMb": 152.53,
+        "cpuUserMs": 30,
         "cpuSystemMs": 0,
         "status": "PASSED"
       },
       {
         "tier": "LARGE",
         "fileCount": 100,
-        "durationMs": 473,
+        "durationMs": 484,
         "findingsCount": 30,
-        "peakRssMb": 157.88,
-        "cpuUserMs": 10,
+        "peakRssMb": 157.35,
+        "cpuUserMs": 20,
         "cpuSystemMs": 0,
         "status": "PASSED"
       }
@@ -224,7 +224,7 @@
       "parallelRuns": 3,
       "succeededRuns": 3,
       "failedRuns": 0,
-      "totalDurationMs": 933
+      "totalDurationMs": 905
     },
     "workerFailureRecoveryTest": {
       "status": "PASSED",
@@ -261,6 +261,6 @@
     },
     "failureRate": 0
   },
-  "auditedAt": "2026-12-07T17:59:45.890Z",
-  "reportSha256": "570666f829d6694eb1dd0ef80d7583615806a69be6212a64c3f6980acb5ca0db"
+  "auditedAt": "2026-12-07T23:06:02.722Z",
+  "reportSha256": "406391bb269e680f60179ba7265d1a275b07ac553c6203fc7c516058a36b8746"
 }

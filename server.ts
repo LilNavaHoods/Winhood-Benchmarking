@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { resolveWinHoodDataRoot } from './src/storage/WinHoodPaths';
+import { KeyManagementService } from './src/security/KeyManagementService';
 import {
   parseValidPortNumber,
   resolveDeploymentMode,
@@ -161,6 +162,17 @@ export async function startServer(
   options?: StartWinHoodServerOptions
 ): Promise<StartedWinHoodServer> {
   const dataDir = resolveWinHoodDataRoot(options?.dataDir);
+  const effectiveKeystorePath =
+    process.env.WINHOOD_KEYSTORE_PATH || path.join(dataDir, 'keys', 'keystore.json');
+  const preStartupCheck = KeyManagementService.verifyExistingKeystore({
+    customPath: effectiveKeystorePath,
+  });
+  if (!preStartupCheck.canProceed) {
+    const code = preStartupCheck.errorCode || preStartupCheck.state;
+    throw new Error(
+      `${code}: Verificação pré-inicialização do keystore bloqueou o startup (${preStartupCheck.state}). ${preStartupCheck.diagnostics.join(' ')}`
+    );
+  }
   const { app, dispose, registerAllowedLocalPort } = await createWinHoodApp({
     dataDir,
     deploymentMode: options?.deploymentMode,

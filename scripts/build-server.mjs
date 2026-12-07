@@ -82,6 +82,15 @@ async function runServerBuild() {
     outWorkerFile
   );
 
+  const outKeystoreToolFile = path.join(distServerDir, 'keystore-tool.mjs');
+  const keystoreToolEntry = path.join(rootDir, 'src', 'security', 'keystoreToolCli.ts');
+  if (fs.existsSync(keystoreToolEntry)) {
+    await bundleEntry('keystore verification & secret vault CLI', keystoreToolEntry, outKeystoreToolFile, {
+      banner: { js: '#!/usr/bin/env node' },
+      executable: true,
+    });
+  }
+
   if (fs.existsSync(cliEntryPath)) {
     fs.mkdirSync(distCliDir, { recursive: true });
     await bundleEntry('standalone executable WinHood CLI', cliEntryPath, outCliFile, {
@@ -95,6 +104,8 @@ async function runServerBuild() {
   const operationalScripts = [
     'scripts/docker-up.sh',
     'scripts/docker-down.sh',
+    'scripts/docker-secret-vault.sh',
+    'scripts/docker-secret-vault.mjs',
     'scripts/docker-update-scanner-dbs.sh',
     'scripts/install-external-scanner.sh',
     'scripts/verify-external-scanner.sh',

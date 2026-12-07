@@ -67,6 +67,8 @@ export interface PersistedTrustStore {
   monotonicSequence: number;
   updatedAt: string;
   trustedPublicKeys: Record<string, TrustedEd25519PublicKeyEntry>;
+  integrityMacVersion?: 'WINHOOD-TRUST-MAC-V2' | 'WINHOOD-TRUST-MAC-V3';
+  integrityKeyId?: string;
   integrityMacHex?: string;
 }
 
@@ -163,6 +165,63 @@ export interface TrustedPublicKeyVerificationResult {
   publicKeyPem: string | null;
   status: 'ACTIVE' | 'ROTATED_VERIFY_ONLY' | 'REVOKED' | 'UNTRUSTED' | 'EXPIRED';
   reason: string;
+}
+
+export type KeystoreStartupVerificationState =
+  | 'NEW_INSTALLATION'
+  | 'VALID_EXISTING_INSTALLATION'
+  | 'SECRET_RECOVERED'
+  | 'SECRET_MISMATCH'
+  | 'TRUST_STORE_TAMPERED'
+  | 'KEYSTORE_CORRUPTED'
+  | 'RECOVERY_REQUIRED'
+  | 'NOT_EXECUTED';
+
+export interface KeystoreVerificationOptions {
+  customPath?: string;
+  masterSecret?: string;
+  secretRecoveredFromVault?: boolean;
+}
+
+export interface KeystoreVerificationReport {
+  state: KeystoreStartupVerificationState;
+  canProceed: boolean;
+  keystorePath: string;
+  trustStorePath: string;
+  keystoreExists: boolean;
+  trustStoreExists: boolean;
+  providerMechanism: KekProtectionMechanism | 'UNKNOWN' | 'NONE';
+  trustStoreIntegrityMacVersion: string | null;
+  trustStoreIntegrityKeyId: string | null;
+  currentSecretKeyId: string | null;
+  secretMatchesTrustStore: boolean | null;
+  hmacVerified: boolean | null;
+  publicKeyFingerprintsVerified: boolean | null;
+  keystoreChecksumVerified: boolean | null;
+  monotonicSequenceVerified: boolean | null;
+  dekUnwrapVerified: boolean | null;
+  legacyTrustStoreWithoutKeyId: boolean;
+  errorCode: string | null;
+  diagnostics: string[];
+}
+
+export interface MasterSecretRotationOptions {
+  currentMasterSecret: string;
+  newMasterSecret?: string;
+  storePath?: string;
+  backupBaseDir?: string;
+}
+
+export interface MasterSecretRotationResult {
+  rotated: boolean;
+  storePath: string;
+  trustStorePath: string;
+  backupDir: string;
+  previousIntegrityKeyId: string;
+  newIntegrityKeyId: string;
+  newMasterSecret: string;
+  monotonicSequence: number;
+  verifiedAfterRotation: boolean;
 }
 
 function generateEd25519Pair(): { privateKeyPem: string; publicKeyPem: string } {
@@ -500,6 +559,7 @@ export class KeyManagementService {
   public static assertSecretDomainSeparation(): void {
     const masterSecret = (process.env.WINHOOD_KEYSTORE_MASTER_SECRET || '').trim();
     const legacyMaster = (process.env.WINHOOD_MASTER_KEY_SECRET || '').trim();
+    const workerToken = (process.env.WINHOOD_SCANNER_WORKER_TOKEN || '').trim();
     const hmacSecret = (process.env.WINHOOD_EVIDENCE_HMAC_SECRET || '').trim();
     const vaultSecret = (process.env.WINHOOD_VAULT_SECRET || '').trim();
     const sonarSalt = (process.env.SONAR_SECRET_SALT || '').trim();
@@ -517,6 +577,11 @@ export class KeyManagementService {
     }
 
     const forbiddenPairs: Array<[string, string, string]> = [
+      [
+        masterSecret,
+        workerToken,
+        'KEYSTORE_SECRET_DOMAIN_VIOLATION: WINHOOD_SCANNER_WORKER_TOKEN nunca pode ser reutilizado como WINHOOD_KEYSTORE_MASTER_SECRET.',
+      ],
       [
         masterSecret,
         sonarSalt,
@@ -731,7 +796,70 @@ export class KeyManagementService {
   }
 
   /**
-   *Persists and verifies the separated Ed25519 Trust Store (`trust-store.json`).
+   * Derives a non-secret, deterministic key identifier for the Trust Store integrity MAC key.
+   * Uses a domain-separated HKDF salt/info distinct from the MAC signing key itself.
+   */
+  public static computeTrustStoreIntegrityKeyId(storePath: string, masterSecretOverride?: string): string {
+    const masterEnv = (
+      masterSecretOverride !== undefined
+        ? masterSecretOverride
+        : process.env.WINHOOD_KEYSTORE_MASTER_SECRET || ''
+    ).trim();
+    if (masterEnv.length >= 16) {
+      const derived = deriveHkdfPurposeKey(
+        Buffer.from(masterEnv, 'utf8'),
+        '77696e686f6f642d74727573742d6964',
+        'winhood:purpose:trust-store-key-id:v3'
+      );
+      return `hkdf-master-${crypto.createHash('sha256').update(derived).digest('hex').slice(0, 16)}`;
+    }
+    return `local-anchor-${KeyManagementService.computeSha256(`winhood-trust-anchor-id:${storePath}`).slice(0, 16)}`;
+  }
+
+  private static computeTrustStoreMacKey(storePath: string, masterSecretOverride?: string): Buffer {
+    const masterEnv = (
+      masterSecretOverride !== undefined
+        ? masterSecretOverride
+        : process.env.WINHOOD_KEYSTORE_MASTER_SECRET || ''
+    ).trim();
+    return masterEnv.length >= 16
+      ? deriveHkdfPurposeKey(
+          Buffer.from(masterEnv, 'utf8'),
+          '77696e686f6f642d74727573742d7374',
+          'winhood:purpose:trust-store-mac:v2'
+        )
+      : Buffer.from(KeyManagementService.computeSha256(`winhood-trust-anchor:${storePath}`), 'hex');
+  }
+
+  private static serializeCanonicalTrustStoreBody(payload: Pick<
+    PersistedTrustStore,
+    'version' | 'rootAnchorFingerprintSha256' | 'monotonicSequence' | 'trustedPublicKeys'
+  >): string {
+    return JSON.stringify({
+      version: payload.version,
+      rootAnchorFingerprintSha256: payload.rootAnchorFingerprintSha256,
+      monotonicSequence: payload.monotonicSequence,
+      trustedPublicKeys: payload.trustedPublicKeys,
+    });
+  }
+
+  private static timingSafeHexEqual(leftHex: string, rightHex: string): boolean {
+    if (leftHex.length !== rightHex.length || leftHex.length % 2 !== 0) {
+      return false;
+    }
+    try {
+      const a = Buffer.from(leftHex, 'hex');
+      const b = Buffer.from(rightHex, 'hex');
+      return a.length === b.length && a.length > 0 && crypto.timingSafeEqual(a, b);
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Persists and verifies the separated Ed25519 Trust Store (`trust-store.json`).
+   * Preserves the canonical signed body for full backward compatibility while recording
+   * versioned non-secret key identification (`integrityMacVersion`, `integrityKeyId`).
    */
   private static persistSeparatedTrustStore(
     storePath: string,
@@ -753,24 +881,12 @@ export class KeyManagementService {
       monotonicSequence,
       updatedAt: new Date().toISOString(),
       trustedPublicKeys,
+      integrityMacVersion: 'WINHOOD-TRUST-MAC-V3',
+      integrityKeyId: KeyManagementService.computeTrustStoreIntegrityKeyId(storePath),
     };
 
-    const canonicalBody = JSON.stringify({
-      version: trustPayload.version,
-      rootAnchorFingerprintSha256: trustPayload.rootAnchorFingerprintSha256,
-      monotonicSequence: trustPayload.monotonicSequence,
-      trustedPublicKeys: trustPayload.trustedPublicKeys,
-    });
-
-    const masterEnv = (process.env.WINHOOD_KEYSTORE_MASTER_SECRET || '').trim();
-    const macKey =
-      masterEnv.length >= 16
-        ? deriveHkdfPurposeKey(
-            Buffer.from(masterEnv, 'utf8'),
-            '77696e686f6f642d74727573742d7374',
-            'winhood:purpose:trust-store-mac:v2'
-          )
-        : Buffer.from(KeyManagementService.computeSha256(`winhood-trust-anchor:${storePath}`), 'hex');
+    const canonicalBody = KeyManagementService.serializeCanonicalTrustStoreBody(trustPayload);
+    const macKey = KeyManagementService.computeTrustStoreMacKey(storePath);
 
     trustPayload.integrityMacHex = crypto
       .createHmac('sha256', macKey)
@@ -790,6 +906,50 @@ export class KeyManagementService {
     fs.chmodSync(trustStorePath, 0o600);
   }
 
+  private static verifyTrustStoreDocument(
+    parsed: PersistedTrustStore,
+    storePath: string,
+    trustStorePath: string,
+    masterSecretOverride?: string
+  ): void {
+    const canonicalBody = KeyManagementService.serializeCanonicalTrustStoreBody(parsed);
+    const macKey = KeyManagementService.computeTrustStoreMacKey(storePath, masterSecretOverride);
+    const expectedMac = crypto.createHmac('sha256', macKey).update(canonicalBody, 'utf8').digest('hex');
+    const currentKeyId = KeyManagementService.computeTrustStoreIntegrityKeyId(storePath, masterSecretOverride);
+
+    if (parsed.integrityMacHex && !KeyManagementService.timingSafeHexEqual(parsed.integrityMacHex, expectedMac)) {
+      if (parsed.integrityKeyId && parsed.integrityKeyId !== currentKeyId) {
+        throw new Error(
+          `TRUST_STORE_SECRET_MISMATCH: O Trust Store (${trustStorePath}) foi assinado com a chave ${parsed.integrityKeyId}, mas o WINHOOD_KEYSTORE_MASTER_SECRET atual deriva ${currentKeyId}. Recupere o segredo original do cofre do host ou execute uma rotação controlada; os arquivos persistidos foram preservados intactos.`
+        );
+      }
+      if (!parsed.integrityKeyId) {
+        throw new Error(
+          `TRUST_STORE_INTEGRITY_VIOLATION: Assinatura HMAC do Trust Store legado (${trustStorePath}) não corresponde. Como este Trust Store foi criado antes da identificação versionada de chave (integrityKeyId ausente), não é possível distinguir entre segredo WINHOOD_KEYSTORE_MASTER_SECRET divergente e alteração do arquivo.`
+        );
+      }
+      throw new Error(
+        `TRUST_STORE_INTEGRITY_VIOLATION: Assinatura HMAC do Trust Store (${trustStorePath}) inválida apesar da correspondência do identificador de chave (${parsed.integrityKeyId}) — possível adulteração ou corrupção do arquivo.`
+      );
+    }
+
+    for (const [kId, entry] of Object.entries(parsed.trustedPublicKeys)) {
+      const actualFp = KeyManagementService.computeSha256(entry.publicKeyPem);
+      if (actualFp !== entry.fingerprintSha256) {
+        throw new Error(
+          `TRUST_STORE_FINGERPRINT_MISMATCH: Chave pública ${kId} no Trust Store não corresponde ao fingerprint SHA-256 registrado.`
+        );
+      }
+    }
+
+    const pinnedRootFp = (process.env.WINHOOD_TRUST_ROOT_FINGERPRINT_SHA256 || '').trim();
+    if (pinnedRootFp && parsed.rootAnchorFingerprintSha256 !== pinnedRootFp) {
+      throw new Error(
+        'TRUST_STORE_ROOT_ANCHOR_MISMATCH: Fingerprint raiz do Trust Store diverge de WINHOOD_TRUST_ROOT_FINGERPRINT_SHA256.'
+      );
+    }
+  }
+
   private static readSeparatedTrustStore(
     storePath: string
   ): Record<string, TrustedEd25519PublicKeyEntry> | null {
@@ -807,46 +967,7 @@ export class KeyManagementService {
       throw new Error(`TRUST_STORE_INVALID_SCHEMA: Estrutura de chaves públicas inválida em ${trustStorePath}.`);
     }
 
-    const canonicalBody = JSON.stringify({
-      version: parsed.version,
-      rootAnchorFingerprintSha256: parsed.rootAnchorFingerprintSha256,
-      monotonicSequence: parsed.monotonicSequence,
-      trustedPublicKeys: parsed.trustedPublicKeys,
-    });
-    const masterEnv = (process.env.WINHOOD_KEYSTORE_MASTER_SECRET || '').trim();
-    const macKey =
-      masterEnv.length >= 16
-        ? deriveHkdfPurposeKey(
-            Buffer.from(masterEnv, 'utf8'),
-            '77696e686f6f642d74727573742d7374',
-            'winhood:purpose:trust-store-mac:v2'
-          )
-        : Buffer.from(KeyManagementService.computeSha256(`winhood-trust-anchor:${storePath}`), 'hex');
-    const expectedMac = crypto.createHmac('sha256', macKey).update(canonicalBody, 'utf8').digest('hex');
-
-    if (parsed.integrityMacHex && parsed.integrityMacHex !== expectedMac) {
-      throw new Error(
-        `TRUST_STORE_INTEGRITY_VIOLATION: Assinatura de integridade do Trust Store (${trustStorePath}) inválida ou adulterada.`
-      );
-    }
-
-    // Verify each entry's publicKeyPem matches its recorded fingerprintSha256
-    for (const [kId, entry] of Object.entries(parsed.trustedPublicKeys)) {
-      const actualFp = KeyManagementService.computeSha256(entry.publicKeyPem);
-      if (actualFp !== entry.fingerprintSha256) {
-        throw new Error(
-          `TRUST_STORE_FINGERPRINT_MISMATCH: Chave pública ${kId} no Trust Store não corresponde ao fingerprint SHA-256 registrado.`
-        );
-      }
-    }
-
-    const pinnedRootFp = (process.env.WINHOOD_TRUST_ROOT_FINGERPRINT_SHA256 || '').trim();
-    if (pinnedRootFp && parsed.rootAnchorFingerprintSha256 !== pinnedRootFp) {
-      throw new Error(
-        'TRUST_STORE_ROOT_ANCHOR_MISMATCH: Fingerprint raiz do Trust Store diverge de WINHOOD_TRUST_ROOT_FINGERPRINT_SHA256.'
-      );
-    }
-
+    KeyManagementService.verifyTrustStoreDocument(parsed, storePath, trustStorePath);
     return parsed.trustedPublicKeys;
   }
 
@@ -1848,5 +1969,481 @@ export class KeyManagementService {
       trustedPublicKeys,
       rotationHistory: store.rotationHistory || [],
     };
+  }
+
+  private static withMasterSecretOverride<T>(masterSecret: string | undefined, fn: () => T): T {
+    if (masterSecret === undefined) {
+      return fn();
+    }
+    const previous = process.env.WINHOOD_KEYSTORE_MASTER_SECRET;
+    process.env.WINHOOD_KEYSTORE_MASTER_SECRET = masterSecret;
+    try {
+      return fn();
+    } finally {
+      if (previous === undefined) {
+        delete process.env.WINHOOD_KEYSTORE_MASTER_SECRET;
+      } else {
+        process.env.WINHOOD_KEYSTORE_MASTER_SECRET = previous;
+      }
+    }
+  }
+
+  private static extractErrorCode(err: unknown): string {
+    const msg = err instanceof Error ? err.message : String(err);
+    const colonIdx = msg.indexOf(':');
+    if (colonIdx > 0 && colonIdx <= 64) {
+      const prefix = msg.slice(0, colonIdx).trim();
+      if (/^[A-Z0-9_]+$/.test(prefix)) return prefix;
+    }
+    return 'KEYSTORE_VERIFICATION_ERROR';
+  }
+
+  private static inspectReadOnlyKeystoreFile(
+    storePath: string,
+    report: KeystoreVerificationReport
+  ): PersistedKeyStore | null {
+    const checksumPath = `${storePath}.sha256`;
+    const seqPath = `${storePath}.seq`;
+    const raw = fs.readFileSync(storePath, 'utf8');
+
+    if (fs.existsSync(checksumPath)) {
+      const expectedSha = fs.readFileSync(checksumPath, 'utf8').trim();
+      const actualSha = KeyManagementService.computeSha256(raw);
+      report.keystoreChecksumVerified = expectedSha === actualSha;
+      if (!report.keystoreChecksumVerified) {
+        report.state = 'KEYSTORE_CORRUPTED';
+        report.errorCode = 'KEYSTORE_INTEGRITY_VIOLATION';
+        report.diagnostics.push(`Checksum SHA-256 de ${storePath} não confere.`);
+        return null;
+      }
+    } else {
+      report.keystoreChecksumVerified = true;
+    }
+
+    let parsed: PersistedKeyStore;
+    try {
+      parsed = JSON.parse(raw) as PersistedKeyStore;
+    } catch {
+      report.state = 'KEYSTORE_CORRUPTED';
+      report.errorCode = 'KEYSTORE_CORRUPTED';
+      report.diagnostics.push(`JSON inválido em ${storePath}.`);
+      return null;
+    }
+
+    if (!parsed || !parsed.keysHex || !parsed.activeEvidenceKeyId || !parsed.activeVaultKeyId) {
+      report.state = 'KEYSTORE_CORRUPTED';
+      report.errorCode = 'KEYSTORE_CORRUPTED';
+      report.diagnostics.push(`Estrutura obrigatória ausente em ${storePath}.`);
+      return null;
+    }
+
+    report.providerMechanism = parsed.wrappedDek?.kekMechanism || 'HKDF_LOCAL_KEK_FILE';
+
+    if (fs.existsSync(seqPath) && typeof parsed.monotonicSequence === 'number') {
+      const recordedSeq = Number.parseInt(fs.readFileSync(seqPath, 'utf8').trim(), 10);
+      if (Number.isFinite(recordedSeq) && parsed.monotonicSequence < recordedSeq) {
+        report.monotonicSequenceVerified = false;
+        report.state = 'KEYSTORE_CORRUPTED';
+        report.errorCode = 'KEYSTORE_ROLLBACK_DETECTED';
+        report.diagnostics.push(
+          `Sequência monotônica do keystore (${parsed.monotonicSequence}) inferior ao anchor confirmado (${recordedSeq}).`
+        );
+        return null;
+      }
+    }
+    report.monotonicSequenceVerified = true;
+    return parsed;
+  }
+
+  private static inspectReadOnlyTrustStoreFile(
+    storePath: string,
+    trustStorePath: string,
+    effectiveSecret: string,
+    report: KeystoreVerificationReport
+  ): boolean {
+    let parsed: PersistedTrustStore;
+    try {
+      parsed = JSON.parse(fs.readFileSync(trustStorePath, 'utf8')) as PersistedTrustStore;
+    } catch {
+      report.state = 'TRUST_STORE_TAMPERED';
+      report.errorCode = 'TRUST_STORE_CORRUPTED';
+      report.hmacVerified = false;
+      report.diagnostics.push(`JSON inválido em ${trustStorePath}.`);
+      return false;
+    }
+    if (!parsed || !parsed.trustedPublicKeys || typeof parsed.trustedPublicKeys !== 'object') {
+      report.state = 'TRUST_STORE_TAMPERED';
+      report.errorCode = 'TRUST_STORE_INVALID_SCHEMA';
+      report.hmacVerified = false;
+      report.diagnostics.push(`Estrutura de chaves públicas inválida em ${trustStorePath}.`);
+      return false;
+    }
+
+    report.trustStoreIntegrityMacVersion = parsed.integrityMacVersion || 'WINHOOD-TRUST-MAC-V2-LEGACY';
+    report.trustStoreIntegrityKeyId = parsed.integrityKeyId || null;
+    report.legacyTrustStoreWithoutKeyId = !parsed.integrityKeyId;
+
+    const currentKeyId = KeyManagementService.computeTrustStoreIntegrityKeyId(storePath, effectiveSecret);
+    report.currentSecretKeyId = currentKeyId;
+
+    if (parsed.integrityKeyId) {
+      report.secretMatchesTrustStore = parsed.integrityKeyId === currentKeyId;
+    }
+
+    try {
+      KeyManagementService.verifyTrustStoreDocument(parsed, storePath, trustStorePath, effectiveSecret);
+      report.hmacVerified = true;
+      report.publicKeyFingerprintsVerified = true;
+      if (report.secretMatchesTrustStore === null) {
+        report.secretMatchesTrustStore = true;
+      }
+      return true;
+    } catch (err: unknown) {
+      const code = KeyManagementService.extractErrorCode(err);
+      report.errorCode = code;
+      report.diagnostics.push(err instanceof Error ? err.message : String(err));
+      if (code === 'TRUST_STORE_SECRET_MISMATCH') {
+        report.state = 'SECRET_MISMATCH';
+        report.hmacVerified = false;
+        report.secretMatchesTrustStore = false;
+      } else if (code === 'TRUST_STORE_FINGERPRINT_MISMATCH') {
+        report.state = 'TRUST_STORE_TAMPERED';
+        report.hmacVerified = true;
+        report.publicKeyFingerprintsVerified = false;
+      } else {
+        report.state = 'TRUST_STORE_TAMPERED';
+        report.hmacVerified = false;
+      }
+      return false;
+    }
+  }
+
+  private static verifyReadOnlyKeystoreDekUnwrap(
+    parsedStore: PersistedKeyStore,
+    storePath: string,
+    masterSecret: string | undefined,
+    report: KeystoreVerificationReport
+  ): boolean {
+    if (!parsedStore.wrappedDek) return true;
+    try {
+      KeyManagementService.withMasterSecretOverride(masterSecret, () => {
+        const dekBuffer = KeyManagementService.unwrapDekBuffer(parsedStore.wrappedDek!, storePath);
+        const activeVault = parsedStore.keysHex[parsedStore.activeVaultKeyId];
+        if (activeVault?.envelopeCipher) {
+          decryptWithAes256GcmEnvelope(
+            activeVault.envelopeCipher,
+            dekBuffer,
+            `winhood:key:${parsedStore.activeVaultKeyId}:${activeVault.purpose}`
+          );
+        }
+      });
+      report.dekUnwrapVerified = true;
+      return true;
+    } catch (err: unknown) {
+      const code = KeyManagementService.extractErrorCode(err);
+      report.dekUnwrapVerified = false;
+      report.errorCode = code;
+      report.diagnostics.push(err instanceof Error ? err.message : String(err));
+      if (code === 'KEYSTORE_GCM_AUTH_FAILED') {
+        report.state = 'SECRET_MISMATCH';
+      } else if (
+        code === 'KEYSTORE_PRODUCTION_PROVIDER_REQUIRED' ||
+        code === 'KEYSTORE_WEAK_OR_PLACEHOLDER_SECRET'
+      ) {
+        report.state = 'RECOVERY_REQUIRED';
+      } else {
+        report.state = 'KEYSTORE_CORRUPTED';
+      }
+      return false;
+    }
+  }
+
+  private static createInitialVerificationReport(
+    storePath: string,
+    trustStorePath: string,
+    keystoreExists: boolean,
+    trustStoreExists: boolean
+  ): KeystoreVerificationReport {
+    return {
+      state: 'NOT_EXECUTED',
+      canProceed: false,
+      keystorePath: storePath,
+      trustStorePath,
+      keystoreExists,
+      trustStoreExists,
+      providerMechanism: 'NONE',
+      trustStoreIntegrityMacVersion: null,
+      trustStoreIntegrityKeyId: null,
+      currentSecretKeyId: null,
+      secretMatchesTrustStore: null,
+      hmacVerified: null,
+      publicKeyFingerprintsVerified: null,
+      keystoreChecksumVerified: null,
+      monotonicSequenceVerified: null,
+      dekUnwrapVerified: null,
+      legacyTrustStoreWithoutKeyId: false,
+      errorCode: null,
+      diagnostics: [],
+    };
+  }
+
+  private static validateExternalSecretAvailability(
+    parsedStore: PersistedKeyStore | null,
+    effectiveSecret: string,
+    report: KeystoreVerificationReport
+  ): boolean {
+    const requiresExternalSecret =
+      parsedStore?.wrappedDek?.kekMechanism === 'HKDF_EXTERNAL_ENV' ||
+      KeyManagementService.resolveOperatingMode() === 'PRODUCTION_SECURE';
+
+    if (requiresExternalSecret && (!effectiveSecret || isWeakOrPlaceholderSecret(effectiveSecret))) {
+      report.state = 'RECOVERY_REQUIRED';
+      report.errorCode = effectiveSecret
+        ? 'KEYSTORE_WEAK_OR_PLACEHOLDER_SECRET'
+        : 'KEYSTORE_PRODUCTION_PROVIDER_REQUIRED';
+      report.diagnostics.push(
+        'Instalação existente requer o WINHOOD_KEYSTORE_MASTER_SECRET original válido para abrir o keystore e validar o Trust Store.'
+      );
+      return false;
+    }
+    return true;
+  }
+
+  /**
+   * Read-only pre-startup verification of persisted keystore & Trust Store.
+   * NEVER writes, mutates, or deletes any persisted file on disk.
+   */
+  public static verifyExistingKeystore(
+    options: KeystoreVerificationOptions = {}
+  ): KeystoreVerificationReport {
+    const storePath = KeyManagementService.getStorePath(options.customPath);
+    const trustStorePath = KeyManagementService.getTrustStorePath(options.customPath);
+    const keystoreExists = fs.existsSync(storePath);
+    const trustStoreExists = fs.existsSync(trustStorePath);
+
+    const report = KeyManagementService.createInitialVerificationReport(
+      storePath,
+      trustStorePath,
+      keystoreExists,
+      trustStoreExists
+    );
+
+    if (!keystoreExists && !trustStoreExists) {
+      report.state = 'NEW_INSTALLATION';
+      report.canProceed = true;
+      report.diagnostics.push('Nenhum keystore ou Trust Store persistido encontrado (primeira instalação).');
+      return report;
+    }
+
+    const effectiveSecret = (options.masterSecret ?? process.env.WINHOOD_KEYSTORE_MASTER_SECRET ?? '').trim();
+    const parsedStore = keystoreExists
+      ? KeyManagementService.inspectReadOnlyKeystoreFile(storePath, report)
+      : null;
+    if (keystoreExists && !parsedStore) return report;
+
+    if (!KeyManagementService.validateExternalSecretAvailability(parsedStore, effectiveSecret, report)) {
+      return report;
+    }
+
+    if (
+      trustStoreExists &&
+      !KeyManagementService.inspectReadOnlyTrustStoreFile(storePath, trustStorePath, effectiveSecret, report)
+    ) {
+      return report;
+    }
+
+    if (
+      parsedStore &&
+      !KeyManagementService.verifyReadOnlyKeystoreDekUnwrap(parsedStore, storePath, options.masterSecret, report)
+    ) {
+      return report;
+    }
+
+    report.state = options.secretRecoveredFromVault ? 'SECRET_RECOVERED' : 'VALID_EXISTING_INSTALLATION';
+    report.canProceed = true;
+    report.diagnostics.push(
+      options.secretRecoveredFromVault
+        ? 'Segredo recuperado do cofre do host e validado com integridade completa do keystore e Trust Store.'
+        : 'Keystore e Trust Store existentes validados com integridade completa.'
+    );
+    return report;
+  }
+
+  private static createRotationBackup(storePath: string, trustStorePath: string, backupBaseDir?: string): string {
+    const keysDir = path.dirname(storePath);
+    const rootBackupDir = backupBaseDir || path.join(keysDir, 'backups');
+    const stamp = new Date().toISOString().replaceAll(':', '-').replaceAll('.', '-');
+    const backupDir = path.join(rootBackupDir, `rotation-${stamp}-${crypto.randomBytes(4).toString('hex')}`);
+    fs.mkdirSync(backupDir, { recursive: true, mode: 0o700 });
+
+    const filesToCopy = [
+      storePath,
+      `${storePath}.sha256`,
+      `${storePath}.seq`,
+      `${storePath}.bak`,
+      trustStorePath,
+    ];
+    for (const filePath of filesToCopy) {
+      if (fs.existsSync(filePath)) {
+        const dest = path.join(backupDir, path.basename(filePath));
+        fs.copyFileSync(filePath, dest);
+        try {
+          fs.chmodSync(dest, 0o600);
+        } catch {
+          // Windows ACLs govern permissions
+        }
+      }
+    }
+    return backupDir;
+  }
+
+  private static restoreRotationBackup(backupDir: string, storePath: string, trustStorePath: string): void {
+    const targets = [
+      storePath,
+      `${storePath}.sha256`,
+      `${storePath}.seq`,
+      `${storePath}.bak`,
+      trustStorePath,
+    ];
+    for (const target of targets) {
+      const src = path.join(backupDir, path.basename(target));
+      if (fs.existsSync(src)) {
+        const tmp = `${target}.rollback-${process.pid}-${crypto.randomBytes(4).toString('hex')}`;
+        fs.copyFileSync(src, tmp);
+        fs.renameSync(tmp, target);
+        try {
+          fs.chmodSync(target, 0o600);
+        } catch {
+          // ignore on Windows
+        }
+      }
+    }
+  }
+
+  /**
+   * Controlled transactional rotation of WINHOOD_KEYSTORE_MASTER_SECRET.
+   * Re-wraps the existing 256-bit DEK under the new master secret and re-signs the Trust Store
+   * so all encrypted data remains readable without data loss. Automatically rolls back on failure.
+   */
+  public static rotateMasterSecret(options: MasterSecretRotationOptions): MasterSecretRotationResult {
+    const currentSecret = (options.currentMasterSecret || '').trim();
+    if (currentSecret.length < 32 || isWeakOrPlaceholderSecret(currentSecret)) {
+      throw new Error(
+        'KEYSTORE_ROTATION_INVALID_CURRENT_SECRET: Segredo atual ausente, curto (< 32 caracteres) ou placeholder.'
+      );
+    }
+
+    const newSecret = (options.newMasterSecret || crypto.randomBytes(32).toString('hex')).trim();
+    if (newSecret.length < 32 || isWeakOrPlaceholderSecret(newSecret)) {
+      throw new Error(
+        'KEYSTORE_ROTATION_INVALID_NEW_SECRET: Novo segredo ausente, curto (< 32 caracteres) ou de baixa entropia.'
+      );
+    }
+    if (newSecret === currentSecret) {
+      throw new Error('KEYSTORE_ROTATION_SAME_SECRET: O novo segredo deve ser diferente do segredo atual.');
+    }
+    const workerToken = (process.env.WINHOOD_SCANNER_WORKER_TOKEN || '').trim();
+    if (workerToken && newSecret === workerToken) {
+      throw new Error(
+        'KEYSTORE_SECRET_DOMAIN_VIOLATION: O novo WINHOOD_KEYSTORE_MASTER_SECRET não pode ser igual ao WINHOOD_SCANNER_WORKER_TOKEN.'
+      );
+    }
+
+    const storePath = KeyManagementService.getStorePath(options.storePath);
+    const trustStorePath = KeyManagementService.getTrustStorePath(options.storePath);
+
+    const preCheck = KeyManagementService.verifyExistingKeystore({
+      customPath: storePath,
+      masterSecret: currentSecret,
+    });
+    if (!preCheck.canProceed || preCheck.state === 'NEW_INSTALLATION') {
+      throw new Error(
+        `KEYSTORE_ROTATION_PRECHECK_FAILED: Instalação não pôde ser validada com o segredo atual (${preCheck.state}: ${preCheck.errorCode || preCheck.diagnostics.join('; ')}).`
+      );
+    }
+
+    const previousIntegrityKeyId = KeyManagementService.computeTrustStoreIntegrityKeyId(storePath, currentSecret);
+    const newIntegrityKeyId = KeyManagementService.computeTrustStoreIntegrityKeyId(storePath, newSecret);
+    const backupDir = KeyManagementService.createRotationBackup(storePath, trustStorePath, options.backupBaseDir);
+
+    try {
+      const { store, dekBuffer, originalVaultHex, originalHmacHex } = KeyManagementService.withMasterSecretOverride(
+        currentSecret,
+        () => {
+          const loaded = KeyManagementService.readVerifiedStoreFile(storePath);
+          if (!loaded || !loaded.store.wrappedDek) {
+            throw new Error('KEYSTORE_ROTATION_MISSING_ENVELOPE: Keystore sem envelope DEK válido.');
+          }
+          const unwrappedDek = KeyManagementService.unwrapDekBuffer(loaded.store.wrappedDek, storePath);
+          const vaultHex = KeyManagementService.decryptSymmetricKeyHex(
+            loaded.store,
+            loaded.store.activeVaultKeyId,
+            storePath
+          );
+          const hmacHex = KeyManagementService.decryptSymmetricKeyHex(
+            loaded.store,
+            loaded.store.activeEvidenceKeyId,
+            storePath
+          );
+          return {
+            store: loaded.store,
+            dekBuffer: unwrappedDek,
+            originalVaultHex: vaultHex,
+            originalHmacHex: hmacHex,
+          };
+        }
+      );
+
+      const newSequence = KeyManagementService.withMasterSecretOverride(newSecret, () => {
+        const now = new Date().toISOString();
+        const rewrappedDek = KeyManagementService.wrapDekBuffer(dekBuffer, storePath);
+        rewrappedDek.rotatedAt = now;
+        store.wrappedDek = rewrappedDek;
+        store.rotationHistory = store.rotationHistory || [];
+        store.rotationHistory.push({
+          timestamp: now,
+          purpose: 'TOKEN_VAULT_AES256',
+          previousKeyId: previousIntegrityKeyId,
+          newKeyId: newIntegrityKeyId,
+          reason: 'Rotação controlada do WINHOOD_KEYSTORE_MASTER_SECRET (rewrap transacional de DEK e re-assinatura do Trust Store)',
+          monotonicSequence: (store.monotonicSequence || 0) + 1,
+        });
+        KeyManagementService.persistStore(store, storePath);
+
+        const postCheck = KeyManagementService.verifyExistingKeystore({
+          customPath: storePath,
+          masterSecret: newSecret,
+        });
+        if (!postCheck.canProceed) {
+          throw new Error(
+            `KEYSTORE_ROTATION_POSTCHECK_FAILED: Validação pós-rotação falhou (${postCheck.state}: ${postCheck.errorCode}).`
+          );
+        }
+
+        const verifiedVaultHex = KeyManagementService.decryptSymmetricKeyHex(store, store.activeVaultKeyId, storePath);
+        const verifiedHmacHex = KeyManagementService.decryptSymmetricKeyHex(store, store.activeEvidenceKeyId, storePath);
+        if (verifiedVaultHex !== originalVaultHex || verifiedHmacHex !== originalHmacHex) {
+          throw new Error(
+            'KEYSTORE_ROTATION_DECRYPT_MISMATCH: Chaves derivadas após rotação divergem do material original.'
+          );
+        }
+        return store.monotonicSequence || 1;
+      });
+
+      return {
+        rotated: true,
+        storePath,
+        trustStorePath,
+        backupDir,
+        previousIntegrityKeyId,
+        newIntegrityKeyId,
+        newMasterSecret: newSecret,
+        monotonicSequence: newSequence,
+        verifiedAfterRotation: true,
+      };
+    } catch (err: unknown) {
+      KeyManagementService.restoreRotationBackup(backupDir, storePath, trustStorePath);
+      throw err;
+    }
   }
 }

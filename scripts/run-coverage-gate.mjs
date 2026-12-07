@@ -83,6 +83,7 @@ const testFiles = [
   'src/security/backendHardening.test.ts',
   'src/security/remediationP0P1.test.ts',
   'src/security/dockerProductionAudit.test.ts',
+  'src/security/dockerSecretVault.test.ts',
   'src/worker/scannersValidation.test.ts',
   'src/integrations/mqr-bridge/mqrMethodology.test.ts',
   'src/integrations/mqr-bridge/sonarParity.test.ts',
