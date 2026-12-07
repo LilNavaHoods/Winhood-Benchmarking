@@ -1,12 +1,12 @@
 # WinHood Public Rule & Secrets Catalog
 
-- **Rule Engine Version:** `4.3.0`
+- **Rule Engine Version:** `4.4.1` (36 built-in rules — 100% audited via `RuleRegistry.auditCatalogCompleteness()`)
 - **Secrets Catalog Version:** `2026.11.0`
 - **Standards Mapping:** CWE, OWASP Top 10 (2021), CWE Top 25, CVSS v3.x, SARIF 2.1.0
 
-WinHood acts strictly as an **independent audit, evidence, and comparative benchmarking layer** speaking open standards. Every built-in rule carries a stable rule ID, SemVer rule version, CWE/OWASP metadata, CVSS base score, and positive/negative code examples.
+WinHood acts strictly as an **independent audit, evidence, and comparative benchmarking layer** speaking open standards. Every built-in rule carries a unique stable rule ID, title, technical description, SemVer rule version, CWE/OWASP metadata, CVSS base score, remediation guidance, explicit `evidenceRequirement`, and verified positive/negative code examples.
 
-> Machine-readable live catalog: `GET /api/rules/catalog` and `GET /api/secrets/catalog` or `npx winhood rules`.
+> Machine-readable live catalog: `GET /api/rules/catalog` and `GET /api/secrets/catalog`, `npx winhood rules`, or precision benchmark via `npm run benchmark:precision`.
 
 ---
 

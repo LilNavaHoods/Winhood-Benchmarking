@@ -4,6 +4,15 @@ Todas as mudanças notáveis da plataforma **WinHood Benchmarking** seguem **Ver
 
 ---
 
+## [4.4.1] - 2026-12-07 — Benchmark Independente de Precisão, Auditoria de Catálogo (36 Regras), Paridade SonarCloud (12 Métricas), Auditoria Docker e Relatório de Reprodutibilidade
+
+- **Catálogo de Regras v4.4.1 e Auditoria de Scanners (`src/analyzers/RuleRegistry.ts`, `src/analyzers/plugins/AnalyzerPluginSystem.ts`, `src/analyzers/precisionAudit.test.ts`):** Expansão para 36 regras com 100% de metadados obrigatórios auditados via `RuleRegistry.auditCatalogCompleteness()` (`taint:S5135` CWE-502, `iac:GHA-002` CWE-829, criptografia desabilitada em `iac:TF-002`, suporte a `Dockerfile.*` e redução de falsos positivos em `iac:GHA-001`), além de validação automatizada nas 12 classes de vulnerabilidade.
+- **Benchmark Independente de Precisão (`src/validation/PrecisionBenchmarkSuite.ts`, `npm run benchmark:precision`):** Corpus de 29 casos com separação explícita entre proveniência real externa, padrão adaptado e sintético interno, métricas exatas `TP`/`FP`/`TN`/`FN`/`Precision`/`Recall`/`F1-Score`/`Accuracy` (retornando `NOT_MEASURED` em denominadores nulos), IC 95% de Wilson, digests SHA-256 e relatórios JSON + HTML5.
+- **Comparador de Paridade SonarCloud (`src/integrations/mqr-bridge/SonarParityComparator.ts`):** Comparação estruturada das 12 métricas obrigatórias e achados via mapeamento explícito `WINHOOD_TO_SONAR_RULE_MAP`, marcando regras não mapeadas como `NOT_COMPARABLE` e bloqueando alegações de equivalência quando o SonarCloud não for executado.
+- **Auditoria de Produção Docker e Relatório de Reprodutibilidade (`src/security/DockerProductionAudit.ts`, `src/reports/ReproducibilityValidationReport.ts`, `npm run verify:docker-audit`, `npm run report:validation`):** Verificação estática dos 11 controles de segurança Docker, testes reais de carga/concorrência/queda-recuperação/persistência nos bundles de produção (`dist-server/`) e relatório externo reproduzível (JSON, HTML5, Markdown) com taxonomia estrita de 6 estados.
+
+---
+
 ## [4.4.0] - 2026-11-29 — Estabilização Docker-First (4 Módulos), Scanners v2.7.1/v10.15.0, Gate Rigoroso nos 13 Domínios e Prontidão para Release
 
 ### Módulo 1 & Módulo 2 — Docker-First, Worker Isolado e Qualidade Analítica

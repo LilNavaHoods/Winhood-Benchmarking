@@ -1,0 +1,205 @@
+{
+  "schemaVersion": "1.0.0",
+  "winhoodVersion": "4.4.0",
+  "commitOrWorkspaceSha256": "f6870c2aaf7faeada5614edee52352b10f8d9c126c4f65c04cf95e2ff5729a75",
+  "environment": {
+    "osPlatform": "linux",
+    "osRelease": "4.19.0-gvisor",
+    "arch": "x64",
+    "nodeVersion": "v22.23.5",
+    "cpuCores": 4,
+    "totalMemoryMb": 12288
+  },
+  "analyzedProject": {
+    "name": "WinHood Benchmarking Precision Corpus + Production Manifests",
+    "scope": "12 vulnerability classes (29 curated cases) + 11 Docker security controls + self-hosted production runtime audit",
+    "filesAnalyzed": 29,
+    "ruleCatalogVersion": "4.4.1",
+    "ruleCatalogTotalRules": 36,
+    "ruleCatalogSha256": "bc6e218e73de281af04e58b937f7672981e7d7b3298679d01fb803455a9e063f"
+  },
+  "scanners": [
+    {
+      "id": "winhood-native-ast-taint",
+      "name": "WinHood Native AST/Taint/Secrets/IaC",
+      "version": "4.4.1",
+      "state": "EXECUTED",
+      "notes": "36 regras nativas auditadas (100% catálogo completo)."
+    },
+    {
+      "id": "winhood-sca-correlator",
+      "name": "WinHood Native SCA & SBOM Correlator",
+      "version": "4.4.0",
+      "state": "EXECUTED",
+      "notes": "Correlação offline determinística sobre package.json / lockfiles."
+    },
+    {
+      "id": "eslint",
+      "name": "ESLint (External Worker)",
+      "version": "10.15.0",
+      "state": "NOT_EXECUTED",
+      "notes": "Disponível no container winhood-scanner-worker (execução em container Docker não realizada neste host)."
+    },
+    {
+      "id": "ruff",
+      "name": "Ruff (External Worker)",
+      "version": "0.9.6",
+      "state": "NOT_EXECUTED",
+      "notes": "Disponível no container winhood-scanner-worker."
+    },
+    {
+      "id": "bandit",
+      "name": "Bandit (External Worker)",
+      "version": "1.8.3",
+      "state": "NOT_EXECUTED",
+      "notes": "Disponível no container winhood-scanner-worker."
+    },
+    {
+      "id": "semgrep",
+      "name": "Semgrep (External Worker)",
+      "version": "1.109.0",
+      "state": "NOT_EXECUTED",
+      "notes": "Disponível no container winhood-scanner-worker com regras offline."
+    },
+    {
+      "id": "gitleaks",
+      "name": "Gitleaks (External Worker)",
+      "version": "8.24.0",
+      "state": "NOT_EXECUTED",
+      "notes": "Disponível no container winhood-scanner-worker."
+    },
+    {
+      "id": "osv-scanner",
+      "name": "OSV-Scanner (External Worker)",
+      "version": "2.7.1",
+      "state": "NOT_EXECUTED",
+      "notes": "Disponível no container winhood-scanner-worker."
+    },
+    {
+      "id": "syft-grype",
+      "name": "Syft + Grype (External Worker)",
+      "version": "1.20.0 / 0.89.0",
+      "state": "NOT_EXECUTED",
+      "notes": "Disponível no container winhood-scanner-worker."
+    }
+  ],
+  "vulnerabilityDatabases": [
+    {
+      "id": "winhood-builtin-sca-advisories",
+      "version": "4.4.0",
+      "state": "EXECUTED",
+      "freshnessNotes": "Base offline embutida para correlação SCA determinística; não substitui feeds NVD/OSV atualizados."
+    },
+    {
+      "id": "grype-offline-db",
+      "version": "NOT_MEASURED",
+      "state": "NOT_EXECUTED",
+      "freshnessNotes": "Atualizada via scripts/docker-update-scanner-dbs.sh no volume winhood_scanner_cache."
+    },
+    {
+      "id": "osv-local-db",
+      "version": "NOT_MEASURED",
+      "state": "NOT_EXECUTED",
+      "freshnessNotes": "Atualizada via scripts/docker-update-scanner-dbs.sh no volume winhood_scanner_cache."
+    }
+  ],
+  "precisionBenchmarkSummary": {
+    "state": "PASSED",
+    "totalCases": 29,
+    "tp": 15,
+    "fp": 0,
+    "tn": 14,
+    "fn": 0,
+    "precision": 1,
+    "recall": 1,
+    "f1Score": 1,
+    "accuracy": 1,
+    "realExternalCasesCount": 0,
+    "referenceAdaptedCasesCount": 12,
+    "internalSyntheticCasesCount": 17,
+    "reportSha256": "c27a8b78ebdfeabb9c9c231a35ebab878906b8d7f1ad2a53092413245943d84e"
+  },
+  "sonarCloudParitySummary": {
+    "state": "NOT_EXECUTED",
+    "metricsComparedCount": 0,
+    "totalMandatoryMetrics": 12,
+    "matchedFindingsCount": 0,
+    "notComparableFindingsCount": 0,
+    "equivalenceClaimAllowed": false,
+    "reportSha256": "bb75c03d32f41cc39745fb3ae50e03581d897e5dc1b96d257111e2ffdd1958c8"
+  },
+  "dockerProductionAuditSummary": {
+    "staticSecurityState": "PASSED",
+    "passedControls": 11,
+    "totalControls": 11,
+    "dockerDaemonState": "NOT_EXECUTED",
+    "selfHostedRuntimeState": "PASSED",
+    "failureRate": 0,
+    "reportSha256": "65d295039743f9037c188fbbaea1b6438559fbf0eed299dacde5bef21dc065b8"
+  },
+  "evidenceHashes": {
+    "ruleCatalog": "bc6e218e73de281af04e58b937f7672981e7d7b3298679d01fb803455a9e063f",
+    "precisionBenchmarkReport": "c27a8b78ebdfeabb9c9c231a35ebab878906b8d7f1ad2a53092413245943d84e",
+    "sonarParityReport": "bb75c03d32f41cc39745fb3ae50e03581d897e5dc1b96d257111e2ffdd1958c8",
+    "dockerProductionAudit": "65d295039743f9037c188fbbaea1b6438559fbf0eed299dacde5bef21dc065b8"
+  },
+  "knownLimitations": [
+    "A precisão nativa medida sobre corpus de referência/sintético não substitui validação contra projetos open-source reais completos.",
+    "Regras nativas sem equivalente explícito no registro WINHOOD_TO_SONAR_RULE_MAP permanecem marcadas como NOT_COMPARABLE.",
+    "Scanners externos (ruff, bandit, semgrep, gitleaks, osv-scanner, syft, grype) exigem o container winhood-scanner-worker com bases offline atualizadas."
+  ],
+  "notExecutedItems": [
+    {
+      "item": "Corpus externo real (OWASP Benchmark / Juliet / repos OSS completos)",
+      "state": "NOT_EXECUTED",
+      "reason": "Nenhum caso REAL_EXTERNAL_BENCHMARK foi carregado nesta execução; apenas padrões adaptados de referência e casos sintéticos internos foram medidos."
+    },
+    {
+      "item": "Execução ao vivo contra API remota do SonarCloud",
+      "state": "NOT_EXECUTED",
+      "reason": "Sem token/snapshot remoto do SonarCloud configurado; nenhuma equivalência com SonarCloud pode ser afirmada."
+    },
+    {
+      "item": "Build e boot ao vivo de containers via Docker daemon",
+      "state": "NOT_EXECUTED",
+      "reason": "Docker CLI/daemon não disponível neste ambiente; execução de containers não realizada (registrada honestamente como NOT_EXECUTED)."
+    },
+    {
+      "item": "Scanner externo ESLint (External Worker)",
+      "state": "NOT_EXECUTED",
+      "reason": "Disponível no container winhood-scanner-worker (execução em container Docker não realizada neste host)."
+    },
+    {
+      "item": "Scanner externo Ruff (External Worker)",
+      "state": "NOT_EXECUTED",
+      "reason": "Disponível no container winhood-scanner-worker."
+    },
+    {
+      "item": "Scanner externo Bandit (External Worker)",
+      "state": "NOT_EXECUTED",
+      "reason": "Disponível no container winhood-scanner-worker."
+    },
+    {
+      "item": "Scanner externo Semgrep (External Worker)",
+      "state": "NOT_EXECUTED",
+      "reason": "Disponível no container winhood-scanner-worker com regras offline."
+    },
+    {
+      "item": "Scanner externo Gitleaks (External Worker)",
+      "state": "NOT_EXECUTED",
+      "reason": "Disponível no container winhood-scanner-worker."
+    },
+    {
+      "item": "Scanner externo OSV-Scanner (External Worker)",
+      "state": "NOT_EXECUTED",
+      "reason": "Disponível no container winhood-scanner-worker."
+    },
+    {
+      "item": "Scanner externo Syft + Grype (External Worker)",
+      "state": "NOT_EXECUTED",
+      "reason": "Disponível no container winhood-scanner-worker."
+    }
+  ],
+  "generatedAt": "2026-12-07T14:44:00.707Z",
+  "reportSha256": "fa319ebf794e8b4f86fdfa98e2508ca04f65e475ea6b46f303029ad6d47093e4"
+}

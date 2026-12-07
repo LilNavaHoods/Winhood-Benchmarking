@@ -287,14 +287,12 @@ Consulte [`SECURITY.md`](./SECURITY.md), [`SECURITY_ARCHITECTURE.md`](./SECURITY
 
 | Documento | Conteúdo |
 | :--- | :--- |
-| [`docs/audits/archive/RELEASE_READINESS_REPORT.md`](./docs/audits/archive/RELEASE_READINESS_REPORT.md) | Relatório consolidado de prontidão para release (4 módulos, evidências reais e itens `NOT_EXECUTED`) |
-| [`DOCKER_LOCAL_WEB.md`](./DOCKER_LOCAL_WEB.md) | Topologia Docker, volumes, healthchecks e validação E2E |
-| [`docs/audits/archive/SCANNER_CAPABILITIES_REPORT.md`](./docs/audits/archive/SCANNER_CAPABILITIES_REPORT.md) | Matriz de scanners empacotados vs opcionais, offline DBs e self-tests |
-| [`docs/audits/archive/AUDIT_REMEDIATION_REPORT.md`](./docs/audits/archive/AUDIT_REMEDIATION_REPORT.md) | Relatório consolidado de remediação técnica, segurança e confiabilidade |
-| [`docs/audits/archive/COVERAGE_VALIDATION_REPORT.md`](./docs/audits/archive/COVERAGE_VALIDATION_REPORT.md) | Validação de cobertura real `c8` nos 13 domínios oficiais |
-| [`docs/audits/archive/SONARCLOUD_REMEDIATION_REPORT.md`](./docs/audits/archive/SONARCLOUD_REMEDIATION_REPORT.md) | Remediação dos apontamentos SonarCloud, cobertura LCOV e duplicação |
-| [`docs/audits/archive/CI_VALIDATION_REPORT.md`](./docs/audits/archive/CI_VALIDATION_REPORT.md) | Diagnóstico e validação dos workflows de CI/CD |
-| [`ARCHITECTURE.md`](./ARCHITECTURE.md) | Arquitetura de backend, analisadores, storage e worker |
+| [`DOCKER_LOCAL_WEB.md`](./DOCKER_LOCAL_WEB.md) | Topologia Docker, volumes, healthchecks, auditoria de hardening e validação E2E |
+| [`docs/LIMITATIONS.md`](./docs/LIMITATIONS.md) | Limitações conhecidas, escopo real de scanners e transparência metodológica |
+| [`docs/BIASES.md`](./docs/BIASES.md) | Análise de vieses, mitigação de falsos positivos e separação de proveniência |
+| [`docs/CONFIDENCE_MODEL.md`](./docs/CONFIDENCE_MODEL.md) | Modelo de confiança estatística, evidências SHA-256 e IC 95% de Wilson |
+| [`docs/MIGRATION.md`](./docs/MIGRATION.md) | Guia de migração entre versões e engine SQLite WAL |
+| [`ARCHITECTURE.md`](./ARCHITECTURE.md) | Arquitetura de backend, analisadores, storage, worker e camada de validação |
 | [`API_REFERENCE.md`](./API_REFERENCE.md) | Contratos de endpoints REST |
 | [`MQR_METHODOLOGY.md`](./MQR_METHODOLOGY.md) | Metodologia de impacto, severidade e ratings |
 | [`RULE_CATALOG.md`](./RULE_CATALOG.md) | Catálogo versionado de regras estáticas |
@@ -313,6 +311,9 @@ npm run lint
 npm test
 npm run test:coverage
 npm run build && npm run build:server
+npm run benchmark:precision
+npm run verify:docker-audit
+npm run report:validation
 node scripts/verify-independent-positioning.mjs
 node scripts/verify-docker-local-web.mjs --self-hosted
 ./node_modules/.bin/tsx cli/winhood-cli.ts analyze --path ./src --name WinHoodSelfAudit

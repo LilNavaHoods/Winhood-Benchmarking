@@ -1,0 +1,266 @@
+{
+  "schemaVersion": "1.0.0",
+  "staticSecurityAudit": {
+    "schemaVersion": "1.0.0",
+    "auditedRoot": "/app/applet",
+    "overallStatus": "PASSED",
+    "totalControls": 11,
+    "passedControls": 11,
+    "failedControls": 0,
+    "manifests": [
+      {
+        "file": "Dockerfile",
+        "exists": true,
+        "bytes": 3039,
+        "sha256": "f5500f2f6095cfb258e4fefc4ed3d29ab7396c2e03c705c50ef65b3eb95e50d2"
+      },
+      {
+        "file": "Dockerfile.scanner-worker",
+        "exists": true,
+        "bytes": 8378,
+        "sha256": "c417bb5430c86885d0cd6bd41d10b3be2951de982bcf7ad1ff3fd56d3669a204"
+      },
+      {
+        "file": "docker-compose.yml",
+        "exists": true,
+        "bytes": 3925,
+        "sha256": "82cf0e8cfc84adae80e5d65de80608c44aa81972150098cecb4f7166c1431c6d"
+      },
+      {
+        "file": ".env.docker.example",
+        "exists": true,
+        "bytes": 1163,
+        "sha256": "ed1dfa2e39a6e110330e76b3d0f5d15c79a39f6e4a2fdbb13413ce32b9a786bf"
+      }
+    ],
+    "controls": [
+      {
+        "controlId": "DOCKER-SEC-01",
+        "title": "Execução não-root com UID/GID 1001 em todos os containers",
+        "severity": "CRITICAL",
+        "status": "PASSED",
+        "evidence": [
+          "Dockerfile: USER winhood",
+          "Dockerfile: UID/GID 1001 fixado",
+          "Dockerfile.scanner-worker: USER winhood",
+          "Dockerfile.scanner-worker: UID/GID 1001 fixado"
+        ],
+        "findings": []
+      },
+      {
+        "controlId": "DOCKER-SEC-02",
+        "title": "Ausência de montagem de /var/run/docker.sock",
+        "severity": "CRITICAL",
+        "status": "PASSED",
+        "evidence": [
+          "Dockerfile: sem montagem de docker.sock",
+          "Dockerfile.scanner-worker: sem montagem de docker.sock",
+          "docker-compose.yml: sem montagem de docker.sock"
+        ],
+        "findings": []
+      },
+      {
+        "controlId": "DOCKER-SEC-03",
+        "title": "Exposição de portas restrita a 127.0.0.1 (Local-First)",
+        "severity": "CRITICAL",
+        "status": "PASSED",
+        "evidence": [
+          "porta loopback validada: 127.0.0.1:${WINHOOD_PORT:-3000}:3000",
+          "porta loopback validada: 127.0.0.1:9000:9000"
+        ],
+        "findings": []
+      },
+      {
+        "controlId": "DOCKER-SEC-04",
+        "title": "Isolamento de rede interna (internal: true) para winhood-scanner-worker",
+        "severity": "CRITICAL",
+        "status": "PASSED",
+        "evidence": [
+          "rede winhood_scanner_internal configurada com internal: true",
+          "winhood-scanner-worker sem publicação de portas no host",
+          "winhood-scanner-worker restrito à rede interna"
+        ],
+        "findings": []
+      },
+      {
+        "controlId": "DOCKER-SEC-05",
+        "title": "Rootfs read_only no scanner-worker e tmpfs noexec,nosuid",
+        "severity": "HIGH",
+        "status": "PASSED",
+        "evidence": [
+          "winhood-scanner-worker com read_only: true",
+          "tmpfs endurecido: /tmp/winhood-workspaces:rw,noexec,nosuid,size=512m",
+          "tmpfs endurecido: /tmp:rw,noexec,nosuid,size=256m",
+          "tmpfs endurecido: /tmp/winhood-workspaces:rw,noexec,nosuid,size=512m",
+          "tmpfs endurecido: /home/winhood/.semgrep:rw,noexec,nosuid,size=64m",
+          "tmpfs endurecido: /home/winhood/.cache:rw,noexec,nosuid,size=64m"
+        ],
+        "findings": []
+      },
+      {
+        "controlId": "DOCKER-SEC-06",
+        "title": "Remoção total de capabilities (cap_drop: ALL) e no-new-privileges:true",
+        "severity": "CRITICAL",
+        "status": "PASSED",
+        "evidence": [
+          "cap_drop: [ALL] aplicado em 2 serviços core",
+          "no-new-privileges:true aplicado em 3 serviços"
+        ],
+        "findings": []
+      },
+      {
+        "controlId": "DOCKER-SEC-07",
+        "title": "Limites explícitos de memória, PIDs e CPU contra exaustão de recursos",
+        "severity": "HIGH",
+        "status": "PASSED",
+        "evidence": [
+          "mem_limit definido (2 serviços)",
+          "pids_limit definido (2 serviços)",
+          "cpus definido (1 serviço(s))"
+        ],
+        "findings": []
+      },
+      {
+        "controlId": "DOCKER-SEC-08",
+        "title": "Isolamento de workspaces temporários com chmod 700",
+        "severity": "HIGH",
+        "status": "PASSED",
+        "evidence": [
+          "Dockerfile: WINHOOD_TEMP_WORKSPACE_DIR configurado",
+          "Dockerfile: permissão restritiva chmod 700 em /tmp/winhood-workspaces",
+          "Dockerfile.scanner-worker: WINHOOD_TEMP_WORKSPACE_DIR configurado",
+          "Dockerfile.scanner-worker: permissão restritiva chmod 700 em /tmp/winhood-workspaces"
+        ],
+        "findings": []
+      },
+      {
+        "controlId": "DOCKER-SEC-09",
+        "title": "Imagens base fixadas (sem :latest) e verificação SHA-256/TLS 1.2 de binários",
+        "severity": "CRITICAL",
+        "status": "PASSED",
+        "evidence": [
+          "Dockerfile: FROM node:22.21.1-bookworm-slim",
+          "Dockerfile: FROM node:22.21.1-bookworm-slim",
+          "Dockerfile: FROM node:22.21.1-bookworm-slim",
+          "Dockerfile.scanner-worker: FROM node:22.21.1-bookworm-slim",
+          "Dockerfile.scanner-worker: FROM node:22.21.1-bookworm-slim",
+          "Dockerfile.scanner-worker: FROM node:22.21.1-bookworm-slim",
+          "Dockerfile.scanner-worker: 4 verificações sha256sum -c de binários externos",
+          "Dockerfile.scanner-worker: 8 downloads com HTTPS/TLS 1.2 obrigatório"
+        ],
+        "findings": []
+      },
+      {
+        "controlId": "DOCKER-SEC-10",
+        "title": "Proteção de segredos em .env.docker.example e docker-compose.yml",
+        "severity": "CRITICAL",
+        "status": "PASSED",
+        "evidence": [
+          ".env.docker.example contém apenas placeholders (sem segredos reais)",
+          "docker-compose.yml não embute segredos no environment (usa env_file .env.docker)"
+        ],
+        "findings": []
+      },
+      {
+        "controlId": "DOCKER-SEC-11",
+        "title": "Healthchecks configurados no app, worker e orquestração Compose",
+        "severity": "MEDIUM",
+        "status": "PASSED",
+        "evidence": [
+          "Dockerfile: HEALTHCHECK configurado em /api/health",
+          "Dockerfile.scanner-worker: HEALTHCHECK configurado em /worker/health",
+          "docker-compose.yml: depends_on aguarda condition: service_healthy"
+        ],
+        "findings": []
+      }
+    ],
+    "auditedAt": "2026-12-07T14:43:53.852Z",
+    "reportSha256": "1b9b81c3e22984df803942a7f37c50865e7e09b6d079b929fa38aefcaa611791"
+  },
+  "dockerDaemonExecution": {
+    "status": "NOT_EXECUTED",
+    "dockerVersion": null,
+    "composeVersion": null,
+    "reason": "Docker CLI/daemon não disponível neste ambiente; execução de containers não realizada (registrada honestamente como NOT_EXECUTED)."
+  },
+  "selfHostedRuntimeAudit": {
+    "status": "PASSED",
+    "workerStartupMs": 398,
+    "serverStartupMs": 1548,
+    "projectBenchmarks": [
+      {
+        "tier": "SMALL",
+        "fileCount": 3,
+        "durationMs": 321,
+        "findingsCount": 2,
+        "peakRssMb": 157.01,
+        "cpuUserMs": 120,
+        "cpuSystemMs": 0,
+        "status": "PASSED"
+      },
+      {
+        "tier": "MEDIUM",
+        "fileCount": 25,
+        "durationMs": 310,
+        "findingsCount": 8,
+        "peakRssMb": 159.13,
+        "cpuUserMs": 10,
+        "cpuSystemMs": 0,
+        "status": "PASSED"
+      },
+      {
+        "tier": "LARGE",
+        "fileCount": 100,
+        "durationMs": 468,
+        "findingsCount": 30,
+        "peakRssMb": 161.14,
+        "cpuUserMs": 20,
+        "cpuSystemMs": 0,
+        "status": "PASSED"
+      }
+    ],
+    "concurrencyTest": {
+      "status": "PASSED",
+      "parallelRuns": 3,
+      "succeededRuns": 3,
+      "failedRuns": 0,
+      "totalDurationMs": 902
+    },
+    "workerFailureRecoveryTest": {
+      "status": "PASSED",
+      "serverRemainedHealthyDuringOutage": true,
+      "outageDetectedByApi": true,
+      "recoveredAfterRespawn": true
+    },
+    "scaOfflineDbAudit": {
+      "status": "PASSED",
+      "workerReachable": true,
+      "availableScanners": [],
+      "offlineDbWarnings": [
+        "semgrep: indisponível no host local (UNAVAILABLE).",
+        "codeql: indisponível no host local (UNAVAILABLE).",
+        "gitleaks: indisponível no host local (UNAVAILABLE).",
+        "eslint: indisponível no host local (UNAVAILABLE).",
+        "ruff: indisponível no host local (UNAVAILABLE).",
+        "bandit: indisponível no host local (UNAVAILABLE).",
+        "roslyn: indisponível no host local (UNAVAILABLE).",
+        "spotbugs: indisponível no host local (UNAVAILABLE).",
+        "checkstyle: indisponível no host local (UNAVAILABLE).",
+        "osv-scanner: indisponível no host local (UNAVAILABLE).",
+        "syft: indisponível no host local (UNAVAILABLE).",
+        "grype: indisponível no host local (UNAVAILABLE).",
+        "trivy: indisponível no host local (UNAVAILABLE)."
+      ]
+    },
+    "gracefulShutdownAndPersistence": {
+      "status": "PASSED",
+      "serverExitCode": 0,
+      "workerExitCode": 0,
+      "persistedProjectVerifiedAfterRestart": true,
+      "plaintextAuditClean": true
+    },
+    "failureRate": 0
+  },
+  "auditedAt": "2026-12-07T14:43:59.523Z",
+  "reportSha256": "65d295039743f9037c188fbbaea1b6438559fbf0eed299dacde5bef21dc065b8"
+}

@@ -84,3 +84,9 @@ docker compose restart
   ```bash
   node scripts/verify-docker-local-web.mjs --self-hosted
   ```
+- **Auditoria completa de hardening estático (11 controles) + carga/concorrência/resiliência self-hosted:**
+  ```bash
+  npm run verify:docker-audit
+  ```
+  Gera `reports/docker-production-audit.json` com digests SHA-256 dos manifestos, métricas reais de execução (projetos pequeno/médio/grande, 3 execuções concorrentes, queda/recuperação do worker, persistência pós-`SIGTERM`) e registro explícito `NOT_EXECUTED` quando o daemon Docker não estiver disponível no host.
+

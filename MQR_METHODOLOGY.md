@@ -23,3 +23,13 @@ Diferentemente de modelos legados que atribuem apenas um rótulo único a cada r
    - **Cobertura de Testes (Linhas e Branches):** Percentual medido exclusivamente a partir de relatórios reais de execução de testes (`LCOV` / `Cobertura XML`). A ausência de relatório é registrada como `NOT_MEASURED`, nunca como `0%` ou aprovação implícita.
 3. **Independência entre Nota Técnica, Confiança e Gate:**
    - A pontuação técnica (`0.00` a `5.00`), a **Confiança da Evidência** (`HIGH`, `MEDIUM`, `LOW`), a decisão do **Quality Gate** e o resultado do **Motor de Veracidade** são calculados e reportados de forma independente.
+
+---
+
+## 3. Camada de Comparação de Paridade com SonarCloud (`SonarParityComparator`)
+
+Para permitir auditoria comparativa honesta sem reivindicações falsas de equivalência, o módulo `src/integrations/mqr-bridge/SonarParityComparator.ts` compara explicitamente as **12 métricas obrigatórias** (`Bugs`, `Vulnerabilities`, `Security Hotspots`, `Code Smells`, `Coverage`, `Duplicated Lines Density`, `Cyclomatic Complexity`, `Cognitive Complexity`, `Maintainability Rating`, `Reliability Rating`, `Security Rating` e `Quality Gate`):
+
+1. **Mapeamento Explícito de Regras (`WINHOOD_TO_SONAR_RULE_MAP`):** A equivalência de achados por arquivo e severidade ocorre somente mediante entradas explícitas e versionadas (`EXACT_EQUIVALENT` ou `SEMANTIC_EQUIVALENT`). Regras sem equivalente formal são marcadas como `NOT_COMPARABLE` (nunca inferidas por similaridade textual).
+2. **Transparência de Dados Ausentes:** Quando o snapshot remoto do SonarCloud não é executado ou alguma métrica não está disponível, o comparador emite `NOT_EXECUTED` ou `NOT_MEASURED` e bloqueia `equivalenceClaimAllowed = false`.
+

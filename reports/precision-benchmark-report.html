@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>WinHood Independent Precision Benchmark Report — winhood-precision-c455beb3cc1c</title>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; margin: 2rem auto; max-width: 1120px; color: #0f172a; background: #f8fafc; line-height: 1.5; }
+    h1, h2 { color: #0f172a; }
+    .card { background: #ffffff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 1.25rem; margin-bottom: 1.25rem; }
+    .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 0.75rem; }
+    .kpi { background: #f1f5f9; padding: 0.75rem 1rem; border-radius: 6px; }
+    .kpi strong { display: block; font-size: 1.25rem; }
+    .notice { background: #fffbeb; border-left: 4px solid #d97706; padding: 0.75rem 1rem; margin: 1rem 0; }
+    .ok { color: #166534; font-weight: 600; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+    th, td { border: 1px solid #cbd5e1; padding: 0.5rem 0.65rem; text-align: left; }
+    th { background: #e2e8f0; }
+    code { background: #f1f5f9; padding: 0.1rem 0.3rem; border-radius: 4px; font-size: 0.85em; }
+  </style>
+</head>
+<body>
+  <h1>WinHood — Relatório Independente de Precisão de Analisadores</h1>
+  <div class="card">
+    <p><strong>Report ID:</strong> <code>winhood-precision-c455beb3cc1c</code> | <strong>Engine:</strong> <code>4.3.0</code> | <strong>Catalog:</strong> <code>4.4.1</code></p>
+    <p><strong>Gerado em:</strong> 2026-12-07T14:41:24.976Z | <strong>Integridade do Corpus:</strong> VERIFIED</p>
+    <p><strong>Corpus SHA-256:</strong> <code>c455beb3cc1ca6b047c42677899cf7302de7570ef73985b5e8c4b521b279b2f9</code><br/><strong>Report SHA-256:</strong> <code>626ad0866a23d7ab822f866a234802ce2da461309199330cde956194dc0ee330</code></p>
+    <div class="notice">TRANSPARÊNCIA DE PROVENIÊNCIA: Nenhum repositório externo de terceiros (REAL_EXTERNAL_BENCHMARK) foi executado nesta rodada (totalEvaluated=0, métricas=NOT_MEASURED). As métricas agregadas refletem padrões adaptados de referência (OWASP/Juliet/NVD) e fixtures sintéticos internos controlados.</div>
+    <div class="kpis">
+      <div class="kpi"><span>Precision</span><strong>100.00%</strong></div>
+      <div class="kpi"><span>Recall</span><strong>100.00%</strong></div>
+      <div class="kpi"><span>F1-Score</span><strong>100.00%</strong></div>
+      <div class="kpi"><span>Accuracy</span><strong>100.00%</strong></div>
+      <div class="kpi"><span>TP / FP / TN / FN</span><strong>15 / 0 / 14 / 0</strong></div>
+    </div>
+  </div>
+  <div class="card">
+    <h2>Separação Estrita por Proveniência (Real vs Adaptado vs Sintético)</h2>
+    <table>
+      <thead><tr><th>Proveniência</th><th>Casos</th><th>TP</th><th>FP</th><th>TN</th><th>FN</th><th>Precision</th><th>Recall</th><th>F1</th><th>Accuracy</th></tr></thead>
+      <tbody><tr><td><code>REAL_EXTERNAL_BENCHMARK</code></td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td><td>NOT_MEASURED</td><td>NOT_MEASURED</td><td>NOT_MEASURED</td><td>NOT_MEASURED</td></tr>
+<tr><td><code>REFERENCE_PATTERN_ADAPTED</code></td><td>12</td><td>8</td><td>0</td><td>4</td><td>0</td><td>100.00%</td><td>100.00%</td><td>100.00%</td><td>100.00%</td></tr>
+<tr><td><code>INTERNAL_SYNTHETIC</code></td><td>17</td><td>7</td><td>0</td><td>10</td><td>0</td><td>100.00%</td><td>100.00%</td><td>100.00%</td><td>100.00%</td></tr></tbody>
+    </table>
+  </div>
+  <div class="card">
+    <h2>Métricas por Categoria</h2>
+    <table>
+      <thead><tr><th>Categoria</th><th>TP</th><th>FP</th><th>TN</th><th>FN</th><th>Precision</th><th>Recall</th><th>F1</th><th>Accuracy</th></tr></thead>
+      <tbody><tr><td>COMMAND_INJECTION</td><td>1</td><td>0</td><td>1</td><td>0</td><td>100.00%</td><td>100.00%</td><td>100.00%</td><td>100.00%</td></tr>
+<tr><td>HARDCODED_SECRETS</td><td>1</td><td>0</td><td>1</td><td>0</td><td>100.00%</td><td>100.00%</td><td>100.00%</td><td>100.00%</td></tr>
+<tr><td>IAC_CICD</td><td>1</td><td>0</td><td>1</td><td>0</td><td>100.00%</td><td>100.00%</td><td>100.00%</td><td>100.00%</td></tr>
+<tr><td>IAC_DOCKER</td><td>1</td><td>0</td><td>1</td><td>0</td><td>100.00%</td><td>100.00%</td><td>100.00%</td><td>100.00%</td></tr>
+<tr><td>IAC_KUBERNETES</td><td>1</td><td>0</td><td>1</td><td>0</td><td>100.00%</td><td>100.00%</td><td>100.00%</td><td>100.00%</td></tr>
+<tr><td>IAC_TERRAFORM</td><td>1</td><td>0</td><td>1</td><td>0</td><td>100.00%</td><td>100.00%</td><td>100.00%</td><td>100.00%</td></tr>
+<tr><td>INSECURE_DESERIALIZATION</td><td>1</td><td>0</td><td>1</td><td>0</td><td>100.00%</td><td>100.00%</td><td>100.00%</td><td>100.00%</td></tr>
+<tr><td>MULTI_FILE_PROJECT</td><td>1</td><td>0</td><td>1</td><td>0</td><td>100.00%</td><td>100.00%</td><td>100.00%</td><td>100.00%</td></tr>
+<tr><td>PATH_TRAVERSAL</td><td>1</td><td>0</td><td>1</td><td>0</td><td>100.00%</td><td>100.00%</td><td>100.00%</td><td>100.00%</td></tr>
+<tr><td>SQL_INJECTION</td><td>2</td><td>0</td><td>2</td><td>0</td><td>100.00%</td><td>100.00%</td><td>100.00%</td><td>100.00%</td></tr>
+<tr><td>SSRF</td><td>1</td><td>0</td><td>1</td><td>0</td><td>100.00%</td><td>100.00%</td><td>100.00%</td><td>100.00%</td></tr>
+<tr><td>VULNERABLE_DEPENDENCIES</td><td>2</td><td>0</td><td>1</td><td>0</td><td>100.00%</td><td>100.00%</td><td>100.00%</td><td>100.00%</td></tr>
+<tr><td>XSS</td><td>1</td><td>0</td><td>1</td><td>0</td><td>100.00%</td><td>100.00%</td><td>100.00%</td><td>100.00%</td></tr></tbody>
+    </table>
+  </div>
+  <div class="card">
+    <h2>Detalhamento por Regra</h2>
+    <table>
+      <thead><tr><th>Rule ID</th><th>TP</th><th>FP</th><th>Precision</th><th>Casos</th></tr></thead>
+      <tbody><tr><td><code>CVE-2021-23337</code></td><td>2</td><td>0</td><td>100.00%</td><td>PB-PROJ-02-VULN, PB-SCA-01-POS-NPM</td></tr>
+<tr><td><code>CVE-2021-44228</code></td><td>1</td><td>0</td><td>100.00%</td><td>PB-SCA-02-POS-LOG4J</td></tr>
+<tr><td><code>CVE-2022-23529</code></td><td>1</td><td>0</td><td>100.00%</td><td>PB-SCA-01-POS-NPM</td></tr>
+<tr><td><code>iac:DOCKER-001</code></td><td>2</td><td>0</td><td>100.00%</td><td>PB-IAC-DOCKER-01-POS, PB-PROJ-02-VULN</td></tr>
+<tr><td><code>iac:GHA-001</code></td><td>1</td><td>0</td><td>100.00%</td><td>PB-IAC-CICD-01-POS</td></tr>
+<tr><td><code>iac:GHA-002</code></td><td>1</td><td>0</td><td>100.00%</td><td>PB-IAC-CICD-01-POS</td></tr>
+<tr><td><code>iac:K8S-001</code></td><td>1</td><td>0</td><td>100.00%</td><td>PB-IAC-K8S-01-POS</td></tr>
+<tr><td><code>iac:TF-001</code></td><td>1</td><td>0</td><td>100.00%</td><td>PB-IAC-TF-01-POS</td></tr>
+<tr><td><code>iac:TF-002</code></td><td>1</td><td>0</td><td>100.00%</td><td>PB-IAC-TF-01-POS</td></tr>
+<tr><td><code>sec:S6418-AWS</code></td><td>1</td><td>0</td><td>100.00%</td><td>PB-SEC-01-POS-AWS</td></tr>
+<tr><td><code>taint:S2076</code></td><td>1</td><td>0</td><td>100.00%</td><td>PB-CMDI-01-POS</td></tr>
+<tr><td><code>taint:S2083</code></td><td>1</td><td>0</td><td>100.00%</td><td>PB-PATH-01-POS</td></tr>
+<tr><td><code>taint:S3649</code></td><td>3</td><td>0</td><td>100.00%</td><td>PB-PROJ-02-VULN, PB-SQLI-01-POS, PB-SQLI-02-WRONG-SAN</td></tr>
+<tr><td><code>taint:S5131</code></td><td>1</td><td>0</td><td>100.00%</td><td>PB-XSS-01-POS</td></tr>
+<tr><td><code>taint:S5135</code></td><td>1</td><td>0</td><td>100.00%</td><td>PB-DESER-01-POS</td></tr>
+<tr><td><code>taint:S5144</code></td><td>1</td><td>0</td><td>100.00%</td><td>PB-SSRF-01-POS</td></tr>
+<tr><td><code>ts:S2076</code></td><td>1</td><td>0</td><td>100.00%</td><td>PB-CMDI-01-POS</td></tr>
+<tr><td><code>ts:S3649</code></td><td>3</td><td>0</td><td>100.00%</td><td>PB-PROJ-02-VULN, PB-SQLI-01-POS, PB-SQLI-02-WRONG-SAN</td></tr></tbody>
+    </table>
+  </div>
+  <div class="card">
+    <h2>Falsos Positivos (FP) e Falsos Negativos (FN)</h2>
+    <h3>Falsos Positivos</h3><p class="ok">Nenhum Falso Positivo (FP) detectado nesta execução.</p>
+    <h3>Falsos Negativos</h3><p class="ok">Nenhum Falso Negativo (FN) detectado nesta execução.</p>
+  </div>
+  <div class="card">
+    <h2>Limitações Conhecidas</h2>
+    <ul><li>Divisões por zero ou estratos vazios retornam estritamente &quot;NOT_MEASURED&quot; — nunca 0% ou 100% artificiais.</li><li>Casos REFERENCE_PATTERN_ADAPTED e INTERNAL_SYNTHETIC validam regressão determinística de precisão, mas não substituem auditoria em repositórios externos de terceiros em larga escala.</li><li>Análise SCA offline utiliza a baseline embarcada quando o cache sincronizado OSV/NVD ou o winhood-scanner-worker não estão conectados.</li></ul>
+  </div>
+</body>
+</html>

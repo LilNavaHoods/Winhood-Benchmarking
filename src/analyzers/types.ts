@@ -125,6 +125,7 @@ export interface AnalysisScope {
 export interface RuleDefinition {
   ruleId: string;
   title: string;
+  description?: string;
   category: NormalizedFinding['category'];
   severity: SeverityLevel;
   cwe: string;
@@ -138,6 +139,7 @@ export interface RuleDefinition {
   requiresAst: boolean;
   effortMinutes: number;
   remediation: string;
+  evidenceRequirement?: string;
   packId: string;
   positiveExamples?: string[];
   negativeExamples?: string[];

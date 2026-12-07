@@ -1,0 +1,1643 @@
+{
+  "schemaVersion": "2.0.0",
+  "reportId": "winhood-precision-c455beb3cc1c",
+  "generatedAt": "2026-12-07T14:41:24.976Z",
+  "engineVersion": "4.3.0",
+  "ruleCatalogVersion": "4.4.1",
+  "ruleCatalogSha256": "bc6e218e73de281af04e58b937f7672981e7d7b3298679d01fb803455a9e063f",
+  "corpusSha256": "c455beb3cc1ca6b047c42677899cf7302de7570ef73985b5e8c4b521b279b2f9",
+  "corpusIntegrityVerified": true,
+  "integrityErrors": [],
+  "summary": {
+    "tp": 15,
+    "fp": 0,
+    "tn": 14,
+    "fn": 0,
+    "totalEvaluated": 29,
+    "precision": 1,
+    "recall": 1,
+    "f1Score": 1,
+    "accuracy": 1,
+    "confidenceIntervals95": {
+      "precision": {
+        "pointEstimate": 1,
+        "lower": 0.796,
+        "upper": 1,
+        "sampleSize": 15
+      },
+      "recall": {
+        "pointEstimate": 1,
+        "lower": 0.796,
+        "upper": 1,
+        "sampleSize": 15
+      },
+      "accuracy": {
+        "pointEstimate": 1,
+        "lower": 0.883,
+        "upper": 1,
+        "sampleSize": 29
+      }
+    }
+  },
+  "byCategory": {
+    "SQL_INJECTION": {
+      "tp": 2,
+      "fp": 0,
+      "tn": 2,
+      "fn": 0,
+      "totalEvaluated": 4,
+      "precision": 1,
+      "recall": 1,
+      "f1Score": 1,
+      "accuracy": 1,
+      "confidenceIntervals95": {
+        "precision": {
+          "pointEstimate": 1,
+          "lower": 0.342,
+          "upper": 1,
+          "sampleSize": 2
+        },
+        "recall": {
+          "pointEstimate": 1,
+          "lower": 0.342,
+          "upper": 1,
+          "sampleSize": 2
+        },
+        "accuracy": {
+          "pointEstimate": 1,
+          "lower": 0.51,
+          "upper": 1,
+          "sampleSize": 4
+        }
+      }
+    },
+    "XSS": {
+      "tp": 1,
+      "fp": 0,
+      "tn": 1,
+      "fn": 0,
+      "totalEvaluated": 2,
+      "precision": 1,
+      "recall": 1,
+      "f1Score": 1,
+      "accuracy": 1,
+      "confidenceIntervals95": {
+        "precision": {
+          "pointEstimate": 1,
+          "lower": 0.207,
+          "upper": 1,
+          "sampleSize": 1
+        },
+        "recall": {
+          "pointEstimate": 1,
+          "lower": 0.207,
+          "upper": 1,
+          "sampleSize": 1
+        },
+        "accuracy": {
+          "pointEstimate": 1,
+          "lower": 0.342,
+          "upper": 1,
+          "sampleSize": 2
+        }
+      }
+    },
+    "COMMAND_INJECTION": {
+      "tp": 1,
+      "fp": 0,
+      "tn": 1,
+      "fn": 0,
+      "totalEvaluated": 2,
+      "precision": 1,
+      "recall": 1,
+      "f1Score": 1,
+      "accuracy": 1,
+      "confidenceIntervals95": {
+        "precision": {
+          "pointEstimate": 1,
+          "lower": 0.207,
+          "upper": 1,
+          "sampleSize": 1
+        },
+        "recall": {
+          "pointEstimate": 1,
+          "lower": 0.207,
+          "upper": 1,
+          "sampleSize": 1
+        },
+        "accuracy": {
+          "pointEstimate": 1,
+          "lower": 0.342,
+          "upper": 1,
+          "sampleSize": 2
+        }
+      }
+    },
+    "PATH_TRAVERSAL": {
+      "tp": 1,
+      "fp": 0,
+      "tn": 1,
+      "fn": 0,
+      "totalEvaluated": 2,
+      "precision": 1,
+      "recall": 1,
+      "f1Score": 1,
+      "accuracy": 1,
+      "confidenceIntervals95": {
+        "precision": {
+          "pointEstimate": 1,
+          "lower": 0.207,
+          "upper": 1,
+          "sampleSize": 1
+        },
+        "recall": {
+          "pointEstimate": 1,
+          "lower": 0.207,
+          "upper": 1,
+          "sampleSize": 1
+        },
+        "accuracy": {
+          "pointEstimate": 1,
+          "lower": 0.342,
+          "upper": 1,
+          "sampleSize": 2
+        }
+      }
+    },
+    "SSRF": {
+      "tp": 1,
+      "fp": 0,
+      "tn": 1,
+      "fn": 0,
+      "totalEvaluated": 2,
+      "precision": 1,
+      "recall": 1,
+      "f1Score": 1,
+      "accuracy": 1,
+      "confidenceIntervals95": {
+        "precision": {
+          "pointEstimate": 1,
+          "lower": 0.207,
+          "upper": 1,
+          "sampleSize": 1
+        },
+        "recall": {
+          "pointEstimate": 1,
+          "lower": 0.207,
+          "upper": 1,
+          "sampleSize": 1
+        },
+        "accuracy": {
+          "pointEstimate": 1,
+          "lower": 0.342,
+          "upper": 1,
+          "sampleSize": 2
+        }
+      }
+    },
+    "HARDCODED_SECRETS": {
+      "tp": 1,
+      "fp": 0,
+      "tn": 1,
+      "fn": 0,
+      "totalEvaluated": 2,
+      "precision": 1,
+      "recall": 1,
+      "f1Score": 1,
+      "accuracy": 1,
+      "confidenceIntervals95": {
+        "precision": {
+          "pointEstimate": 1,
+          "lower": 0.207,
+          "upper": 1,
+          "sampleSize": 1
+        },
+        "recall": {
+          "pointEstimate": 1,
+          "lower": 0.207,
+          "upper": 1,
+          "sampleSize": 1
+        },
+        "accuracy": {
+          "pointEstimate": 1,
+          "lower": 0.342,
+          "upper": 1,
+          "sampleSize": 2
+        }
+      }
+    },
+    "INSECURE_DESERIALIZATION": {
+      "tp": 1,
+      "fp": 0,
+      "tn": 1,
+      "fn": 0,
+      "totalEvaluated": 2,
+      "precision": 1,
+      "recall": 1,
+      "f1Score": 1,
+      "accuracy": 1,
+      "confidenceIntervals95": {
+        "precision": {
+          "pointEstimate": 1,
+          "lower": 0.207,
+          "upper": 1,
+          "sampleSize": 1
+        },
+        "recall": {
+          "pointEstimate": 1,
+          "lower": 0.207,
+          "upper": 1,
+          "sampleSize": 1
+        },
+        "accuracy": {
+          "pointEstimate": 1,
+          "lower": 0.342,
+          "upper": 1,
+          "sampleSize": 2
+        }
+      }
+    },
+    "VULNERABLE_DEPENDENCIES": {
+      "tp": 2,
+      "fp": 0,
+      "tn": 1,
+      "fn": 0,
+      "totalEvaluated": 3,
+      "precision": 1,
+      "recall": 1,
+      "f1Score": 1,
+      "accuracy": 1,
+      "confidenceIntervals95": {
+        "precision": {
+          "pointEstimate": 1,
+          "lower": 0.342,
+          "upper": 1,
+          "sampleSize": 2
+        },
+        "recall": {
+          "pointEstimate": 1,
+          "lower": 0.342,
+          "upper": 1,
+          "sampleSize": 2
+        },
+        "accuracy": {
+          "pointEstimate": 1,
+          "lower": 0.439,
+          "upper": 1,
+          "sampleSize": 3
+        }
+      }
+    },
+    "IAC_DOCKER": {
+      "tp": 1,
+      "fp": 0,
+      "tn": 1,
+      "fn": 0,
+      "totalEvaluated": 2,
+      "precision": 1,
+      "recall": 1,
+      "f1Score": 1,
+      "accuracy": 1,
+      "confidenceIntervals95": {
+        "precision": {
+          "pointEstimate": 1,
+          "lower": 0.207,
+          "upper": 1,
+          "sampleSize": 1
+        },
+        "recall": {
+          "pointEstimate": 1,
+          "lower": 0.207,
+          "upper": 1,
+          "sampleSize": 1
+        },
+        "accuracy": {
+          "pointEstimate": 1,
+          "lower": 0.342,
+          "upper": 1,
+          "sampleSize": 2
+        }
+      }
+    },
+    "IAC_KUBERNETES": {
+      "tp": 1,
+      "fp": 0,
+      "tn": 1,
+      "fn": 0,
+      "totalEvaluated": 2,
+      "precision": 1,
+      "recall": 1,
+      "f1Score": 1,
+      "accuracy": 1,
+      "confidenceIntervals95": {
+        "precision": {
+          "pointEstimate": 1,
+          "lower": 0.207,
+          "upper": 1,
+          "sampleSize": 1
+        },
+        "recall": {
+          "pointEstimate": 1,
+          "lower": 0.207,
+          "upper": 1,
+          "sampleSize": 1
+        },
+        "accuracy": {
+          "pointEstimate": 1,
+          "lower": 0.342,
+          "upper": 1,
+          "sampleSize": 2
+        }
+      }
+    },
+    "IAC_TERRAFORM": {
+      "tp": 1,
+      "fp": 0,
+      "tn": 1,
+      "fn": 0,
+      "totalEvaluated": 2,
+      "precision": 1,
+      "recall": 1,
+      "f1Score": 1,
+      "accuracy": 1,
+      "confidenceIntervals95": {
+        "precision": {
+          "pointEstimate": 1,
+          "lower": 0.207,
+          "upper": 1,
+          "sampleSize": 1
+        },
+        "recall": {
+          "pointEstimate": 1,
+          "lower": 0.207,
+          "upper": 1,
+          "sampleSize": 1
+        },
+        "accuracy": {
+          "pointEstimate": 1,
+          "lower": 0.342,
+          "upper": 1,
+          "sampleSize": 2
+        }
+      }
+    },
+    "IAC_CICD": {
+      "tp": 1,
+      "fp": 0,
+      "tn": 1,
+      "fn": 0,
+      "totalEvaluated": 2,
+      "precision": 1,
+      "recall": 1,
+      "f1Score": 1,
+      "accuracy": 1,
+      "confidenceIntervals95": {
+        "precision": {
+          "pointEstimate": 1,
+          "lower": 0.207,
+          "upper": 1,
+          "sampleSize": 1
+        },
+        "recall": {
+          "pointEstimate": 1,
+          "lower": 0.207,
+          "upper": 1,
+          "sampleSize": 1
+        },
+        "accuracy": {
+          "pointEstimate": 1,
+          "lower": 0.342,
+          "upper": 1,
+          "sampleSize": 2
+        }
+      }
+    },
+    "MULTI_FILE_PROJECT": {
+      "tp": 1,
+      "fp": 0,
+      "tn": 1,
+      "fn": 0,
+      "totalEvaluated": 2,
+      "precision": 1,
+      "recall": 1,
+      "f1Score": 1,
+      "accuracy": 1,
+      "confidenceIntervals95": {
+        "precision": {
+          "pointEstimate": 1,
+          "lower": 0.207,
+          "upper": 1,
+          "sampleSize": 1
+        },
+        "recall": {
+          "pointEstimate": 1,
+          "lower": 0.207,
+          "upper": 1,
+          "sampleSize": 1
+        },
+        "accuracy": {
+          "pointEstimate": 1,
+          "lower": 0.342,
+          "upper": 1,
+          "sampleSize": 2
+        }
+      }
+    }
+  },
+  "byProvenance": {
+    "REAL_EXTERNAL_BENCHMARK": {
+      "tp": 0,
+      "fp": 0,
+      "tn": 0,
+      "fn": 0,
+      "totalEvaluated": 0,
+      "precision": "NOT_MEASURED",
+      "recall": "NOT_MEASURED",
+      "f1Score": "NOT_MEASURED",
+      "accuracy": "NOT_MEASURED",
+      "confidenceIntervals95": {
+        "precision": {
+          "pointEstimate": null,
+          "lower": null,
+          "upper": null,
+          "sampleSize": 0
+        },
+        "recall": {
+          "pointEstimate": null,
+          "lower": null,
+          "upper": null,
+          "sampleSize": 0
+        },
+        "accuracy": {
+          "pointEstimate": null,
+          "lower": null,
+          "upper": null,
+          "sampleSize": 0
+        }
+      }
+    },
+    "REFERENCE_PATTERN_ADAPTED": {
+      "tp": 8,
+      "fp": 0,
+      "tn": 4,
+      "fn": 0,
+      "totalEvaluated": 12,
+      "precision": 1,
+      "recall": 1,
+      "f1Score": 1,
+      "accuracy": 1,
+      "confidenceIntervals95": {
+        "precision": {
+          "pointEstimate": 1,
+          "lower": 0.676,
+          "upper": 1,
+          "sampleSize": 8
+        },
+        "recall": {
+          "pointEstimate": 1,
+          "lower": 0.676,
+          "upper": 1,
+          "sampleSize": 8
+        },
+        "accuracy": {
+          "pointEstimate": 1,
+          "lower": 0.758,
+          "upper": 1,
+          "sampleSize": 12
+        }
+      }
+    },
+    "INTERNAL_SYNTHETIC": {
+      "tp": 7,
+      "fp": 0,
+      "tn": 10,
+      "fn": 0,
+      "totalEvaluated": 17,
+      "precision": 1,
+      "recall": 1,
+      "f1Score": 1,
+      "accuracy": 1,
+      "confidenceIntervals95": {
+        "precision": {
+          "pointEstimate": 1,
+          "lower": 0.646,
+          "upper": 1,
+          "sampleSize": 7
+        },
+        "recall": {
+          "pointEstimate": 1,
+          "lower": 0.646,
+          "upper": 1,
+          "sampleSize": 7
+        },
+        "accuracy": {
+          "pointEstimate": 1,
+          "lower": 0.816,
+          "upper": 1,
+          "sampleSize": 17
+        }
+      }
+    }
+  },
+  "byRule": [
+    {
+      "ruleId": "CVE-2021-23337",
+      "tpDetections": 2,
+      "fpDetections": 0,
+      "totalDetections": 2,
+      "precision": 1,
+      "casesMatched": [
+        "PB-PROJ-02-VULN",
+        "PB-SCA-01-POS-NPM"
+      ]
+    },
+    {
+      "ruleId": "CVE-2021-44228",
+      "tpDetections": 1,
+      "fpDetections": 0,
+      "totalDetections": 1,
+      "precision": 1,
+      "casesMatched": [
+        "PB-SCA-02-POS-LOG4J"
+      ]
+    },
+    {
+      "ruleId": "CVE-2022-23529",
+      "tpDetections": 1,
+      "fpDetections": 0,
+      "totalDetections": 1,
+      "precision": 1,
+      "casesMatched": [
+        "PB-SCA-01-POS-NPM"
+      ]
+    },
+    {
+      "ruleId": "iac:DOCKER-001",
+      "tpDetections": 2,
+      "fpDetections": 0,
+      "totalDetections": 2,
+      "precision": 1,
+      "casesMatched": [
+        "PB-IAC-DOCKER-01-POS",
+        "PB-PROJ-02-VULN"
+      ]
+    },
+    {
+      "ruleId": "iac:GHA-001",
+      "tpDetections": 1,
+      "fpDetections": 0,
+      "totalDetections": 1,
+      "precision": 1,
+      "casesMatched": [
+        "PB-IAC-CICD-01-POS"
+      ]
+    },
+    {
+      "ruleId": "iac:GHA-002",
+      "tpDetections": 1,
+      "fpDetections": 0,
+      "totalDetections": 1,
+      "precision": 1,
+      "casesMatched": [
+        "PB-IAC-CICD-01-POS"
+      ]
+    },
+    {
+      "ruleId": "iac:K8S-001",
+      "tpDetections": 1,
+      "fpDetections": 0,
+      "totalDetections": 1,
+      "precision": 1,
+      "casesMatched": [
+        "PB-IAC-K8S-01-POS"
+      ]
+    },
+    {
+      "ruleId": "iac:TF-001",
+      "tpDetections": 1,
+      "fpDetections": 0,
+      "totalDetections": 1,
+      "precision": 1,
+      "casesMatched": [
+        "PB-IAC-TF-01-POS"
+      ]
+    },
+    {
+      "ruleId": "iac:TF-002",
+      "tpDetections": 1,
+      "fpDetections": 0,
+      "totalDetections": 1,
+      "precision": 1,
+      "casesMatched": [
+        "PB-IAC-TF-01-POS"
+      ]
+    },
+    {
+      "ruleId": "sec:S6418-AWS",
+      "tpDetections": 1,
+      "fpDetections": 0,
+      "totalDetections": 1,
+      "precision": 1,
+      "casesMatched": [
+        "PB-SEC-01-POS-AWS"
+      ]
+    },
+    {
+      "ruleId": "taint:S2076",
+      "tpDetections": 1,
+      "fpDetections": 0,
+      "totalDetections": 1,
+      "precision": 1,
+      "casesMatched": [
+        "PB-CMDI-01-POS"
+      ]
+    },
+    {
+      "ruleId": "taint:S2083",
+      "tpDetections": 1,
+      "fpDetections": 0,
+      "totalDetections": 1,
+      "precision": 1,
+      "casesMatched": [
+        "PB-PATH-01-POS"
+      ]
+    },
+    {
+      "ruleId": "taint:S3649",
+      "tpDetections": 3,
+      "fpDetections": 0,
+      "totalDetections": 3,
+      "precision": 1,
+      "casesMatched": [
+        "PB-PROJ-02-VULN",
+        "PB-SQLI-01-POS",
+        "PB-SQLI-02-WRONG-SAN"
+      ]
+    },
+    {
+      "ruleId": "taint:S5131",
+      "tpDetections": 1,
+      "fpDetections": 0,
+      "totalDetections": 1,
+      "precision": 1,
+      "casesMatched": [
+        "PB-XSS-01-POS"
+      ]
+    },
+    {
+      "ruleId": "taint:S5135",
+      "tpDetections": 1,
+      "fpDetections": 0,
+      "totalDetections": 1,
+      "precision": 1,
+      "casesMatched": [
+        "PB-DESER-01-POS"
+      ]
+    },
+    {
+      "ruleId": "taint:S5144",
+      "tpDetections": 1,
+      "fpDetections": 0,
+      "totalDetections": 1,
+      "precision": 1,
+      "casesMatched": [
+        "PB-SSRF-01-POS"
+      ]
+    },
+    {
+      "ruleId": "ts:S2076",
+      "tpDetections": 1,
+      "fpDetections": 0,
+      "totalDetections": 1,
+      "precision": 1,
+      "casesMatched": [
+        "PB-CMDI-01-POS"
+      ]
+    },
+    {
+      "ruleId": "ts:S3649",
+      "tpDetections": 3,
+      "fpDetections": 0,
+      "totalDetections": 3,
+      "precision": 1,
+      "casesMatched": [
+        "PB-PROJ-02-VULN",
+        "PB-SQLI-01-POS",
+        "PB-SQLI-02-WRONG-SAN"
+      ]
+    }
+  ],
+  "falsePositivesList": [],
+  "falseNegativesList": [],
+  "cases": [
+    {
+      "caseId": "PB-SQLI-01-POS",
+      "title": "OWASP-style SQL Injection via string concatenation",
+      "category": "SQL_INJECTION",
+      "cwe": "CWE-89",
+      "provenanceClass": "REFERENCE_PATTERN_ADAPTED",
+      "origin": "Adapted from OWASP Benchmark CWE-89 pattern (TypeScript port)",
+      "referenceStandard": "OWASP Benchmark v1.2 (CWE-89)",
+      "license": "Apache-2.0",
+      "sanitizationScenario": "NONE",
+      "expectedVulnerable": true,
+      "detectedVulnerable": true,
+      "classification": "TP",
+      "contentSha256": "39036d1d517fdb3ddde7065be842ebe48a9d408850b6e96e92d5a0c37601d860",
+      "contentHashVerified": true,
+      "durationMs": 33,
+      "detectedRuleIds": [
+        "taint:S3649",
+        "ts:S3649"
+      ],
+      "evidence": [
+        {
+          "ruleId": "ts:S3649",
+          "cwe": "CWE-89",
+          "severity": "CRITICAL",
+          "category": "SAST",
+          "filePath": "src/owasp/sqliPos.ts",
+          "lineNumber": 2,
+          "snippet": "const sql = \"SELECT id, email FROM accounts WHERE username = '\" + userQuery + \"'\";",
+          "flowStepsCount": 3,
+          "evidenceSha256": "474528764d90c901fe21aa065bcf7ed1d254a6286476e6d695e22758b2df480d"
+        },
+        {
+          "ruleId": "taint:S3649",
+          "cwe": "CWE-89",
+          "severity": "BLOCKER",
+          "category": "SAST",
+          "filePath": "src/owasp/sqliPos.ts",
+          "lineNumber": 3,
+          "snippet": "return db.query(sql);",
+          "flowStepsCount": 4,
+          "evidenceSha256": "b8f31b5dd6d8045418ebdba67ca908b5ccdb26faf68054bb46d75f8badd83486"
+        },
+        {
+          "ruleId": "ts:S3649",
+          "cwe": "CWE-89",
+          "severity": "BLOCKER",
+          "category": "SAST",
+          "filePath": "src/owasp/sqliPos.ts",
+          "lineNumber": 3,
+          "snippet": "return db.query(sql);",
+          "flowStepsCount": 3,
+          "evidenceSha256": "64b8a0a1329230be3a602318cee1ecd891c2fa4036ac33815716e1c8016eece9"
+        }
+      ]
+    },
+    {
+      "caseId": "PB-SQLI-02-WRONG-SAN",
+      "title": "SQL Injection with incorrect sanitizer (encodeURIComponent)",
+      "category": "SQL_INJECTION",
+      "cwe": "CWE-89",
+      "provenanceClass": "INTERNAL_SYNTHETIC",
+      "origin": "WinHood Sanitization Precision Suite",
+      "referenceStandard": "CWE-89 Context-Mismatch Sanitizer",
+      "license": "MIT",
+      "sanitizationScenario": "INCORRECT_SANITIZER",
+      "expectedVulnerable": true,
+      "detectedVulnerable": true,
+      "classification": "TP",
+      "contentSha256": "50870e04ef3d6845d49601b477f4b9540eba926b1a6441f5e2607902908bb4bb",
+      "contentHashVerified": true,
+      "durationMs": 6,
+      "detectedRuleIds": [
+        "taint:S3649",
+        "ts:S3649"
+      ],
+      "evidence": [
+        {
+          "ruleId": "taint:S3649",
+          "cwe": "CWE-89",
+          "severity": "BLOCKER",
+          "category": "SAST",
+          "filePath": "src/san/sqliWrongSan.ts",
+          "lineNumber": 3,
+          "snippet": "return db.query(\"SELECT id FROM items WHERE name = '\" + wrong + \"'\");",
+          "flowStepsCount": 4,
+          "evidenceSha256": "6e8289a16069151d9d39544184a0d80b7adc3b1fb373a12e8c600f3ff1965666"
+        },
+        {
+          "ruleId": "ts:S3649",
+          "cwe": "CWE-89",
+          "severity": "BLOCKER",
+          "category": "SAST",
+          "filePath": "src/san/sqliWrongSan.ts",
+          "lineNumber": 3,
+          "snippet": "return db.query(\"SELECT id FROM items WHERE name = '\" + wrong + \"'\");",
+          "flowStepsCount": 3,
+          "evidenceSha256": "16c2d68dc37f911a4416c088388f008591bfeb22b020d8259ca47f919d6f7f7a"
+        }
+      ]
+    },
+    {
+      "caseId": "PB-SQLI-03-NEG-PARAM",
+      "title": "OWASP-style safe SQL via parameterized Prepared Statement",
+      "category": "SQL_INJECTION",
+      "cwe": "CWE-89",
+      "provenanceClass": "REFERENCE_PATTERN_ADAPTED",
+      "origin": "Adapted from OWASP Benchmark CWE-89 safe baseline (TypeScript port)",
+      "referenceStandard": "OWASP Benchmark v1.2 (CWE-89 Safe)",
+      "license": "Apache-2.0",
+      "sanitizationScenario": "CORRECT_SANITIZER",
+      "expectedVulnerable": false,
+      "detectedVulnerable": false,
+      "classification": "TN",
+      "contentSha256": "5a825f02b1509a75cd2f9ed083b071cb97910e8ccb1f5e98d708b2f32e9fd233",
+      "contentHashVerified": true,
+      "durationMs": 3,
+      "detectedRuleIds": [],
+      "evidence": []
+    },
+    {
+      "caseId": "PB-SQLI-04-NEG-NUM",
+      "title": "SQL safe after numeric parseInt coercion",
+      "category": "SQL_INJECTION",
+      "cwe": "CWE-89",
+      "provenanceClass": "INTERNAL_SYNTHETIC",
+      "origin": "WinHood Sanitization Precision Suite",
+      "referenceStandard": "CWE-89 Numeric Coercion Safe",
+      "license": "MIT",
+      "sanitizationScenario": "CORRECT_SANITIZER",
+      "expectedVulnerable": false,
+      "detectedVulnerable": false,
+      "classification": "TN",
+      "contentSha256": "e709e13867bbf3eaeb850eb82ad9d0434bdf8fced0e5dac802b8f99e095997be",
+      "contentHashVerified": true,
+      "durationMs": 3,
+      "detectedRuleIds": [],
+      "evidence": []
+    },
+    {
+      "caseId": "PB-XSS-01-POS",
+      "title": "Reflected XSS via unescaped HTML sink",
+      "category": "XSS",
+      "cwe": "CWE-79",
+      "provenanceClass": "REFERENCE_PATTERN_ADAPTED",
+      "origin": "Adapted from OWASP Benchmark CWE-79 pattern",
+      "referenceStandard": "OWASP Benchmark v1.2 (CWE-79)",
+      "license": "Apache-2.0",
+      "sanitizationScenario": "NONE",
+      "expectedVulnerable": true,
+      "detectedVulnerable": true,
+      "classification": "TP",
+      "contentSha256": "ebd0e06ccba64c966fc68d4b0d34d0e8956250667b0a1b949979285b43785d3c",
+      "contentHashVerified": true,
+      "durationMs": 3,
+      "detectedRuleIds": [
+        "taint:S5131"
+      ],
+      "evidence": [
+        {
+          "ruleId": "taint:S5131",
+          "cwe": "CWE-79",
+          "severity": "HIGH",
+          "category": "SAST",
+          "filePath": "src/owasp/xssPos.ts",
+          "lineNumber": 4,
+          "snippet": "return renderHtml(html);",
+          "flowStepsCount": 4,
+          "evidenceSha256": "adb138d342c470016f7deaa76ae6fe099f39995891fa986c4e524a737123a400"
+        }
+      ]
+    },
+    {
+      "caseId": "PB-XSS-02-NEG-ESCAPED",
+      "title": "XSS neutralized via escapeHtml contextual sanitizer",
+      "category": "XSS",
+      "cwe": "CWE-79",
+      "provenanceClass": "REFERENCE_PATTERN_ADAPTED",
+      "origin": "Adapted from OWASP Benchmark CWE-79 safe baseline",
+      "referenceStandard": "OWASP Benchmark v1.2 (CWE-79 Safe)",
+      "license": "Apache-2.0",
+      "sanitizationScenario": "CORRECT_SANITIZER",
+      "expectedVulnerable": false,
+      "detectedVulnerable": false,
+      "classification": "TN",
+      "contentSha256": "aeea889009859596d9296c91dd68088f4dc523afd2390a4c19afbcc8810603dc",
+      "contentHashVerified": true,
+      "durationMs": 2,
+      "detectedRuleIds": [],
+      "evidence": []
+    },
+    {
+      "caseId": "PB-CMDI-01-POS",
+      "title": "OS Command Injection via execSync shell concatenation",
+      "category": "COMMAND_INJECTION",
+      "cwe": "CWE-78",
+      "provenanceClass": "REFERENCE_PATTERN_ADAPTED",
+      "origin": "Adapted from NIST Juliet CWE-78 OS Command Injection pattern",
+      "referenceStandard": "NIST Juliet Test Suite (CWE-78)",
+      "license": "CC0-1.0",
+      "sanitizationScenario": "NONE",
+      "expectedVulnerable": true,
+      "detectedVulnerable": true,
+      "classification": "TP",
+      "contentSha256": "dad96df884959f34d51bf43ba8cf42bf369ab2d6f4d6bc9e1c8fd9aac02b3fe6",
+      "contentHashVerified": true,
+      "durationMs": 3,
+      "detectedRuleIds": [
+        "taint:S2076",
+        "ts:S2076"
+      ],
+      "evidence": [
+        {
+          "ruleId": "taint:S2076",
+          "cwe": "CWE-78",
+          "severity": "BLOCKER",
+          "category": "SAST",
+          "filePath": "src/juliet/cmdiPos.ts",
+          "lineNumber": 3,
+          "snippet": "return execSync(\"ping -c 1 \" + target);",
+          "flowStepsCount": 3,
+          "evidenceSha256": "6077d65e169a735157795ba08ee6d9bd9b31e3ab437351e94cc33e6f1f3f15ac"
+        },
+        {
+          "ruleId": "ts:S2076",
+          "cwe": "CWE-78",
+          "severity": "BLOCKER",
+          "category": "SAST",
+          "filePath": "src/juliet/cmdiPos.ts",
+          "lineNumber": 3,
+          "snippet": "return execSync(\"ping -c 1 \" + target);",
+          "flowStepsCount": 3,
+          "evidenceSha256": "f740f03c009919e6e84857d2e428a497cd60d59b9d0d07ff4dcc09c23008360b"
+        }
+      ]
+    },
+    {
+      "caseId": "PB-CMDI-02-NEG-EXECFILE",
+      "title": "Safe process invocation via execFileSync with shell: false & RegExp.exec validation",
+      "category": "COMMAND_INJECTION",
+      "cwe": "CWE-78",
+      "provenanceClass": "REFERENCE_PATTERN_ADAPTED",
+      "origin": "Adapted from NIST Juliet CWE-78 safe baseline",
+      "referenceStandard": "NIST Juliet Test Suite (CWE-78 Safe)",
+      "license": "CC0-1.0",
+      "sanitizationScenario": "CORRECT_SANITIZER",
+      "expectedVulnerable": false,
+      "detectedVulnerable": false,
+      "classification": "TN",
+      "contentSha256": "71eda5c8fcaef75b736df6cc9c3acda27691b10ce0abb64c76032041e845038b",
+      "contentHashVerified": true,
+      "durationMs": 4,
+      "detectedRuleIds": [],
+      "evidence": []
+    },
+    {
+      "caseId": "PB-PATH-01-POS",
+      "title": "Path Traversal via unvalidated file path read",
+      "category": "PATH_TRAVERSAL",
+      "cwe": "CWE-22",
+      "provenanceClass": "REFERENCE_PATTERN_ADAPTED",
+      "origin": "Adapted from NIST Juliet CWE-22 Relative Path Traversal pattern",
+      "referenceStandard": "NIST Juliet Test Suite (CWE-22)",
+      "license": "CC0-1.0",
+      "sanitizationScenario": "NONE",
+      "expectedVulnerable": true,
+      "detectedVulnerable": true,
+      "classification": "TP",
+      "contentSha256": "a4ca7e0a2a1b1e391ce4bd82ced9187298c5601c20010c4ec0e085d65f8291cc",
+      "contentHashVerified": true,
+      "durationMs": 4,
+      "detectedRuleIds": [
+        "taint:S2083"
+      ],
+      "evidence": [
+        {
+          "ruleId": "taint:S2083",
+          "cwe": "CWE-22",
+          "severity": "BLOCKER",
+          "category": "SAST",
+          "filePath": "src/juliet/pathPos.ts",
+          "lineNumber": 3,
+          "snippet": "return fs.readFileSync(filePath, \"utf8\");",
+          "flowStepsCount": 3,
+          "evidenceSha256": "56e296112d35bf6ebe36ff25f0152e0abfc854efd0b04a193000b3369b1cb7ee"
+        }
+      ]
+    },
+    {
+      "caseId": "PB-PATH-02-NEG-BASENAME",
+      "title": "Path Traversal neutralized via path.basename confinement",
+      "category": "PATH_TRAVERSAL",
+      "cwe": "CWE-22",
+      "provenanceClass": "REFERENCE_PATTERN_ADAPTED",
+      "origin": "Adapted from NIST Juliet CWE-22 safe baseline",
+      "referenceStandard": "NIST Juliet Test Suite (CWE-22 Safe)",
+      "license": "CC0-1.0",
+      "sanitizationScenario": "CORRECT_SANITIZER",
+      "expectedVulnerable": false,
+      "detectedVulnerable": false,
+      "classification": "TN",
+      "contentSha256": "d823d70236c7fc797620c8bb8635a83b5126304f360800abd551a7e7a60583d4",
+      "contentHashVerified": true,
+      "durationMs": 2,
+      "detectedRuleIds": [],
+      "evidence": []
+    },
+    {
+      "caseId": "PB-SSRF-01-POS",
+      "title": "SSRF via unvalidated outbound fetch URL",
+      "category": "SSRF",
+      "cwe": "CWE-918",
+      "provenanceClass": "REFERENCE_PATTERN_ADAPTED",
+      "origin": "Adapted from OWASP Top 10 A10:2021 SSRF pattern",
+      "referenceStandard": "OWASP A10:2021 (CWE-918)",
+      "license": "MIT",
+      "sanitizationScenario": "NONE",
+      "expectedVulnerable": true,
+      "detectedVulnerable": true,
+      "classification": "TP",
+      "contentSha256": "1c6992e070fcb5493d2710d7250b4942a4ce2c7a804df9a6a1e0252c30a9cd33",
+      "contentHashVerified": true,
+      "durationMs": 2,
+      "detectedRuleIds": [
+        "taint:S5144"
+      ],
+      "evidence": [
+        {
+          "ruleId": "taint:S5144",
+          "cwe": "CWE-918",
+          "severity": "BLOCKER",
+          "category": "SAST",
+          "filePath": "src/ssrf/ssrfPos.ts",
+          "lineNumber": 2,
+          "snippet": "return fetch(webhookUrl);",
+          "flowStepsCount": 3,
+          "evidenceSha256": "75a283a82992a5744180686a666c2736fe4d5ed13471cf889a893f6f5058a5ea"
+        }
+      ]
+    },
+    {
+      "caseId": "PB-SSRF-02-NEG-GUARD",
+      "title": "SSRF blocked via SsrfGuard validation",
+      "category": "SSRF",
+      "cwe": "CWE-918",
+      "provenanceClass": "INTERNAL_SYNTHETIC",
+      "origin": "WinHood SSRF Guard Precision Suite",
+      "referenceStandard": "OWASP A10:2021 Safe Baseline",
+      "license": "MIT",
+      "sanitizationScenario": "CORRECT_SANITIZER",
+      "expectedVulnerable": false,
+      "detectedVulnerable": false,
+      "classification": "TN",
+      "contentSha256": "dd1b38f414efab5b28b743d46650fa8c927bc558c2c02c247827f202fcf74e7e",
+      "contentHashVerified": true,
+      "durationMs": 2,
+      "detectedRuleIds": [],
+      "evidence": []
+    },
+    {
+      "caseId": "PB-SEC-01-POS-AWS",
+      "title": "Hardcoded AWS Access Key literal",
+      "category": "HARDCODED_SECRETS",
+      "cwe": "CWE-798",
+      "provenanceClass": "INTERNAL_SYNTHETIC",
+      "origin": "WinHood Secrets Precision Suite",
+      "referenceStandard": "CWE-798 Hardcoded Credentials",
+      "license": "MIT",
+      "sanitizationScenario": "NONE",
+      "expectedVulnerable": true,
+      "detectedVulnerable": true,
+      "classification": "TP",
+      "contentSha256": "39159f3b57986b4fb8538b7fabb769f48dd896e15f4591e06657b1141d2c5e48",
+      "contentHashVerified": true,
+      "durationMs": 1,
+      "detectedRuleIds": [
+        "sec:S6418-AWS"
+      ],
+      "evidence": [
+        {
+          "ruleId": "sec:S6418-AWS",
+          "cwe": "CWE-798",
+          "severity": "BLOCKER",
+          "category": "SECRETS",
+          "filePath": "src/secrets/awsPos.ts",
+          "lineNumber": 1,
+          "snippet": "export const awsKey = \"AKIAWXYZ************\";",
+          "flowStepsCount": 0,
+          "evidenceSha256": "74a2a24f42bbce5dc0103a5efba0b8ea2d6c80eac80abedbdeba413fee597cd3"
+        }
+      ]
+    },
+    {
+      "caseId": "PB-SEC-02-NEG-ENV",
+      "title": "Safe secret resolution via environment variable & documented example",
+      "category": "HARDCODED_SECRETS",
+      "cwe": "CWE-798",
+      "provenanceClass": "INTERNAL_SYNTHETIC",
+      "origin": "WinHood Secrets Precision Suite",
+      "referenceStandard": "CWE-798 Safe Environment Binding",
+      "license": "MIT",
+      "sanitizationScenario": "CORRECT_SANITIZER",
+      "expectedVulnerable": false,
+      "detectedVulnerable": false,
+      "classification": "TN",
+      "contentSha256": "7d23a200e7978e6808065751f416d20adb380de7282ec40cc7cd5f65ba6118dc",
+      "contentHashVerified": true,
+      "durationMs": 1,
+      "detectedRuleIds": [],
+      "evidence": []
+    },
+    {
+      "caseId": "PB-DESER-01-POS",
+      "title": "Insecure Deserialization via unserialize() on untrusted payload",
+      "category": "INSECURE_DESERIALIZATION",
+      "cwe": "CWE-502",
+      "provenanceClass": "REFERENCE_PATTERN_ADAPTED",
+      "origin": "Adapted from OWASP A08:2021 CWE-502 pattern",
+      "referenceStandard": "OWASP A08:2021 (CWE-502)",
+      "license": "MIT",
+      "sanitizationScenario": "NONE",
+      "expectedVulnerable": true,
+      "detectedVulnerable": true,
+      "classification": "TP",
+      "contentSha256": "c88aa2c91799bb355a8642dbe0566591a29d98c837db5264fbbfeb9f00f43ad9",
+      "contentHashVerified": true,
+      "durationMs": 1,
+      "detectedRuleIds": [
+        "taint:S5135"
+      ],
+      "evidence": [
+        {
+          "ruleId": "taint:S5135",
+          "cwe": "CWE-502",
+          "severity": "BLOCKER",
+          "category": "SAST",
+          "filePath": "src/deser/deserPos.ts",
+          "lineNumber": 3,
+          "snippet": "return unserialize(payload);",
+          "flowStepsCount": 3,
+          "evidenceSha256": "f1376c490db2c2452b8cf25b77d0c9a26014b4a08fb270e2a02ba1a4b6e13645"
+        }
+      ]
+    },
+    {
+      "caseId": "PB-DESER-02-NEG-JSON",
+      "title": "Safe deserialization via JSON.parse",
+      "category": "INSECURE_DESERIALIZATION",
+      "cwe": "CWE-502",
+      "provenanceClass": "INTERNAL_SYNTHETIC",
+      "origin": "WinHood Deserialization Precision Suite",
+      "referenceStandard": "CWE-502 Safe JSON Deserialization",
+      "license": "MIT",
+      "sanitizationScenario": "CORRECT_SANITIZER",
+      "expectedVulnerable": false,
+      "detectedVulnerable": false,
+      "classification": "TN",
+      "contentSha256": "ac13ac6a6338587a947e3576b597aca2c9f8f5ef884044ec3f0b99f0cd516384",
+      "contentHashVerified": true,
+      "durationMs": 2,
+      "detectedRuleIds": [],
+      "evidence": []
+    },
+    {
+      "caseId": "PB-SCA-01-POS-NPM",
+      "title": "Vulnerable npm lockfile (jsonwebtoken 8.5.1 + lodash 4.17.20)",
+      "category": "VULNERABLE_DEPENDENCIES",
+      "cwe": "CWE-1395",
+      "provenanceClass": "REFERENCE_PATTERN_ADAPTED",
+      "origin": "Published CVE-2022-23529 & CVE-2021-23337 manifest fixture",
+      "referenceStandard": "NVD / OSV.dev Advisory Baseline",
+      "license": "MIT",
+      "sanitizationScenario": "NONE",
+      "expectedVulnerable": true,
+      "detectedVulnerable": true,
+      "classification": "TP",
+      "contentSha256": "d782fada626a8bb44cddf0ac57e4a5fc842715f5c78ef5bcebfdd7b718810e7d",
+      "contentHashVerified": true,
+      "durationMs": 48,
+      "detectedRuleIds": [
+        "CVE-2021-23337",
+        "CVE-2022-23529"
+      ],
+      "evidence": [
+        {
+          "ruleId": "CVE-2022-23529",
+          "cwe": "CWE-20",
+          "severity": "HIGH",
+          "category": "SCA",
+          "filePath": "package.json",
+          "lineNumber": 1,
+          "snippet": "\"jsonwebtoken\": \"8.5.1\" (Corrigido em >= 9.0.0)",
+          "flowStepsCount": 0,
+          "evidenceSha256": "c7bddad884038f5e7353f877d13f8aee184488d7bdbf1050c4fe25b4ad57d0b0"
+        },
+        {
+          "ruleId": "CVE-2021-23337",
+          "cwe": "CWE-94",
+          "severity": "HIGH",
+          "category": "SCA",
+          "filePath": "package.json",
+          "lineNumber": 1,
+          "snippet": "\"lodash\": \"4.17.20\" (Corrigido em >= 4.17.21)",
+          "flowStepsCount": 0,
+          "evidenceSha256": "fbab772f5cb21b5d8058ca3535eeb9146dbc9abecd3cefa99c9569b6a85c0533"
+        }
+      ]
+    },
+    {
+      "caseId": "PB-SCA-02-POS-LOG4J",
+      "title": "Vulnerable Maven dependency (Log4Shell CVE-2021-44228 CISA KEV)",
+      "category": "VULNERABLE_DEPENDENCIES",
+      "cwe": "CWE-502",
+      "provenanceClass": "REFERENCE_PATTERN_ADAPTED",
+      "origin": "Published CVE-2021-44228 (CISA KEV) pom.xml fixture",
+      "referenceStandard": "CISA KEV / NVD CVE-2021-44228",
+      "license": "Apache-2.0",
+      "sanitizationScenario": "NONE",
+      "expectedVulnerable": true,
+      "detectedVulnerable": true,
+      "classification": "TP",
+      "contentSha256": "7b58d186a412c022732a8ed0740ed84fe31c7bdfd9824c1ef291e502afb706a8",
+      "contentHashVerified": true,
+      "durationMs": 28,
+      "detectedRuleIds": [
+        "CVE-2021-44228"
+      ],
+      "evidence": [
+        {
+          "ruleId": "CVE-2021-44228",
+          "cwe": "CWE-502",
+          "severity": "BLOCKER",
+          "category": "SCA",
+          "filePath": "pom.xml",
+          "lineNumber": 1,
+          "snippet": "\"org.apache.logging.log4j:log4j-core\": \"2.14.1\" (Corrigido em >= 2.17.1)",
+          "flowStepsCount": 0,
+          "evidenceSha256": "5ded1a3508ba0c296cc13813c801a13002ee1163d71921fa99b82d66303bc99d"
+        }
+      ]
+    },
+    {
+      "caseId": "PB-SCA-03-NEG-PATCHED",
+      "title": "Patched npm lockfile (jsonwebtoken 9.0.2 + lodash 4.17.21)",
+      "category": "VULNERABLE_DEPENDENCIES",
+      "cwe": "CWE-1395",
+      "provenanceClass": "INTERNAL_SYNTHETIC",
+      "origin": "WinHood SCA Patched Baseline",
+      "referenceStandard": "NVD Fixed Releases",
+      "license": "MIT",
+      "sanitizationScenario": "CORRECT_SANITIZER",
+      "expectedVulnerable": false,
+      "detectedVulnerable": false,
+      "classification": "TN",
+      "contentSha256": "4e85e21ccda06f26ae8a867b6a93d6f22080c42aed4a41bcccb429aa88637dd3",
+      "contentHashVerified": true,
+      "durationMs": 28,
+      "detectedRuleIds": [],
+      "evidence": []
+    },
+    {
+      "caseId": "PB-IAC-DOCKER-01-POS",
+      "title": "Dockerfile with :latest tag and missing non-root USER",
+      "category": "IAC_DOCKER",
+      "cwe": "CWE-250",
+      "provenanceClass": "INTERNAL_SYNTHETIC",
+      "origin": "CIS Docker Benchmark 4.1 / WinHood IaC Suite",
+      "referenceStandard": "CIS Docker Benchmark",
+      "license": "MIT",
+      "sanitizationScenario": "NONE",
+      "expectedVulnerable": true,
+      "detectedVulnerable": true,
+      "classification": "TP",
+      "contentSha256": "ad641ec0da96f3ab0fd238633fa88eb9ee8542364ff012cd4e85d42177069e89",
+      "contentHashVerified": true,
+      "durationMs": 2,
+      "detectedRuleIds": [
+        "iac:DOCKER-001"
+      ],
+      "evidence": [
+        {
+          "ruleId": "iac:DOCKER-001",
+          "cwe": "CWE-1104",
+          "severity": "MEDIUM",
+          "category": "IAC",
+          "filePath": "Dockerfile.insecure",
+          "lineNumber": 1,
+          "snippet": "FROM node:latest",
+          "flowStepsCount": 0,
+          "evidenceSha256": "8e072b9d0270ceb663ef50c5458f1bfa871304e635d0bc8fa3e2e7817ba8841d"
+        }
+      ]
+    },
+    {
+      "caseId": "PB-IAC-DOCKER-02-NEG",
+      "title": "Hardened Dockerfile with pinned version and non-root USER 1001",
+      "category": "IAC_DOCKER",
+      "cwe": "CWE-250",
+      "provenanceClass": "INTERNAL_SYNTHETIC",
+      "origin": "CIS Docker Benchmark 4.1 Safe Baseline",
+      "referenceStandard": "CIS Docker Benchmark Safe",
+      "license": "MIT",
+      "sanitizationScenario": "CORRECT_SANITIZER",
+      "expectedVulnerable": false,
+      "detectedVulnerable": false,
+      "classification": "TN",
+      "contentSha256": "e1499d7fc293cc63897cbe3f9b5eb84b4ba1d544231bd7f9c1e27156fe943313",
+      "contentHashVerified": true,
+      "durationMs": 1,
+      "detectedRuleIds": [],
+      "evidence": []
+    },
+    {
+      "caseId": "PB-IAC-K8S-01-POS",
+      "title": "Kubernetes Deployment with privileged: true and runAsUser: 0",
+      "category": "IAC_KUBERNETES",
+      "cwe": "CWE-250",
+      "provenanceClass": "INTERNAL_SYNTHETIC",
+      "origin": "CIS Kubernetes Benchmark 5.2 / WinHood IaC Suite",
+      "referenceStandard": "CIS Kubernetes Benchmark",
+      "license": "MIT",
+      "sanitizationScenario": "NONE",
+      "expectedVulnerable": true,
+      "detectedVulnerable": true,
+      "classification": "TP",
+      "contentSha256": "048102a7868517ca0b9e9b9eb4e49a6965569b047c2efe657073dacb4b9a9384",
+      "contentHashVerified": true,
+      "durationMs": 1,
+      "detectedRuleIds": [
+        "iac:K8S-001"
+      ],
+      "evidence": [
+        {
+          "ruleId": "iac:K8S-001",
+          "cwe": "CWE-250",
+          "severity": "CRITICAL",
+          "category": "IAC",
+          "filePath": "k8s/insecure.yaml",
+          "lineNumber": 9,
+          "snippet": "privileged: true",
+          "flowStepsCount": 0,
+          "evidenceSha256": "20bac2a88719aea6c6f223393fe5891efb7b5357ab45c37b5886a0b5238c76fc"
+        },
+        {
+          "ruleId": "iac:K8S-001",
+          "cwe": "CWE-250",
+          "severity": "HIGH",
+          "category": "IAC",
+          "filePath": "k8s/insecure.yaml",
+          "lineNumber": 10,
+          "snippet": "runAsUser: 0",
+          "flowStepsCount": 0,
+          "evidenceSha256": "40c97cb25e2119fa39f98f5c5e613e228d3f246c24795cb43b1f16f709b4ec0a"
+        }
+      ]
+    },
+    {
+      "caseId": "PB-IAC-K8S-02-NEG",
+      "title": "Hardened Kubernetes Deployment (non-root, no privilege escalation)",
+      "category": "IAC_KUBERNETES",
+      "cwe": "CWE-250",
+      "provenanceClass": "INTERNAL_SYNTHETIC",
+      "origin": "CIS Kubernetes Benchmark 5.2 Safe Baseline",
+      "referenceStandard": "CIS Kubernetes Benchmark Safe",
+      "license": "MIT",
+      "sanitizationScenario": "CORRECT_SANITIZER",
+      "expectedVulnerable": false,
+      "detectedVulnerable": false,
+      "classification": "TN",
+      "contentSha256": "02ec3152317022b5414db0b1a6114275c645b4e0cc4e82efece981daa38e9651",
+      "contentHashVerified": true,
+      "durationMs": 1,
+      "detectedRuleIds": [],
+      "evidence": []
+    },
+    {
+      "caseId": "PB-IAC-TF-01-POS",
+      "title": "Terraform Security Group open to 0.0.0.0/0 & unencrypted storage",
+      "category": "IAC_TERRAFORM",
+      "cwe": "CWE-284",
+      "provenanceClass": "INTERNAL_SYNTHETIC",
+      "origin": "CIS AWS Foundations Benchmark / WinHood IaC Suite",
+      "referenceStandard": "CIS AWS Foundations",
+      "license": "MIT",
+      "sanitizationScenario": "NONE",
+      "expectedVulnerable": true,
+      "detectedVulnerable": true,
+      "classification": "TP",
+      "contentSha256": "b97b4b6da3636e5913d8619331735a9a299801de5eed46e33ade126399cc549e",
+      "contentHashVerified": true,
+      "durationMs": 4,
+      "detectedRuleIds": [
+        "iac:TF-001",
+        "iac:TF-002"
+      ],
+      "evidence": [
+        {
+          "ruleId": "iac:TF-001",
+          "cwe": "CWE-284",
+          "severity": "CRITICAL",
+          "category": "IAC",
+          "filePath": "infra/open.tf",
+          "lineNumber": 2,
+          "snippet": "ingress { cidr_blocks = [\"0.0.0.0/0\"] }",
+          "flowStepsCount": 0,
+          "evidenceSha256": "b1d30a653e07ffe1f5cd8212eaba842e1ac275eff6906e9443cd7c00cfb99b9d"
+        },
+        {
+          "ruleId": "iac:TF-002",
+          "cwe": "CWE-311",
+          "severity": "HIGH",
+          "category": "IAC",
+          "filePath": "infra/open.tf",
+          "lineNumber": 5,
+          "snippet": "storage_encrypted = false",
+          "flowStepsCount": 0,
+          "evidenceSha256": "b9fabda778f833418fbf7abf7495d8f07725ac4ffc1886c2831b53ae99d251f5"
+        }
+      ]
+    },
+    {
+      "caseId": "PB-IAC-TF-02-NEG",
+      "title": "Hardened Terraform VPC CIDR & encrypted RDS storage",
+      "category": "IAC_TERRAFORM",
+      "cwe": "CWE-284",
+      "provenanceClass": "INTERNAL_SYNTHETIC",
+      "origin": "CIS AWS Foundations Safe Baseline",
+      "referenceStandard": "CIS AWS Foundations Safe",
+      "license": "MIT",
+      "sanitizationScenario": "CORRECT_SANITIZER",
+      "expectedVulnerable": false,
+      "detectedVulnerable": false,
+      "classification": "TN",
+      "contentSha256": "7b7d21ca91ea44055ce417b74f75819aa72bc32bc997453c838da049451dd0af",
+      "contentHashVerified": true,
+      "durationMs": 1,
+      "detectedRuleIds": [],
+      "evidence": []
+    },
+    {
+      "caseId": "PB-IAC-CICD-01-POS",
+      "title": "GitHub Actions workflow with write-all, unpinned tag and script injection",
+      "category": "IAC_CICD",
+      "cwe": "CWE-94",
+      "provenanceClass": "INTERNAL_SYNTHETIC",
+      "origin": "OpenSSF Scorecard / WinHood CI/CD Suite",
+      "referenceStandard": "OpenSSF Scorecard (Token-Permissions & Pinned-Dependencies)",
+      "license": "MIT",
+      "sanitizationScenario": "NONE",
+      "expectedVulnerable": true,
+      "detectedVulnerable": true,
+      "classification": "TP",
+      "contentSha256": "1d79a689ba68d6afbd6311028d32a69f7dba22840893243bff0bc502d182bf94",
+      "contentHashVerified": true,
+      "durationMs": 2,
+      "detectedRuleIds": [
+        "iac:GHA-001",
+        "iac:GHA-002"
+      ],
+      "evidence": [
+        {
+          "ruleId": "iac:GHA-001",
+          "cwe": "CWE-250",
+          "severity": "HIGH",
+          "category": "IAC",
+          "filePath": ".github/workflows/insecure.yml",
+          "lineNumber": 1,
+          "snippet": "permissions: write-all",
+          "flowStepsCount": 0,
+          "evidenceSha256": "c3ce82467b2bff98ec78d47eb163d456e0dd261581f2911dde8199792667908c"
+        },
+        {
+          "ruleId": "iac:GHA-002",
+          "cwe": "CWE-829",
+          "severity": "HIGH",
+          "category": "IAC",
+          "filePath": ".github/workflows/insecure.yml",
+          "lineNumber": 5,
+          "snippet": "- uses: actions/checkout@v4",
+          "flowStepsCount": 0,
+          "evidenceSha256": "dff1c14fef3190ed5d658daa3b09c9dba5b963bafb6a5b0aa52c1eb0c2b6fbf4"
+        },
+        {
+          "ruleId": "iac:GHA-001",
+          "cwe": "CWE-94",
+          "severity": "CRITICAL",
+          "category": "IAC",
+          "filePath": ".github/workflows/insecure.yml",
+          "lineNumber": 6,
+          "snippet": "- run: echo \"${{ github.event.pull_request.title }}\"",
+          "flowStepsCount": 0,
+          "evidenceSha256": "24a981372f8d44ff5324f9bae3966eb52b8125c340e39d8364715030765a1802"
+        }
+      ]
+    },
+    {
+      "caseId": "PB-IAC-CICD-02-NEG",
+      "title": "Hardened GitHub Actions workflow (contents: read, SHA-pinned, env-bound)",
+      "category": "IAC_CICD",
+      "cwe": "CWE-94",
+      "provenanceClass": "INTERNAL_SYNTHETIC",
+      "origin": "OpenSSF Scorecard Safe Baseline",
+      "referenceStandard": "OpenSSF Scorecard Safe",
+      "license": "MIT",
+      "sanitizationScenario": "CORRECT_SANITIZER",
+      "expectedVulnerable": false,
+      "detectedVulnerable": false,
+      "classification": "TN",
+      "contentSha256": "859cbcbe9118f527864973abcaecb19b15281bdb0452642bf81960cc4d95a32a",
+      "contentHashVerified": true,
+      "durationMs": 1,
+      "detectedRuleIds": [],
+      "evidence": []
+    },
+    {
+      "caseId": "PB-PROJ-01-CLEAN",
+      "title": "Clean multi-file project (zero vulnerabilities across code, deps & IaC)",
+      "category": "MULTI_FILE_PROJECT",
+      "cwe": "CWE-NONE",
+      "provenanceClass": "INTERNAL_SYNTHETIC",
+      "origin": "WinHood Clean Project Control Suite",
+      "referenceStandard": "Zero-FP Multi-Layer Project Control",
+      "license": "MIT",
+      "sanitizationScenario": "CORRECT_SANITIZER",
+      "expectedVulnerable": false,
+      "detectedVulnerable": false,
+      "classification": "TN",
+      "contentSha256": "14ad18a77fcb631b53032a71a0d9ddf8b641033a585a38ec4308be145d0c13df",
+      "contentHashVerified": true,
+      "durationMs": 32,
+      "detectedRuleIds": [],
+      "evidence": []
+    },
+    {
+      "caseId": "PB-PROJ-02-VULN",
+      "title": "Vulnerable multi-file project (cross-file SQLi + vulnerable dep + insecure Dockerfile)",
+      "category": "MULTI_FILE_PROJECT",
+      "cwe": "CWE-89",
+      "provenanceClass": "INTERNAL_SYNTHETIC",
+      "origin": "WinHood Multi-File Vulnerable Control Suite",
+      "referenceStandard": "Multi-Layer Project Detection Control",
+      "license": "MIT",
+      "sanitizationScenario": "NONE",
+      "expectedVulnerable": true,
+      "detectedVulnerable": true,
+      "classification": "TP",
+      "contentSha256": "a14ed50b862b7267db9cbd93a035895cbb35da278fd492bdb766145edf16da8e",
+      "contentHashVerified": true,
+      "durationMs": 46,
+      "detectedRuleIds": [
+        "CVE-2021-23337",
+        "iac:DOCKER-001",
+        "taint:S3649",
+        "ts:S3649"
+      ],
+      "evidence": [
+        {
+          "ruleId": "iac:DOCKER-001",
+          "cwe": "CWE-1104",
+          "severity": "MEDIUM",
+          "category": "IAC",
+          "filePath": "Dockerfile",
+          "lineNumber": 1,
+          "snippet": "FROM node:latest",
+          "flowStepsCount": 0,
+          "evidenceSha256": "cdba84c316e6b92d53ed4927634f3a187429cec6dd2c6420080a4e0381e23198"
+        },
+        {
+          "ruleId": "taint:S3649",
+          "cwe": "CWE-89",
+          "severity": "BLOCKER",
+          "category": "SAST",
+          "filePath": "src/repo.ts",
+          "lineNumber": 2,
+          "snippet": "return db.query(\"SELECT id FROM items WHERE title = '\" + filter + \"'\");",
+          "flowStepsCount": 4,
+          "evidenceSha256": "b69494246277dfe3080c54a8dca4e30042804a723149e5b449f52c663d5aeef7"
+        },
+        {
+          "ruleId": "ts:S3649",
+          "cwe": "CWE-89",
+          "severity": "BLOCKER",
+          "category": "SAST",
+          "filePath": "src/repo.ts",
+          "lineNumber": 2,
+          "snippet": "return db.query(\"SELECT id FROM items WHERE title = '\" + filter + \"'\");",
+          "flowStepsCount": 3,
+          "evidenceSha256": "c17cc2d82b6bf0c483a1746e84587be7d5a1535eb9f8bc272ceb6836d15f74b5"
+        },
+        {
+          "ruleId": "CVE-2021-23337",
+          "cwe": "CWE-94",
+          "severity": "HIGH",
+          "category": "SCA",
+          "filePath": "package.json",
+          "lineNumber": 1,
+          "snippet": "\"lodash\": \"4.17.20\" (Corrigido em >= 4.17.21)",
+          "flowStepsCount": 0,
+          "evidenceSha256": "fbab772f5cb21b5d8058ca3535eeb9146dbc9abecd3cefa99c9569b6a85c0533"
+        }
+      ]
+    }
+  ],
+  "realVsSyntheticDisclosure": "TRANSPARÊNCIA DE PROVENIÊNCIA: Nenhum repositório externo de terceiros (REAL_EXTERNAL_BENCHMARK) foi executado nesta rodada (totalEvaluated=0, métricas=NOT_MEASURED). As métricas agregadas refletem padrões adaptados de referência (OWASP/Juliet/NVD) e fixtures sintéticos internos controlados.",
+  "limitations": [
+    "Divisões por zero ou estratos vazios retornam estritamente \"NOT_MEASURED\" — nunca 0% ou 100% artificiais.",
+    "Casos REFERENCE_PATTERN_ADAPTED e INTERNAL_SYNTHETIC validam regressão determinística de precisão, mas não substituem auditoria em repositórios externos de terceiros em larga escala.",
+    "Análise SCA offline utiliza a baseline embarcada quando o cache sincronizado OSV/NVD ou o winhood-scanner-worker não estão conectados."
+  ],
+  "reportSha256": "626ad0866a23d7ab822f866a234802ce2da461309199330cde956194dc0ee330"
+}
