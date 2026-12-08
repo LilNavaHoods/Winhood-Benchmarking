@@ -9,16 +9,21 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $RootDir = Split-Path -Parent $ScriptDir
-$EnvFile = Join-Path $RootDir '.env.docker'
 $VaultScript = Join-Path $ScriptDir 'docker-secret-vault.ps1'
 
 if (-not (Test-Path -LiteralPath $VaultScript)) {
     Write-Error "[WinHood Docker] Erro [VAULT_SCRIPT_MISSING]: scripts/docker-secret-vault.ps1 nao encontrado."
     exit 1
 }
+
 . $VaultScript
+
+# Define o caminho depois do carregamento do script auxiliar,
+# evitando que seu parametro EnvFile sobrescreva esta variavel.
+$EnvFile = Join-Path $RootDir '.env.docker'
 
 function New-CryptographicHexSecret {
     $bytes = New-Object byte[] 32
