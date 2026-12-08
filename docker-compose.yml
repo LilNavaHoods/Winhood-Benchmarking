@@ -61,9 +61,9 @@ services:
       - winhood_scanner_cache:/data/scanner-cache:ro
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=256m
-      - /tmp/winhood-workspaces:rw,noexec,nosuid,size=512m
-      - /home/winhood/.semgrep:rw,noexec,nosuid,size=64m
-      - /home/winhood/.cache:rw,noexec,nosuid,size=64m
+      - /tmp/winhood-workspaces:rw,noexec,nosuid,uid=1001,gid=1001,size=512m
+      - /home/winhood/.semgrep:rw,noexec,nosuid,uid=1001,gid=1001,size=64m
+      - /home/winhood/.cache:rw,noexec,nosuid,uid=1001,gid=1001,size=64m
     networks:
       - winhood_scanner_internal
     env_file:
@@ -77,6 +77,7 @@ services:
       WINHOOD_TEMP_WORKSPACE_DIR: /tmp/winhood-workspaces
       WINHOOD_SEMGREP_RULES_DIR: /opt/winhood-scanner-rules
       WINHOOD_ESLINT_CONFIG_PATH: /opt/winhood-scanner-rules/eslint.config.mjs
+      SEMGREP_LOG_FILE: /home/winhood/.semgrep/semgrep.log
       GRYPE_DB_CACHE_DIR: /data/scanner-cache/grype
       GRYPE_DB_AUTO_UPDATE: "false"
       WINHOOD_OSV_DB_DIR: /data/scanner-cache/osv

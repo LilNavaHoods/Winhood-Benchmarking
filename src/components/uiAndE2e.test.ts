@@ -295,6 +295,11 @@ test('Phase 11 UI Honesty & Automated WCAG 2.2 AA structural DOM audit (SSR)', (
     false,
     'ToolsAndIntegrationsModule must never render removed Admin GitHub OAuth panel'
   );
+  assert.equal(
+    toolsHtml.includes('Instalação Nativa Windows Desktop'),
+    false,
+    'ToolsAndIntegrationsModule must not render removed Windows Desktop (.EXE) installer panel'
+  );
 
   const secHtml = renderToStaticMarkup(
     React.createElement(SecurityAssessmentSuiteModule, {
@@ -912,3 +917,52 @@ test('All workspace UI modules and modals render cleanly in SSR across empty and
   }
 });
 
+test('Vite config deduplicates React and pre-bundles lazy-loaded frontend deps; ModuleErrorBoundary classifies hook mismatch errors', async () => {
+  const [{ default: viteConfig }, { isStaleChunkOrReactInstanceError, ModuleErrorBoundary }] =
+    await Promise.all([import('../../vite.config'), import('./ModuleErrorBoundary')]);
+
+  const resolvedConfig =
+    typeof viteConfig === 'function'
+      ? await viteConfig({ mode: 'development', command: 'serve' })
+      : viteConfig;
+
+  assert.ok(
+    Array.isArray(resolvedConfig.resolve?.dedupe) &&
+      resolvedConfig.resolve.dedupe.includes('react') &&
+      resolvedConfig.resolve.dedupe.includes('react-dom'),
+    'vite.config.ts must deduplicate react and react-dom to prevent Invalid hook call'
+  );
+
+  const includeList = resolvedConfig.optimizeDeps?.include || [];
+  for (const dep of [
+    'react',
+    'react-dom',
+    'react-dom/client',
+    'react/jsx-runtime',
+    'react/jsx-dev-runtime',
+    'lucide-react',
+  ]) {
+    assert.ok(
+      includeList.includes(dep),
+      `vite.config.ts optimizeDeps.include must pre-bundle "${dep}" upfront`
+    );
+  }
+  assert.equal(resolvedConfig.optimizeDeps?.holdUntilCrawlEnd, true);
+
+  assert.equal(
+    isStaleChunkOrReactInstanceError("Cannot read properties of null (reading 'useState')"),
+    true
+  );
+  assert.equal(isStaleChunkOrReactInstanceError('Invalid hook call. Hooks can only be called...'), true);
+  assert.equal(
+    isStaleChunkOrReactInstanceError('Failed to fetch dynamically imported module: /src/foo.tsx'),
+    true
+  );
+  assert.equal(isStaleChunkOrReactInstanceError('Simulated UI module crash for boundary test'), false);
+
+  const derived = ModuleErrorBoundary.getDerivedStateFromError(
+    new TypeError("Cannot read properties of null (reading 'useState')")
+  );
+  assert.equal(derived.hasError, true);
+  assert.equal(derived.isChunkLoadError, true);
+});

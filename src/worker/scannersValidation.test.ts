@@ -7,7 +7,9 @@ import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { SCANNER_TOOL_CATALOG, type ScannerToolId } from './ScannerJobOrchestrator';
 import {
+  buildSanitizedScannerEnv,
   getPinnedScannerSpec,
+  hashFileSha256Sync,
   runIsolatedScannerTool,
   spawnManagedScannerProcess,
   validateOfflineDbManifest,
@@ -539,4 +541,82 @@ test('Module 1.5: Embedded PowerShell CheckOnly .cjs verifier accurately validat
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test('Production Scanner Hardening: Grype 0.122.1 parity, chunked 4 MiB SHA-256, manifest cache, and read-only Semgrep/Gitleaks fixes', () => {
+  const repoRoot = process.cwd();
+
+  // 1. Grype 0.122.1 parity across Dockerfile.scanner-worker, catalog, and validation report script
+  const grypeCatalog = SCANNER_TOOL_CATALOG.find((c) => c.toolId === 'grype');
+  assert.equal(grypeCatalog?.pinnedVersion, '0.122.1');
+  const reportScript = fs.readFileSync(path.join(repoRoot, 'scripts', 'generate-validation-report.mjs'), 'utf8');
+  assert.ok(reportScript.includes("version: '1.20.0 / 0.122.1'"));
+
+  // 2. Chunked 4 MiB SHA-256 helper parity (multi-chunk file > 4 MiB) + updater scripts avoid fs.readFileSync(full)
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'wh-chunked-sha-'));
+  try {
+    const bigFile = path.join(tmpRoot, 'multi-chunk.bin');
+    const payload = Buffer.alloc(5 * 1024 * 1024 + 137, 0x5a);
+    payload[0] = 0x11;
+    payload[payload.length - 1] = 0xfe;
+    fs.writeFileSync(bigFile, payload);
+    const expectedSha = crypto.createHash('sha256').update(payload).digest('hex');
+    assert.equal(hashFileSha256Sync(bigFile), expectedSha);
+
+    // 3. Offline DB manifest cache reuses valid result and invalidates when manifest.json changes
+    const cacheDir = path.join(tmpRoot, 'grype-cache');
+    writeOfflineCacheEntry(tmpRoot, 'grype-cache', 'grype', '6/vulnerability.db', Buffer.from('grype-v6-db'));
+    const firstValidation = validateOfflineDbManifest(cacheDir, 'grype');
+    assert.equal(firstValidation.valid, true);
+    const secondValidation = validateOfflineDbManifest(cacheDir, 'grype');
+    assert.equal(secondValidation.valid, true);
+    assert.equal(secondValidation, firstValidation, 'Repeated validation with unchanged manifest.json must hit in-memory cache');
+
+    // Update manifest.json to invalid -> must bypass cache and fail closed
+    const manifestPath = path.join(cacheDir, 'manifest.json');
+    const futureMs = Date.now() + 5_000;
+    fs.writeFileSync(manifestPath, '{"schemaVersion":"1.0.0","tool":"grype","artifacts":[]}', 'utf8');
+    fs.utimesSync(manifestPath, new Date(futureMs), new Date(futureMs));
+    const invalidated = validateOfflineDbManifest(cacheDir, 'grype');
+    assert.equal(invalidated.valid, false);
+
+    // 4. Sanitized Semgrep env creates .semgrep and sets SEMGREP_LOG_FILE
+    const wsDir = path.join(tmpRoot, 'semgrep-ws');
+    fs.mkdirSync(wsDir, { recursive: true });
+    const sanitizedEnv = buildSanitizedScannerEnv(wsDir);
+    assert.equal(fs.existsSync(path.join(wsDir, '.semgrep')), true);
+    assert.equal(sanitizedEnv.SEMGREP_LOG_FILE, path.join(wsDir, 'semgrep.log'));
+
+    // 5. Semgrep args remove --offline, add -j 1, and resolve winhood-core.yaml when present
+    const semgrepSpec = getPinnedScannerSpec('semgrep');
+    const rulesDir = path.join(repoRoot, 'security', 'semgrep-offline-rules');
+    const semgrepArgs = semgrepSpec.buildArgs(wsDir, '', rulesDir);
+    assert.equal(semgrepArgs.includes('--offline'), false);
+    assert.ok(semgrepArgs.includes('-j'));
+    assert.ok(semgrepArgs.includes('1'));
+    assert.ok(semgrepArgs.includes(path.join(rulesDir, 'winhood-core.yaml')));
+
+    // 6. Gitleaks positive self-test uses non-EXAMPLE AWS key token
+    const gitleaksSpec = getPinnedScannerSpec('gitleaks');
+    const leakContent = gitleaksSpec.positiveTestFiles?.['leak.env'] || '';
+    assert.ok(leakContent.includes(['AKIA', 'WNH7TEST98765432'].join('')));
+    assert.equal(leakContent.includes('EXAMPLE'), false);
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+
+  // 7. Scripts & docker-compose contracts
+  const dbPs1 = fs.readFileSync(path.join(repoRoot, 'scripts', 'docker-update-scanner-dbs.ps1'), 'utf8');
+  const dbSh = fs.readFileSync(path.join(repoRoot, 'scripts', 'docker-update-scanner-dbs.sh'), 'utf8');
+  assert.equal(dbPs1.includes('fs.readFileSync(full)'), false);
+  assert.equal(dbSh.includes('fs.readFileSync(full)'), false);
+  assert.ok(dbPs1.includes('hashFileSha256Sync'));
+  assert.ok(dbSh.includes('hashFileSha256Sync'));
+
+  const composeYml = fs.readFileSync(path.join(repoRoot, 'docker-compose.yml'), 'utf8');
+  assert.ok(composeYml.includes('/tmp/winhood-workspaces:rw,noexec,nosuid,uid=1001,gid=1001,size=512m'));
+  assert.ok(composeYml.includes('/home/winhood/.semgrep:rw,noexec,nosuid,uid=1001,gid=1001,size=64m'));
+  assert.ok(composeYml.includes('/home/winhood/.cache:rw,noexec,nosuid,uid=1001,gid=1001,size=64m'));
+  assert.ok(composeYml.includes('SEMGREP_LOG_FILE: /home/winhood/.semgrep/semgrep.log'));
+});
+
 

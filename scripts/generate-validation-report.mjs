@@ -119,7 +119,7 @@ function main() {
       { id: 'semgrep', name: 'Semgrep (External Worker)', version: '1.109.0', state: 'NOT_EXECUTED', notes: 'Disponível no container winhood-scanner-worker com regras offline.' },
       { id: 'gitleaks', name: 'Gitleaks (External Worker)', version: '8.24.0', state: 'NOT_EXECUTED', notes: 'Disponível no container winhood-scanner-worker.' },
       { id: 'osv-scanner', name: 'OSV-Scanner (External Worker)', version: '2.7.1', state: 'NOT_EXECUTED', notes: 'Disponível no container winhood-scanner-worker.' },
-      { id: 'syft-grype', name: 'Syft + Grype (External Worker)', version: '1.20.0 / 0.89.0', state: 'NOT_EXECUTED', notes: 'Disponível no container winhood-scanner-worker.' },
+      { id: 'syft-grype', name: 'Syft + Grype (External Worker)', version: '1.20.0 / 0.122.1', state: 'NOT_EXECUTED', notes: 'Disponível no container winhood-scanner-worker.' },
     ],
     vulnerabilityDatabases: [
       { id: 'winhood-builtin-sca-advisories', version: winhoodVersion, state: 'EXECUTED', freshnessNotes: 'Base offline embutida para correlação SCA determinística; não substitui feeds NVD/OSV atualizados.' },

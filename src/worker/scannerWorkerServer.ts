@@ -281,7 +281,7 @@ function validateSingleManifestArtifact(
     };
   }
 
-  const actualSha = crypto.createHash('sha256').update(fs.readFileSync(realTargetPath)).digest('hex');
+  const actualSha = hashFileSha256Sync(realTargetPath);
   if (actualSha !== art.sha256.toLowerCase()) {
     return {
       valid: false,
@@ -290,6 +290,108 @@ function validateSingleManifestArtifact(
     };
   }
 
+  return null;
+}
+
+export function hashFileSha256Sync(filePath: string): string {
+  const hash = crypto.createHash('sha256');
+  const chunk = Buffer.allocUnsafe(4 * 1024 * 1024);
+  const fd = fs.openSync(filePath, 'r');
+  try {
+    let bytesRead = 0;
+    while ((bytesRead = fs.readSync(fd, chunk, 0, chunk.length, null)) > 0) {
+      hash.update(chunk.subarray(0, bytesRead));
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
+  return hash.digest('hex');
+}
+
+interface OfflineDbArtifactStatSnapshot {
+  targetPath: string;
+  size: number;
+  mtimeMs: number;
+  ctimeMs: number;
+  ino: number;
+}
+
+const offlineDbManifestCache = new Map<string, OfflineDbManifestValidationResult>();
+const offlineDbManifestArtifactStats = new Map<string, OfflineDbArtifactStatSnapshot[]>();
+
+function computeOfflineDbManifestCacheKey(
+  resolvedDbDir: string,
+  expectedTool: 'grype' | 'osv-scanner',
+  manifestPath: string
+): string | null {
+  try {
+    const st = fs.lstatSync(manifestPath);
+    if (st.isSymbolicLink() || !st.isFile()) return null;
+    return `${resolvedDbDir}|${expectedTool}|${st.mtimeMs}|${st.size}`;
+  } catch {
+    return null;
+  }
+}
+
+function areArtifactStatsUnchanged(snapshots: OfflineDbArtifactStatSnapshot[] | undefined): boolean {
+  if (!snapshots || snapshots.length === 0) return false;
+  for (const snap of snapshots) {
+    try {
+      const st = fs.lstatSync(snap.targetPath);
+      if (
+        st.isSymbolicLink() ||
+        !st.isFile() ||
+        st.size !== snap.size ||
+        st.mtimeMs !== snap.mtimeMs ||
+        st.ctimeMs !== snap.ctimeMs ||
+        st.ino !== snap.ino
+      ) {
+        return false;
+      }
+    } catch {
+      return false;
+    }
+  }
+  return true;
+}
+
+function collectArtifactStatSnapshots(
+  resolvedDbDir: string,
+  artifacts: OfflineDbManifestArtifact[]
+): OfflineDbArtifactStatSnapshot[] {
+  const snapshots: OfflineDbArtifactStatSnapshot[] = [];
+  for (const art of artifacts) {
+    if (typeof art.relativePath !== 'string') continue;
+    const normalized = art.relativePath.replaceAll('\\', '/').replace(/^\.\//, '');
+    const targetPath = path.resolve(resolvedDbDir, normalized);
+    const st = fs.lstatSync(targetPath);
+    snapshots.push({
+      targetPath,
+      size: st.size,
+      mtimeMs: st.mtimeMs,
+      ctimeMs: st.ctimeMs,
+      ino: st.ino,
+    });
+  }
+  return snapshots;
+}
+
+function getValidCachedOfflineDbManifest(cacheKey: string | null): OfflineDbManifestValidationResult | null {
+  if (!cacheKey) return null;
+  const cached = offlineDbManifestCache.get(cacheKey);
+  if (
+    cached &&
+    cached.valid === true &&
+    cached.metadata &&
+    Date.now() <= Date.parse(cached.metadata.expiresAt) &&
+    areArtifactStatsUnchanged(offlineDbManifestArtifactStats.get(cacheKey))
+  ) {
+    return cached;
+  }
+  if (cached) {
+    offlineDbManifestCache.delete(cacheKey);
+    offlineDbManifestArtifactStats.delete(cacheKey);
+  }
   return null;
 }
 
@@ -376,6 +478,10 @@ export function validateOfflineDbManifest(
     };
   }
 
+  const cacheKey = computeOfflineDbManifestCacheKey(resolvedDbDir, expectedTool, manifestPath);
+  const cachedResult = getValidCachedOfflineDbManifest(cacheKey);
+  if (cachedResult) return cachedResult;
+
   const inspected = inspectAndParseManifestFile(resolvedDbDir, manifestPath, expectedTool);
   if (!inspected.ok) return inspected.result;
   const { realDbDir, parsed } = inspected;
@@ -436,7 +542,7 @@ export function validateOfflineDbManifest(
     if (err) return err;
   }
 
-  return {
+  const validResult: OfflineDbManifestValidationResult = {
     valid: true,
     metadata: {
       schemaVersion: parsed.schemaVersion,
@@ -446,6 +552,11 @@ export function validateOfflineDbManifest(
       artifactCount: parsed.artifacts.length,
     },
   };
+  if (cacheKey) {
+    offlineDbManifestCache.set(cacheKey, validResult);
+    offlineDbManifestArtifactStats.set(cacheKey, collectArtifactStatSnapshots(resolvedDbDir, parsed.artifacts));
+  }
+  return validResult;
 }
 
 /**
@@ -587,6 +698,11 @@ export function checkToolOfflinePrerequisites(toolId: ScannerToolId): OfflinePre
 }
 
 export function buildSanitizedScannerEnv(workspaceDir: string): NodeJS.ProcessEnv {
+  try {
+    fs.mkdirSync(path.join(workspaceDir, '.semgrep'), { recursive: true });
+  } catch {
+    // Non-fatal if workspaceDir is read-only in isolated unit tests
+  }
   const grypeCacheDir = process.env.GRYPE_DB_CACHE_DIR || '/data/scanner-cache/grype';
   const osvDbDir = process.env.WINHOOD_OSV_DB_DIR || '/data/scanner-cache/osv';
   return {
@@ -597,6 +713,7 @@ export function buildSanitizedScannerEnv(workspaceDir: string): NodeJS.ProcessEn
     TEMP: workspaceDir,
     XDG_CACHE_HOME: path.join(workspaceDir, '.cache'),
     XDG_CONFIG_HOME: path.join(workspaceDir, '.config'),
+    SEMGREP_LOG_FILE: path.join(workspaceDir, 'semgrep.log'),
     SEMGREP_SETTINGS_FILE: path.join(workspaceDir, '.semgrep-settings.yml'),
     SEMGREP_VERSION_CACHE_PATH: path.join(workspaceDir, '.semgrep-version-cache'),
     PYTHONDONTWRITEBYTECODE: '1',
@@ -687,18 +804,24 @@ const PINNED_SCANNER_SPECS: Record<ScannerToolId, PinnedScannerRunnerSpec> = {
     toolId: 'semgrep',
     binaryNames: ['semgrep', 'opengrep'],
     versionArgs: ['--version'],
-    buildArgs: (ws, _outFile, rulesDir) => [
-      'scan',
-      '--config',
-      rulesDir || '/opt/winhood-scanner-rules',
-      '--offline',
-      '--disable-version-check',
-      '--json',
-      '--quiet',
-      '--metrics=off',
-      '--no-git-ignore',
-      ws,
-    ],
+    buildArgs: (ws, _outFile, rulesDir) => {
+      const baseRules = rulesDir || '/opt/winhood-scanner-rules';
+      const coreRulePath = path.join(baseRules, 'winhood-core.yaml');
+      const configTarget = fs.existsSync(coreRulePath) ? coreRulePath : baseRules;
+      return [
+        'scan',
+        '--config',
+        configTarget,
+        '--disable-version-check',
+        '--json',
+        '--quiet',
+        '--metrics=off',
+        '--no-git-ignore',
+        '-j',
+        '1',
+        ws,
+      ];
+    },
     outputFormat: 'JSON',
     validateParsedOutput: (p) => {
       const obj = p as { results?: unknown[] };
@@ -750,7 +873,7 @@ const PINNED_SCANNER_SPECS: Record<ScannerToolId, PinnedScannerRunnerSpec> = {
     }),
     selfTestFiles: { 'sample.txt': 'clean_config=true\n' },
     positiveTestFiles: {
-      'leak.env': `AWS_ACCESS_KEY_ID=${['AKIA', 'IOSFODNN7EXAMPLE'].join('')}\n`,
+      'leak.env': `AWS_ACCESS_KEY_ID=${['AKIA', 'WNH7TEST98765432'].join('')}\n`,
     },
     minPositiveFindings: 1,
   },
@@ -1014,8 +1137,15 @@ function detectBinaryVersion(binaryPath: string, versionArgs: string[]): string 
     const res = spawnSync(binaryPath, versionArgs, {
       shell: false,
       encoding: 'utf8',
-      timeout: 4_000,
-      env: { PATH: SAFE_WORKER_PATH, LANG: 'C.UTF-8' },
+      timeout: 15_000,
+      env: {
+        PATH: SAFE_WORKER_PATH,
+        LANG: 'C.UTF-8',
+        HOME: '/home/winhood',
+        SEMGREP_LOG_FILE: '/home/winhood/.semgrep/semgrep.log',
+        SEMGREP_SEND_METRICS: 'off',
+        SEMGREP_ENABLE_VERSION_CHECK: '0',
+      },
     });
     const combined = `${res.stdout || ''}\n${res.stderr || ''}`.trim();
     return combined ? combined.split(/\r?\n/)[0]?.trim() || null : null;
@@ -1532,7 +1662,7 @@ async function runToolPositiveSelfTest(
     jobId: `selftest-pos-${spec.toolId}`,
     toolId: spec.toolId,
     filesMap: spec.positiveTestFiles,
-    timeoutMs: 12_000,
+    timeoutMs: 30_000,
     baseWorkspaceDir,
   });
   if (posRun.state !== 'COMPLETED' || !posRun.outputValidated || posRun.findingsCount < minFindings) {
@@ -1543,7 +1673,7 @@ async function runToolPositiveSelfTest(
   }
   if (spec.toolId === 'gitleaks' && posRun.normalizedPayload) {
     const serializedPos = JSON.stringify(posRun.normalizedPayload);
-    if (serializedPos.includes(['AKIA', 'IOSFODNN7EXAMPLE'].join(''))) {
+    if (serializedPos.includes(['AKIA', 'WNH7TEST98765432'].join(''))) {
       return {
         ok: false,
         limitation: 'Falha de redação de segredo no autoteste positivo do Gitleaks.',
@@ -1613,7 +1743,7 @@ async function probeSingleToolCapability(
     jobId: `selftest-neg-${catalogEntry.toolId}`,
     toolId: catalogEntry.toolId,
     filesMap: spec.selfTestFiles,
-    timeoutMs: 12_000,
+    timeoutMs: 30_000,
     baseWorkspaceDir,
   });
 

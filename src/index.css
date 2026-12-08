@@ -113,3 +113,33 @@ pre,
 .df-hover-scroll:hover::-webkit-scrollbar-thumb {
   background-color: var(--accent);
 }
+
+/* wh-layout-polish: Scroll suave independente e alinhamento limpo de painéis e textos */
+#main-content {
+  scroll-behavior: smooth;
+  overscroll-behavior-y: contain;
+}
+
+aside nav {
+  overscroll-behavior-y: contain;
+}
+
+#main-content h1,
+#main-content h2,
+#main-content h3 {
+  text-wrap: balance;
+}
+
+#main-content p {
+  text-wrap: pretty;
+}
+
+#main-content .grid > *,
+#main-content .flex > * {
+  min-width: 0;
+}
+
+#main-content table th,
+#main-content table td {
+  vertical-align: middle;
+}

@@ -49,6 +49,19 @@ export default defineConfig(() => {
       alias: {
         '@': path.resolve(import.meta.dirname, '.'),
       },
+      dedupe: ['react', 'react-dom'],
+    },
+    optimizeDeps: {
+      include: [
+        'react',
+        'react-dom',
+        'react-dom/client',
+        'react/jsx-runtime',
+        'react/jsx-dev-runtime',
+        'lucide-react',
+      ],
+      entries: ['index.html', 'src/main.tsx', 'src/App.tsx', 'src/components/*.tsx'],
+      holdUntilCrawlEnd: true,
     },
     server: {
       allowedHosts,

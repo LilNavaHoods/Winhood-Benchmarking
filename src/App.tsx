@@ -690,7 +690,7 @@ export default function App() {
     allNavItems.find((item) => item.id === activeNav)?.label || 'Dashboard Central';
 
   return (
-    <div className="min-h-screen flex flex-col lg:flex-row bg-slate-50 text-slate-900 dark:bg-[#080b10] dark:text-slate-100">
+    <div className="min-h-screen lg:h-screen lg:overflow-hidden flex flex-col lg:flex-row bg-slate-50 text-slate-900 dark:bg-[#080b10] dark:text-slate-100">
       <a
         href="#main-content"
         className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:px-3 focus:py-2 focus:rounded-lg focus:bg-[#31d6c4] focus:text-slate-950 focus:font-bold focus:text-xs"
@@ -701,9 +701,9 @@ export default function App() {
       <aside
         className={`w-full ${
           sidebarCollapsed ? 'lg:w-16' : 'lg:w-64'
-        } shrink-0 border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-slate-800/80 bg-white dark:bg-[#0c1017] flex flex-col justify-between transition-all duration-200`}
+        } shrink-0 lg:h-screen lg:sticky lg:top-0 lg:overflow-hidden border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-slate-800/80 bg-white dark:bg-[#0c1017] flex flex-col justify-between transition-all duration-200`}
       >
-        <div>
+        <div className="flex flex-col flex-1 min-h-0 overflow-hidden">
           {/* Brand Header */}
           <div
             className={`px-3.5 py-4 border-b border-slate-200 dark:border-slate-800/80 flex items-center ${
@@ -771,7 +771,7 @@ export default function App() {
           )}
 
           {/* Primary Navigation Links Grouped by Workflow Stage */}
-          <nav aria-label="Navegação Principal" className="p-2.5 space-y-4">
+          <nav aria-label="Navegação Principal" className="flex-1 min-h-0 overflow-y-auto df-hover-scroll p-2.5 space-y-4">
             {navGroups.map((group) => (
               <div key={group.groupLabel} className="space-y-1">
                 {!sidebarCollapsed && (
@@ -872,9 +872,9 @@ export default function App() {
       </aside>
 
       {/* Main Content Shell */}
-      <div className="flex-1 flex flex-col min-w-0">
+      <div className="flex-1 flex flex-col min-w-0 lg:h-screen lg:overflow-hidden">
         {/* Top Bar Contract (SaaS Dashboard Breadcrumb + Quick Search + Actions) */}
-        <header className="flex items-center justify-between gap-3 px-6 py-3 border-b border-slate-200 dark:border-slate-800/80 bg-white dark:bg-[#0c1017]">
+        <header className="shrink-0 flex items-center justify-between gap-3 px-6 py-3 border-b border-slate-200 dark:border-slate-800/80 bg-white dark:bg-[#0c1017]">
           <div className="flex items-center gap-2 text-xs font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0">
             <span className="hidden sm:inline">WinHood Platform</span>
             <span className="hidden sm:inline">/</span>
@@ -1030,7 +1030,8 @@ export default function App() {
         )}
 
         {/* Active Module Viewport (Lazy-Loaded via Suspense + ModuleErrorBoundary) */}
-        <main id="main-content" tabIndex={-1} className="flex-1 p-6 lg:p-8 max-w-[1440px] w-full mx-auto focus:outline-none">
+        <main id="main-content" tabIndex={-1} className="flex-1 min-h-0 overflow-y-auto df-hover-scroll w-full focus:outline-none">
+          <div className="max-w-[1440px] w-full mx-auto px-6 py-6 lg:px-8 lg:py-7 space-y-6">
           {/* Contextual Help Banner for the Active Screen */}
           <ContextualScreenHelpBanner
             activeNav={activeNav}
@@ -1199,6 +1200,7 @@ export default function App() {
             </Suspense>
             )}
           </ModuleErrorBoundary>
+          </div>
         </main>
       </div>
 

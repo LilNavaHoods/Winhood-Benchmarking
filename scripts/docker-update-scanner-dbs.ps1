@@ -183,6 +183,21 @@ const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
 
+function hashFileSha256Sync(filePath) {
+  const hash = crypto.createHash("sha256");
+  const chunk = Buffer.allocUnsafe(4 * 1024 * 1024);
+  const fd = fs.openSync(filePath, "r");
+  try {
+    let bytesRead = 0;
+    while ((bytesRead = fs.readSync(fd, chunk, 0, chunk.length, null)) > 0) {
+      hash.update(chunk.subarray(0, bytesRead));
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
+  return hash.digest("hex");
+}
+
 function verify(dir, tool) {
   const mPath = path.join(dir, "manifest.json");
   if (!fs.existsSync(mPath)) {
@@ -217,7 +232,7 @@ function verify(dir, tool) {
     if (!st.isFile() || (typeof a.sizeBytes === "number" && st.size !== a.sizeBytes)) {
       return { ok: false, reason: "ARTIFACT_SIZE_MISMATCH", tool, file: a.relativePath };
     }
-    const sha = crypto.createHash("sha256").update(fs.readFileSync(full)).digest("hex");
+    const sha = hashFileSha256Sync(full);
     if (sha !== String(a.sha256).toLowerCase()) {
       return { ok: false, reason: "ARTIFACT_SHA256_MISMATCH", tool, file: a.relativePath };
     }
@@ -358,17 +373,31 @@ node -e '
   const crypto = require("node:crypto");
   const stage = process.argv[1];
   const ttlDays = Number(process.argv[2]) || 30;
+  const hashFileSha256Sync = (filePath) => {
+    const hash = crypto.createHash("sha256");
+    const chunk = Buffer.allocUnsafe(4 * 1024 * 1024);
+    const fd = fs.openSync(filePath, "r");
+    try {
+      let bytesRead = 0;
+      while ((bytesRead = fs.readSync(fd, chunk, 0, chunk.length, null)) > 0) {
+        hash.update(chunk.subarray(0, bytesRead));
+      }
+    } finally {
+      fs.closeSync(fd);
+    }
+    return hash.digest("hex");
+  };
   const artifacts = [];
   const walk = (dir) => {
     for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
       const full = path.join(dir, e.name);
       if (e.isDirectory()) walk(full);
       else if (e.isFile() && e.name !== "manifest.json") {
-        const buf = fs.readFileSync(full);
+        const st = fs.statSync(full);
         artifacts.push({
           relativePath: path.relative(stage, full).replace(/\\/g, "/"),
-          sizeBytes: buf.length,
-          sha256: crypto.createHash("sha256").update(buf).digest("hex"),
+          sizeBytes: st.size,
+          sha256: hashFileSha256Sync(full),
         });
       }
     }
@@ -427,17 +456,31 @@ node -e '
   const crypto = require("node:crypto");
   const stage = process.argv[1];
   const ttlDays = Number(process.argv[2]) || 30;
+  const hashFileSha256Sync = (filePath) => {
+    const hash = crypto.createHash("sha256");
+    const chunk = Buffer.allocUnsafe(4 * 1024 * 1024);
+    const fd = fs.openSync(filePath, "r");
+    try {
+      let bytesRead = 0;
+      while ((bytesRead = fs.readSync(fd, chunk, 0, chunk.length, null)) > 0) {
+        hash.update(chunk.subarray(0, bytesRead));
+      }
+    } finally {
+      fs.closeSync(fd);
+    }
+    return hash.digest("hex");
+  };
   const artifacts = [];
   const walk = (dir) => {
     for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
       const full = path.join(dir, e.name);
       if (e.isDirectory()) walk(full);
       else if (e.isFile() && e.name.endsWith(".zip")) {
-        const buf = fs.readFileSync(full);
+        const st = fs.statSync(full);
         artifacts.push({
           relativePath: path.relative(stage, full).replace(/\\/g, "/"),
-          sizeBytes: buf.length,
-          sha256: crypto.createHash("sha256").update(buf).digest("hex"),
+          sizeBytes: st.size,
+          sha256: hashFileSha256Sync(full),
         });
       }
     }

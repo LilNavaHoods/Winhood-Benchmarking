@@ -5,11 +5,9 @@ import {
   Cloud,
   Code2,
   GitPullRequest,
-  HardDrive,
   Play,
   Server,
   ShieldCheck,
-  Terminal,
 } from 'lucide-react';
 import type {
   GitProviderType,
@@ -470,7 +468,7 @@ export const ToolsAndIntegrationsModule: React.FC<ToolsAndIntegrationsModuleProp
   return (
     <div className="space-y-6">
       {/* Header & Sub-Navigation */}
-      <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-4">
+      <div className="flex flex-col gap-4 border-b border-slate-200 dark:border-slate-800 pb-4">
         <div className="flex flex-col sm:flex-row sm:items-center gap-4">
           <HairlineAnimatedFigure
             type="terminal"
@@ -481,7 +479,7 @@ export const ToolsAndIntegrationsModule: React.FC<ToolsAndIntegrationsModuleProp
             scanning={Boolean(busyAction)}
             accentColor="#10b981"
           />
-          <div>
+          <div className="min-w-0 flex-1">
             <h1 className="text-2xl font-bold text-slate-900 dark:text-slate-100">
               Ferramentas e Integrações (MqrBridge Community Build, Cloud, VS Code &amp; Remediação Supervisionada)
             </h1>
@@ -491,7 +489,7 @@ export const ToolsAndIntegrationsModule: React.FC<ToolsAndIntegrationsModuleProp
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-slate-200/70 dark:bg-[#0f141c] border border-slate-300/60 dark:border-slate-800 shrink-0">
+        <div className="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-slate-200/70 dark:bg-[#0f141c] border border-slate-300/60 dark:border-slate-800 w-fit max-w-full">
           {[
             { id: 'cards', label: '01. Cartões de Integração' },
             { id: 'ab_comparison', label: '02. Comparação A/B & SARIF' },
@@ -567,156 +565,10 @@ export const ToolsAndIntegrationsModule: React.FC<ToolsAndIntegrationsModuleProp
       </div>
 
       {/* ===================================================================== */}
-      {/* SUB-VIEW 1: OS 4 CARTÕES INDEPENDENTES (Seção 13) + INSTALADOR .EXE   */}
+      {/* SUB-VIEW 1: OS 4 CARTÕES INDEPENDENTES (Seção 13)                     */}
       {/* ===================================================================== */}
       {subView === 'cards' && (
         <div className="space-y-6">
-          {/* PAINEL DE INSTALAÇÃO NATIVA WINDOWS DESKTOP (.EXE / APP LOCAL) */}
-          <div className="rounded-lg border border-[#31d6c4]/40 bg-white dark:bg-[#0f141c] p-5 space-y-4">
-            <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-3">
-              <div>
-                <h2 className="text-base font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
-                  <HardDrive className="w-4 h-4 text-[#31d6c4]" />
-                  <span>Instalação Nativa Windows Desktop (.EXE x64 / App Local Autônomo)</span>
-                </h2>
-                <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
-                  Empacotamento Electron 35 + Node.js/Express embutido + DPAPI Keystore + Inno Setup 6 (`WinHoodBenchmarking.iss`) em `%LOCALAPPDATA%\WinHoodBenchmarking`.
-                </p>
-              </div>
-              <span className="px-2.5 py-1 rounded text-[11px] font-mono font-bold bg-[#31d6c4]/15 text-[#0e9f8e] dark:text-[#31d6c4] border border-[#31d6c4]/30">
-                Windows 10/11 x64 · NSIS &amp; Portable .EXE
-              </span>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
-              <div className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#080b10] space-y-1">
-                <div className="font-bold text-slate-800 dark:text-slate-200">
-                  1. Instalador PowerShell 1-Clique (`build-exe.ps1`)
-                </div>
-                <p className="text-[11px] text-slate-500">
-                  Compila `dist-desktop/server.mjs` + `electron-main.mjs` e gera o instalador `.exe` assinado localmente.
-                </p>
-              </div>
-              <div className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#080b10] space-y-1">
-                <div className="font-bold text-slate-800 dark:text-slate-200">
-                  2. Launcher Instantâneo (`start-winhood-desktop.bat`)
-                </div>
-                <p className="text-[11px] text-slate-500">
-                  Inicia o executável nativo ou o servidor local em `127.0.0.1:3000` com abertura automática.
-                </p>
-              </div>
-              <div className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#080b10] space-y-1">
-                <div className="font-bold text-slate-800 dark:text-slate-200">
-                  3. Script Corporativo Inno Setup 6 (`.iss`)
-                </div>
-                <p className="text-[11px] text-slate-500">
-                  Instalação sem exigir privilégios de Administrador (`PrivilegesRequired=lowest`) e pastas isoladas.
-                </p>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2.5">
-              <button
-                type="button"
-                onClick={() => {
-                  const script = [
-                    '# WinHood Benchmarking v4.5.0 — Instalador e Compilador Nativo Windows x64 (.EXE)',
-                    '$ErrorActionPreference = "Stop"',
-                    'Write-Host "Iniciando preparacao do WinHood Desktop v4.5.0..." -ForegroundColor Cyan',
-                    'npm install',
-                    'npm run desktop:compile',
-                    'npx electron-builder --win --x64',
-                    'Write-Host "Instalador .EXE gerado em .\\release\\" -ForegroundColor Green',
-                  ].join('\r\n');
-                  const blob = new Blob([script], { type: 'text/plain;charset=utf-8' });
-                  const url = URL.createObjectURL(blob);
-                  const a = document.createElement('a');
-                  a.href = url;
-                  a.download = 'WinHood-Benchmarking-Windows-Installer.ps1';
-                  document.body.appendChild(a);
-                  a.click();
-                  document.body.removeChild(a);
-                  URL.revokeObjectURL(url);
-                  onNotify(
-                    'Script WinHood-Benchmarking-Windows-Installer.ps1 baixado com sucesso!',
-                    'success'
-                  );
-                }}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold bg-[#31d6c4] text-slate-950 hover:bg-[#28bfb0] transition-colors cursor-pointer"
-              >
-                <Terminal className="w-3.5 h-3.5" />
-                <span>Baixar Instalador PowerShell (.ps1)</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  const bat = [
-                    '@echo off',
-                    'TITLE WinHood Benchmark Analyzer v4.5.0 — Desktop Launcher',
-                    'IF EXIST "%~dp0release\\win-unpacked\\WinHood Benchmark Analyzer.exe" (',
-                    '  START "" "%~dp0release\\win-unpacked\\WinHood Benchmark Analyzer.exe"',
-                    '  EXIT /B 0',
-                    ')',
-                    'IF NOT EXIST "%~dp0dist-desktop\\server.mjs" CALL npm run desktop:compile',
-                    'SET NODE_ENV=production',
-                    'SET WINHOOD_RUNTIME_ENV=LOCAL_PRODUCTION',
-                    'SET PORT=3000',
-                    'START "" http://127.0.0.1:3000',
-                    'node "%~dp0dist-desktop\\server.mjs"',
-                  ].join('\r\n');
-                  const blob = new Blob([bat], { type: 'text/plain;charset=utf-8' });
-                  const url = URL.createObjectURL(blob);
-                  const a = document.createElement('a');
-                  a.href = url;
-                  a.download = 'start-winhood-desktop.bat';
-                  document.body.appendChild(a);
-                  a.click();
-                  document.body.removeChild(a);
-                  URL.revokeObjectURL(url);
-                  onNotify('Launcher start-winhood-desktop.bat baixado com sucesso!', 'success');
-                }}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 hover:border-[#31d6c4] transition-colors cursor-pointer"
-              >
-                <Play className="w-3.5 h-3.5 text-[#31d6c4]" />
-                <span>Baixar Launcher Rápido (.bat)</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  const iss = [
-                    '#define MyAppName "WinHood Benchmark Analyzer"',
-                    '#define MyAppVersion "4.5.0"',
-                    '[Setup]',
-                    'AppId={{8F4E9A12-5C21-4B89-9E71-3D2C1098AF45}',
-                    'AppName={#MyAppName}',
-                    'AppVersion={#MyAppVersion}',
-                    'DefaultDirName={localappdata}\\Programs\\WinHoodBenchmarking',
-                    'PrivilegesRequired=lowest',
-                    'ArchitecturesAllowed=x64compatible',
-                    'ArchitecturesInstallIn64BitMode=x64compatible',
-                    'OutputBaseFilename=WinHood-Benchmarking-Setup-v4.5.0-x64',
-                  ].join('\r\n');
-                  const blob = new Blob([iss], { type: 'text/plain;charset=utf-8' });
-                  const url = URL.createObjectURL(blob);
-                  const a = document.createElement('a');
-                  a.href = url;
-                  a.download = 'WinHoodBenchmarking.iss';
-                  document.body.appendChild(a);
-                  a.click();
-                  document.body.removeChild(a);
-                  URL.revokeObjectURL(url);
-                  onNotify('Script Inno Setup WinHoodBenchmarking.iss baixado!', 'success');
-                }}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:border-[#31d6c4] transition-colors cursor-pointer"
-              >
-                <Code2 className="w-3.5 h-3.5 text-[#31d6c4]" />
-                <span>Baixar Manifesto Inno Setup (.iss)</span>
-              </button>
-            </div>
-          </div>
-
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             {/* CARTÃO 1: MQR_BRIDGE COMMUNITY BUILD (LOCAL & REMOTO) */}
             <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0f141c] p-5 space-y-4">
