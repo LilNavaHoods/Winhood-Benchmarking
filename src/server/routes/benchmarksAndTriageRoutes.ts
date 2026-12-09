@@ -3176,6 +3176,7 @@ export function registerBenchmarksAndTriageRoutes(
       availableSoftwares: resolved.availableSoftwares,
       summary: ForensicDissector.summarize(resolved.report),
       report: resolved.report,
+      reportsBySoftware: resolved.reportsBySoftware,
     });
   });
 

@@ -122,7 +122,30 @@ interface ChatMessageItem {
 interface ForensicDissectionApiResponse {
   runId: string;
   projectId: string;
-  reportsBySoftware: Record<string, ForensicDissectionReport>;
+  softwareId?: string;
+  report?: ForensicDissectionReport | null;
+  reportsBySoftware?: Record<string, ForensicDissectionReport>;
+}
+
+export function resolveActiveForensicReport(
+  dissectionData: ForensicDissectionApiResponse | null,
+  run: BenchmarkRun | null,
+  softwareId: string
+): ForensicDissectionReport | null {
+  const bySw = dissectionData?.reportsBySoftware;
+  if (bySw) {
+    if (softwareId && bySw[softwareId]) return bySw[softwareId];
+    const first = Object.values(bySw)[0];
+    if (first) return first;
+  }
+  if (dissectionData?.report && (!softwareId || dissectionData.report.softwareId === softwareId)) {
+    return dissectionData.report;
+  }
+  const runBySw = run?.forensicDissectionsBySoftware;
+  if (runBySw && softwareId && runBySw[softwareId]) {
+    return runBySw[softwareId];
+  }
+  return run?.forensicDissection || dissectionData?.report || null;
 }
 
 interface OllamaTranslatorModuleProps {
@@ -242,7 +265,7 @@ function buildDeterministicAgentScriptMarkdown(params: {
   return [
     `# Script de Remediação Estruturado — ${targetAgent}`,
     `> **Gerado pelo WinHood Benchmarking v5.0.0** · **Não Normativo · Somente Leitura**`,
-    `> **Run ID:** \`${run.id}\` · **Software:** \`${report.softwareName}\` · **Custódia SHA-256:** \`${report.custodyDigest.forensicReportSha256.slice(0, 20)}...\``,
+    `> **Run ID:** \`${run.id}\` · **Software:** \`${report.softwareName}\` · **Custódia SHA-256:** \`${(report.custodyDigest?.forensicReportSha256 || 'N/A').slice(0, 20)}...\``,
     '',
     '## Diretriz para o Agente',
     agentPreamble,
@@ -1484,10 +1507,11 @@ export const OllamaTranslatorModule: React.FC<OllamaTranslatorModuleProps> = ({
     pullAbortRef.current?.abort();
   }, []);
 
-  const loadForensicDissection = useCallback(async (runId: string) => {
+  const loadForensicDissection = useCallback(async (runId: string, softwareId?: string) => {
     if (!runId) return;
     try {
-      const res = await fetch(`/api/runs/${encodeURIComponent(runId)}/forensic-dissection`, {
+      const query = softwareId ? `?softwareId=${encodeURIComponent(softwareId)}` : '';
+      const res = await fetch(`/api/runs/${encodeURIComponent(runId)}/forensic-dissection${query}`, {
         cache: 'no-store',
       });
       if (!res.ok) return;
@@ -1504,18 +1528,14 @@ export const OllamaTranslatorModule: React.FC<OllamaTranslatorModuleProps> = ({
 
   useEffect(() => {
     if (selectedRun?.id) {
-      void loadForensicDissection(selectedRun.id);
+      void loadForensicDissection(selectedRun.id, selectedSoftwareId || undefined);
     }
-  }, [selectedRun?.id, loadForensicDissection]);
+  }, [selectedRun?.id, selectedSoftwareId, loadForensicDissection]);
 
-  const activeReport: ForensicDissectionReport | null = useMemo(() => {
-    if (!dissectionData) return null;
-    return (
-      dissectionData.reportsBySoftware[selectedSoftwareId] ||
-      Object.values(dissectionData.reportsBySoftware)[0] ||
-      null
-    );
-  }, [dissectionData, selectedSoftwareId]);
+  const activeReport: ForensicDissectionReport | null = useMemo(
+    () => resolveActiveForensicReport(dissectionData, selectedRun, selectedSoftwareId),
+    [dissectionData, selectedRun, selectedSoftwareId]
+  );
 
   const softwareFindings = useMemo(() => {
     if (!selectedRun) return [];
@@ -1815,7 +1835,7 @@ const OllamaRightVisualizerColumn: React.FC<{
 
     <div className="flex-1 min-h-0 overflow-y-auto df-hover-scroll p-4">
       {activeRightTab === 'taint_svg' && (
-        <OllamaTaintFlowSvgTab flows={activeReport?.attackSurface.confirmedPaths || []} />
+        <OllamaTaintFlowSvgTab flows={activeReport?.attackSurface?.confirmedPaths || []} />
       )}
 
       {activeRightTab === 'risk_charts' && (

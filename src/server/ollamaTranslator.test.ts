@@ -367,3 +367,40 @@ test('M8: GET /api/ollama/status returns recommendedModels even when installed m
   assert.ok(recNames.includes('qwen2.5-coder:14b'));
   assert.ok(recNames.includes('deepseek-coder-v2:16b'));
 });
+
+test('Regression: resolveActiveForensicReport safely handles API payloads without reportsBySoftware (preventing TypeError on sw-0f6cb467)', async () => {
+  const { resolveActiveForensicReport } = await import('../components/OllamaTranslatorModule');
+  const stubReport = {
+    softwareId: 'sw-0f6cb467',
+    softwareName: 'Candidate App',
+  } as unknown as import('../types/benchmark').ForensicDissectionReport;
+
+  // Case 1: API payload has report but reportsBySoftware is undefined
+  const resolvedWithoutMap = resolveActiveForensicReport(
+    {
+      runId: 'run-1',
+      projectId: 'proj-1',
+      softwareId: 'sw-0f6cb467',
+      report: stubReport,
+    },
+    null,
+    'sw-0f6cb467'
+  );
+  assert.equal(resolvedWithoutMap?.softwareId, 'sw-0f6cb467');
+
+  // Case 2: API payload has reportsBySoftware map
+  const resolvedWithMap = resolveActiveForensicReport(
+    {
+      runId: 'run-1',
+      projectId: 'proj-1',
+      reportsBySoftware: { 'sw-0f6cb467': stubReport },
+    },
+    null,
+    'sw-0f6cb467'
+  );
+  assert.equal(resolvedWithMap?.softwareId, 'sw-0f6cb467');
+
+  // Case 3: Both payload and run are null/empty
+  assert.equal(resolveActiveForensicReport(null, null, 'sw-0f6cb467'), null);
+});
+
