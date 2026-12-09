@@ -637,11 +637,15 @@ async function streamOllamaPullUpstream(params: {
     }
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Download interrompido ou Ollama offline';
-    writeSse({
-      type: 'error',
-      model: modelName,
-      reason: `OLLAMA_PULL_FAILED: ${msg}`,
-    });
+    if (!signal.aborted) {
+      writeSse({
+        type: 'error',
+        code: 'OLLAMA_PULL_FAILED',
+        model: modelName,
+        message: msg,
+        reason: `OLLAMA_PULL_FAILED: ${msg}`,
+      });
+    }
   }
 }
 
@@ -702,14 +706,16 @@ async function streamOllamaUpstreamResponse(params: {
     });
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Falha de conexão com Ollama local';
-    writeSse({
-      type: 'error',
-      reachable: false,
-      readOnlyEnforced: true,
-      nonNormativeBadge: OLLAMA_NON_NORMATIVE_BADGE,
-      reason: `OLLAMA_OFFLINE: ${msg}`,
-      fallbackMessage: `[${OLLAMA_NON_NORMATIVE_BADGE}]\nOllama local está OFFLINE em ${normalizedBaseUrl}. O motor determinístico do WinHood permanece 100% operacional. Inicie a stack com \`docker compose up -d\` ou \`ollama serve\`.`,
-    });
+    if (!signal.aborted) {
+      writeSse({
+        type: 'error',
+        reachable: false,
+        readOnlyEnforced: true,
+        nonNormativeBadge: OLLAMA_NON_NORMATIVE_BADGE,
+        reason: `OLLAMA_OFFLINE: ${msg}`,
+        fallbackMessage: `[${OLLAMA_NON_NORMATIVE_BADGE}]\nOllama local está OFFLINE em ${normalizedBaseUrl}. O motor determinístico do WinHood permanece 100% operacional. Inicie a stack com \`docker compose up -d\` ou \`ollama serve\`.`,
+      });
+    }
   }
 }
 
@@ -769,12 +775,26 @@ export function registerOllamaTranslatorRoutes(
     res.setHeader('Cache-Control', 'no-cache, no-transform');
     res.setHeader('Connection', 'keep-alive');
     res.setHeader('X-WinHood-Ollama-ReadOnly', 'true');
+    res.flushHeaders?.();
 
     const abortController = new AbortController();
-    const timeoutHandle = setTimeout(() => abortController.abort(), 1_800_000);
-    req.on('close', () => {
+    const timeoutHandle = setTimeout(() => abortController.abort(), 3_600_000);
+    const heartbeatHandle = setInterval(() => {
+      if (!res.writableEnded) {
+        res.write(': keepalive\n\n');
+      }
+    }, 15_000);
+
+    const cleanup = () => {
       clearTimeout(timeoutHandle);
-      abortController.abort();
+      clearInterval(heartbeatHandle);
+    };
+
+    res.on('close', () => {
+      cleanup();
+      if (!res.writableEnded) {
+        abortController.abort();
+      }
     });
 
     const writeSse = (payload: Record<string, unknown>) => {
@@ -783,24 +803,26 @@ export function registerOllamaTranslatorRoutes(
       }
     };
 
-    writeSse({
-      type: 'meta',
-      model: modelCheck.normalizedModel,
-      status: 'starting',
-      percent: 0,
-    });
+    try {
+      writeSse({
+        type: 'meta',
+        model: modelCheck.normalizedModel,
+        status: 'starting',
+        percent: 0,
+      });
 
-    await streamOllamaPullUpstream({
-      normalizedBaseUrl: urlCheck.normalizedBaseUrl,
-      modelName: modelCheck.normalizedModel,
-      signal: abortController.signal,
-      fetchImpl: deps?.fetchFn || fetch,
-      writeSse,
-    });
-
-    clearTimeout(timeoutHandle);
-    if (!res.writableEnded) {
-      res.end();
+      await streamOllamaPullUpstream({
+        normalizedBaseUrl: urlCheck.normalizedBaseUrl,
+        modelName: modelCheck.normalizedModel,
+        signal: abortController.signal,
+        fetchImpl: deps?.fetchFn || fetch,
+        writeSse,
+      });
+    } finally {
+      cleanup();
+      if (!res.writableEnded) {
+        res.end();
+      }
     }
   });
 
@@ -850,12 +872,26 @@ export function registerOllamaTranslatorRoutes(
     res.setHeader('Cache-Control', 'no-cache, no-transform');
     res.setHeader('Connection', 'keep-alive');
     res.setHeader('X-WinHood-Ollama-ReadOnly', 'true');
+    res.flushHeaders?.();
 
     const abortController = new AbortController();
     const timeoutHandle = setTimeout(() => abortController.abort(), 120_000);
-    req.on('close', () => {
+    const heartbeatHandle = setInterval(() => {
+      if (!res.writableEnded) {
+        res.write(': keepalive\n\n');
+      }
+    }, 15_000);
+
+    const cleanup = () => {
       clearTimeout(timeoutHandle);
-      abortController.abort();
+      clearInterval(heartbeatHandle);
+    };
+
+    res.on('close', () => {
+      cleanup();
+      if (!res.writableEnded) {
+        abortController.abort();
+      }
     });
 
     const writeSse = (payload: Record<string, unknown>) => {
@@ -864,31 +900,33 @@ export function registerOllamaTranslatorRoutes(
       }
     };
 
-    writeSse({
-      type: 'meta',
-      readOnlyEnforced: true,
-      nonNormativeBadge: OLLAMA_NON_NORMATIVE_BADGE,
-      model,
-      actionMode,
-      targetAgent,
-      runId: run?.id || null,
-      untrustedCodeProtected: true,
-    });
+    try {
+      writeSse({
+        type: 'meta',
+        readOnlyEnforced: true,
+        nonNormativeBadge: OLLAMA_NON_NORMATIVE_BADGE,
+        model,
+        actionMode,
+        targetAgent,
+        runId: run?.id || null,
+        untrustedCodeProtected: true,
+      });
 
-    await streamOllamaUpstreamResponse({
-      normalizedBaseUrl: validation.normalizedBaseUrl,
-      model,
-      systemPrompt: promptBundle.systemPrompt,
-      userPrompt: promptBundle.userPrompt,
-      historyMessages,
-      signal: abortController.signal,
-      fetchImpl: deps?.fetchFn || fetch,
-      writeSse,
-    });
-
-    clearTimeout(timeoutHandle);
-    if (!res.writableEnded) {
-      res.end();
+      await streamOllamaUpstreamResponse({
+        normalizedBaseUrl: validation.normalizedBaseUrl,
+        model,
+        systemPrompt: promptBundle.systemPrompt,
+        userPrompt: promptBundle.userPrompt,
+        historyMessages,
+        signal: abortController.signal,
+        fetchImpl: deps?.fetchFn || fetch,
+        writeSse,
+      });
+    } finally {
+      cleanup();
+      if (!res.writableEnded) {
+        res.end();
+      }
     }
   });
 }

@@ -404,3 +404,196 @@ test('Regression: resolveActiveForensicReport safely handles API payloads withou
   assert.equal(resolveActiveForensicReport(null, null, 'sw-0f6cb467'), null);
 });
 
+test('M9 Regression: POST /api/ollama/models/pull and POST /api/ollama/chat stream delayed multi-chunk SSE without premature req.close abort and abort cleanly on client disconnect', async () => {
+  const app = express();
+  app.use(express.json());
+
+  const stubCtx = {
+    db: { projects: [], softwares: [], profiles: [], runs: [], auditLogs: [] },
+    dbManager: { getForensicDissectionByRunId: () => ({ primary: null, bySoftware: {} }) },
+    storeFile: ':memory:',
+  } as unknown as WinHoodServerContext;
+
+  const observedSignals: { pullAbortedMidStream: boolean; chatAbortedMidStream: boolean; disconnectAborted: boolean } = {
+    pullAbortedMidStream: false,
+    chatAbortedMidStream: false,
+    disconnectAborted: false,
+  };
+
+  const createDelayedChunkStream = (
+    lines: string[],
+    delayMs: number,
+    signal: AbortSignal | null | undefined,
+    onAbortObserved: () => void
+  ): ReadableStream<Uint8Array> => {
+    const encoder = new TextEncoder();
+    return new ReadableStream<Uint8Array>({
+      async start(controller) {
+        if (signal?.aborted) {
+          onAbortObserved();
+          controller.error(new Error('This operation was aborted'));
+          return;
+        }
+        const abortHandler = () => {
+          onAbortObserved();
+          try {
+            controller.error(new Error('This operation was aborted'));
+          } catch {
+            // Stream already closed
+          }
+        };
+        signal?.addEventListener('abort', abortHandler, { once: true });
+        try {
+          for (const line of lines) {
+            await new Promise((r) => setTimeout(r, delayMs));
+            if (signal?.aborted) {
+              onAbortObserved();
+              return;
+            }
+            controller.enqueue(encoder.encode(`${line}\n`));
+          }
+          controller.close();
+        } finally {
+          signal?.removeEventListener('abort', abortHandler);
+        }
+      },
+    });
+  };
+
+  let simulateSlowInfinitePull = false;
+
+  registerOllamaTranslatorRoutes(app, stubCtx, {
+    fetchFn: (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const urlStr = String(input);
+      const sig = init?.signal;
+
+      if (urlStr.endsWith('/api/pull')) {
+        if (simulateSlowInfinitePull) {
+          return new Response(
+            createDelayedChunkStream(
+              [
+                JSON.stringify({ status: 'pulling manifest' }),
+                JSON.stringify({ status: 'downloading', completed: 10, total: 100 }),
+                JSON.stringify({ status: 'downloading', completed: 20, total: 100 }),
+                JSON.stringify({ status: 'downloading', completed: 30, total: 100 }),
+              ],
+              80,
+              sig,
+              () => {
+                observedSignals.disconnectAborted = true;
+              }
+            ),
+            { status: 200, headers: { 'Content-Type': 'application/x-ndjson' } }
+          );
+        }
+
+        return new Response(
+          createDelayedChunkStream(
+            [
+              JSON.stringify({ status: 'pulling manifest' }),
+              JSON.stringify({ status: 'downloading', completed: 250, total: 1000 }),
+              JSON.stringify({ status: 'downloading', completed: 750, total: 1000 }),
+              JSON.stringify({ status: 'verifying sha256 digest' }),
+              JSON.stringify({ status: 'success' }),
+            ],
+            50,
+            sig,
+            () => {
+              observedSignals.pullAbortedMidStream = true;
+            }
+          ),
+          { status: 200, headers: { 'Content-Type': 'application/x-ndjson' } }
+        );
+      }
+
+      if (urlStr.endsWith('/api/chat')) {
+        return new Response(
+          createDelayedChunkStream(
+            [
+              JSON.stringify({ message: { content: 'Patch ' }, done: false }),
+              JSON.stringify({ message: { content: 'determinístico ' }, done: false }),
+              JSON.stringify({ message: { content: 'validado.' }, done: true }),
+            ],
+            50,
+            sig,
+            () => {
+              observedSignals.chatAbortedMidStream = true;
+            }
+          ),
+          { status: 200, headers: { 'Content-Type': 'application/x-ndjson' } }
+        );
+      }
+
+      return new Response(JSON.stringify({ models: [] }), { status: 200 });
+    }) as typeof fetch,
+  });
+
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address();
+  const port = typeof address === 'object' && address ? address.port : 0;
+  const base = `http://127.0.0.1:${port}`;
+
+  try {
+    // 1. Multi-chunk delayed pull stream completes 100% without premature req.on('close') abort
+    const pullRes = await fetch(`${base}/api/ollama/models/pull`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: 'qwen2.5-coder:7b' }),
+    });
+    assert.equal(pullRes.status, 200);
+    const pullSseText = await pullRes.text();
+    assert.equal(observedSignals.pullAbortedMidStream, false, 'Pull stream must NOT be aborted when req closes after express.json()');
+    assert.equal(pullSseText.includes('OLLAMA_PULL_FAILED'), false, 'Pull SSE must not contain OLLAMA_PULL_FAILED');
+    assert.ok(pullSseText.includes('"percent":25'), 'Pull SSE must include 25% progress chunk');
+    assert.ok(pullSseText.includes('"percent":75'), 'Pull SSE must include 75% progress chunk');
+    assert.ok(pullSseText.includes('"type":"done"'), 'Pull SSE must reach type: done');
+
+    // 2. Multi-chunk delayed chat stream completes 100% without premature req.on('close') abort
+    const chatRes = await fetch(`${base}/api/ollama/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: 'qwen2.5-coder:7b',
+        actionMode: 'codefix',
+        message: 'Corrigir SQLi',
+      }),
+    });
+    assert.equal(chatRes.status, 200);
+    const chatSseText = await chatRes.text();
+    assert.equal(observedSignals.chatAbortedMidStream, false, 'Chat stream must NOT be aborted when req closes after express.json()');
+    assert.ok(chatSseText.includes('Patch '), 'Chat SSE must include chunk 1');
+    assert.ok(chatSseText.includes('determinístico '), 'Chat SSE must include chunk 2');
+    assert.ok(chatSseText.includes('"type":"done"'), 'Chat SSE must reach type: done');
+
+    // 3. Early client disconnect before res.end() properly triggers AbortController on res.on('close')
+    simulateSlowInfinitePull = true;
+    const clientAbort = new AbortController();
+    const slowPullPromise = fetch(`${base}/api/ollama/models/pull`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: 'qwen2.5-coder:7b' }),
+      signal: clientAbort.signal,
+    }).then(async (res) => {
+      const reader = res.body?.getReader();
+      if (reader) {
+        await reader.read();
+        clientAbort.abort();
+      }
+    });
+
+    await slowPullPromise.catch(() => {
+      // Expected AbortError on client side
+    });
+    await new Promise((r) => setTimeout(r, 60));
+    assert.equal(
+      observedSignals.disconnectAborted,
+      true,
+      'Disconnecting client before res.end() must abort upstream AbortController via res.on("close")'
+    );
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+

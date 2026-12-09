@@ -162,33 +162,82 @@ interface FnHeader {
   isExported: boolean;
 }
 
+const CPP_LEADING_MODIFIERS = new Set([
+  'static', 'inline', 'virtual', 'extern', 'constexpr',
+]);
+const CPP_TRAILING_QUALIFIERS = new Set([
+  'const', 'noexcept', 'override', 'final',
+]);
+const PHP_LEADING_MODIFIERS = new Set([
+  'public', 'protected', 'private', 'static', 'final', 'abstract',
+]);
+const KOTLIN_LEADING_MODIFIERS = new Set([
+  'public', 'private', 'protected', 'internal', 'override', 'suspend', 'inline', 'open',
+]);
+const SWIFT_LEADING_MODIFIERS = new Set([
+  'public', 'open', 'internal', 'private', 'fileprivate', 'static', 'class', 'override', 'mutating',
+]);
+
+function stripLeadingModifiers(input: string, modifiers: ReadonlySet<string>): string {
+  let rest = input.trimStart();
+  while (rest.length > 0) {
+    const spaceIdx = rest.search(/\s/);
+    if (spaceIdx <= 0) break;
+    const token = rest.slice(0, spaceIdx);
+    if (!modifiers.has(token)) break;
+    rest = rest.slice(spaceIdx).trimStart();
+  }
+  return rest;
+}
+
 function detectCppFunctionHeader(trimmed: string): FnHeader | null {
   if (trimmed.endsWith(';')) return null;
   if (!trimmed.includes('{') && !trimmed.endsWith(')')) return null;
-  const m = trimmed.match(
-    /^(?:(?:static|inline|virtual|extern|constexpr|const|unsigned|signed|struct|class)\s+)*[A-Za-z_][\w:<>*&\s]*?\s+([A-Za-z_]\w*(?:::[A-Za-z_]\w*)?)\s*\(([^)]*)\)\s*(?:const\s*)?(?:noexcept\s*)?(?:override\s*)?\{?/
-  );
-  if (!m) return null;
-  const candidate = m[1]!.split('::').pop() || m[1]!;
+
+  const openParen = trimmed.indexOf('(');
+  const closeParen = trimmed.indexOf(')', openParen + 1);
+  if (openParen <= 0 || closeParen < openParen) return null;
+
+  const suffix = trimmed.slice(closeParen + 1).replace(/\{.*$/, '').trim();
+  if (suffix.length > 0) {
+    const suffixTokens = suffix.split(/\s+/);
+    if (suffixTokens.some((tok) => !CPP_TRAILING_QUALIFIERS.has(tok))) return null;
+  }
+
+  const normalizedBefore = stripLeadingModifiers(trimmed.slice(0, openParen), CPP_LEADING_MODIFIERS)
+    .replace(/\s+/g, ' ')
+    .trim();
+  const lastSpace = normalizedBefore.lastIndexOf(' ');
+  if (lastSpace <= 0) return null;
+
+  const returnTypePart = normalizedBefore.slice(0, lastSpace).trim();
+  const rawNamePart = normalizedBefore.slice(lastSpace + 1).replace(/^[*&]+/, '').trim();
+  if (!/^[A-Za-z_][\w:<>*&\s]*$/.test(returnTypePart)) return null;
+  if (!/^[A-Za-z_]\w*(?:::[A-Za-z_]\w*)?$/.test(rawNamePart)) return null;
+
+  const candidate = rawNamePart.split('::').pop() || rawNamePart;
   if (C_LIKE_CALL_KEYWORDS.has(candidate)) return null;
   return {
     name: candidate,
-    params: splitParamList(m[2] || '', 'C_STYLE'),
+    params: splitParamList(trimmed.slice(openParen + 1, closeParen), 'C_STYLE'),
     isExported: !/\bstatic\b/.test(trimmed),
   };
 }
 
 const FN_HEADER_MATCHERS: Record<ExtendedBraceLang, (trimmed: string) => FnHeader | null> = {
   PHP: (trimmed) => {
-    const m = trimmed.match(/^(?:(?:public|protected|private|static|final|abstract)\s+)*function\s+&?\s*([A-Za-z_]\w*)\s*\(([^)]*)\)/);
+    const body = stripLeadingModifiers(trimmed, PHP_LEADING_MODIFIERS);
+    const m = body.match(/^function\s+(?:&\s*)?([A-Za-z_]\w*)\s*\(([^)]*)\)/);
     return m ? { name: m[1]!, params: splitParamList(m[2] || '', 'C_STYLE'), isExported: !/\bprivate\b/.test(trimmed) } : null;
   },
   Kotlin: (trimmed) => {
-    const m = trimmed.match(/^(?:(?:public|private|protected|internal|override|suspend|inline|open)\s+)*fun\s+(?:<[^>]+>\s+)?(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)\s*\(([^)]*)\)/);
+    const body = stripLeadingModifiers(trimmed, KOTLIN_LEADING_MODIFIERS);
+    const m = body.match(/^fun\s+(?:<[^>]+>\s+)?(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)\s*\(([^)]*)\)/);
     return m ? { name: m[1]!, params: splitParamList(m[2] || '', 'NAME_FIRST'), isExported: !/\bprivate\b/.test(trimmed) } : null;
   },
   Swift: (trimmed) => {
-    const m = trimmed.match(/^(?:(?:public|open|internal|private|fileprivate|static|class|override|mutating)\s+)*func\s+([A-Za-z_]\w*)\s*(?:<[^>]+>)?\s*\(([^)]*)\)/);
+    const body = stripLeadingModifiers(trimmed, SWIFT_LEADING_MODIFIERS);
+    const m = body.match(/^func\s+([A-Za-z_]\w*)\s*(?:<[^>]+>\s*)?\(([^)]*)\)/);
     return m ? { name: m[1]!, params: splitParamList(m[2] || '', 'NAME_FIRST'), isExported: !/\b(private|fileprivate)\b/.test(trimmed) } : null;
   },
   Dart: (trimmed) => {

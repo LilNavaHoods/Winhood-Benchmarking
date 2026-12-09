@@ -755,9 +755,10 @@ export const UserGuideModule: React.FC<UserGuideModuleProps> = ({
               </div>
               <button
                 type="button"
-                onClick={async () => {
-                  await onSeedRealWorkspace();
-                  onNavigate('dashboard');
+                onClick={() => {
+                  void Promise.resolve(onSeedRealWorkspace()).then(() => {
+                    onNavigate('dashboard');
+                  });
                 }}
                 className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold bg-[#31d6c4] text-slate-950 hover:bg-[#28bfb0] transition-colors shrink-0 cursor-pointer"
               >

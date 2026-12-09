@@ -737,11 +737,15 @@ function HotspotReviewRow({
       )}
 
       <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-center">
-        <label className="md:col-span-3 flex flex-col gap-1">
+        <label
+          htmlFor={`hotspot-status-${item.fingerprint}`}
+          className="md:col-span-3 flex flex-col gap-1"
+        >
           <span className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
             Decisão de Revisão
           </span>
           <select
+            id={`hotspot-status-${item.fingerprint}`}
             aria-label={`Decisão de revisão para ${item.ruleId}`}
             value={draftStatus}
             onChange={(e) => onStatusChange(e.target.value as HotspotReviewStatus)}
@@ -754,11 +758,15 @@ function HotspotReviewRow({
           </select>
         </label>
 
-        <label className="md:col-span-7 flex flex-col gap-1">
+        <label
+          htmlFor={`hotspot-comment-${item.fingerprint}`}
+          className="md:col-span-7 flex flex-col gap-1"
+        >
           <span className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
             Justificativa de Auditoria (obrigatória ao revisar)
           </span>
           <input
+            id={`hotspot-comment-${item.fingerprint}`}
             type="text"
             value={draftComment}
             placeholder="Ex.: Entrada validada por allowlist estrita no middleware..."
@@ -1403,9 +1411,13 @@ export const ForensicDissectionModule: React.FC<ForensicDissectionModuleProps> =
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <label className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-400">
+            <label
+              htmlFor="forensic-select-run"
+              className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-400"
+            >
               <span>Execução:</span>
               <select
+                id="forensic-select-run"
                 aria-label="Selecionar execução de benchmark"
                 value={selectedRunId}
                 onChange={(e) => {
@@ -1423,9 +1435,13 @@ export const ForensicDissectionModule: React.FC<ForensicDissectionModuleProps> =
             </label>
 
             {payload && payload.availableSoftwares.length > 1 && (
-              <label className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-400">
+              <label
+                htmlFor="forensic-select-software"
+                className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-400"
+              >
                 <span>Software:</span>
                 <select
+                  id="forensic-select-software"
                   aria-label="Selecionar software analisado"
                   value={selectedSoftwareId}
                   onChange={(e) => {

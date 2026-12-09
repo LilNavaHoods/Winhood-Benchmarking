@@ -769,7 +769,16 @@ const OllamaTaintFlowSvgTab: React.FC<{
 
           {/* SOURCE Node */}
           <g
+            role="button"
+            tabIndex={0}
+            aria-label={`Inspecionar nó SOURCE na linha ${activeFlow.entrypointLine}`}
             onClick={() => setSelectedStepRole('SOURCE')}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                setSelectedStepRole('SOURCE');
+              }
+            }}
             className="cursor-pointer"
           >
             <rect
@@ -795,7 +804,16 @@ const OllamaTaintFlowSvgTab: React.FC<{
 
           {/* PROPAGATOR Node */}
           <g
+            role="button"
+            tabIndex={0}
+            aria-label="Inspecionar nó PROPAGATOR de transformação contaminada"
             onClick={() => setSelectedStepRole('PROPAGATOR')}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                setSelectedStepRole('PROPAGATOR');
+              }
+            }}
             className="cursor-pointer"
           >
             <rect
@@ -821,7 +839,16 @@ const OllamaTaintFlowSvgTab: React.FC<{
 
           {/* SINK Node */}
           <g
+            role="button"
+            tabIndex={0}
+            aria-label={`Inspecionar nó SINK na linha ${activeFlow.sinkLine}`}
             onClick={() => setSelectedStepRole('SINK')}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                setSelectedStepRole('SINK');
+              }
+            }}
             className="cursor-pointer"
           >
             <rect
