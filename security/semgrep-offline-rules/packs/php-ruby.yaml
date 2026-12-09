@@ -1,0 +1,151 @@
+rules:
+  - id: winhood.php.security.eval-injection
+    languages: [php]
+    severity: ERROR
+    message: "Uso de eval() em PHP permite execucao arbitraria de codigo (CWE-95)."
+    metadata:
+      cwe: "CWE-95"
+      owasp: "A03:2021 - Injection"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern: eval($CODE)
+
+  - id: winhood.php.security.command-exec
+    languages: [php]
+    severity: ERROR
+    message: "Invocacao de exec/shell_exec/system/passthru em PHP cria risco de OS Command Injection (CWE-78)."
+    metadata:
+      cwe: "CWE-78"
+      owasp: "A03:2021 - Injection"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern-either:
+      - pattern: exec($CMD, ...)
+      - pattern: shell_exec($CMD)
+      - pattern: system($CMD, ...)
+      - pattern: passthru($CMD, ...)
+
+  - id: winhood.php.security.unsafe-unserialize
+    languages: [php]
+    severity: ERROR
+    message: "unserialize() sem allowed_classes => false permite PHP Object Injection / RCE (CWE-502)."
+    metadata:
+      cwe: "CWE-502"
+      owasp: "A08:2021 - Software and Data Integrity Failures"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    patterns:
+      - pattern: unserialize($DATA, ...)
+      - pattern-not: "unserialize($DATA, ['allowed_classes' => false])"
+
+  - id: winhood.php.security.dynamic-include-superglobal
+    languages: [php]
+    severity: ERROR
+    message: "include/require com superglobal $_GET/$_POST/$_REQUEST habilita LFI/RFI (CWE-98)."
+    metadata:
+      cwe: "CWE-98"
+      owasp: "A03:2021 - Injection"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern-either:
+      - pattern: include($_GET[$KEY])
+      - pattern: include($_POST[$KEY])
+      - pattern: require($_GET[$KEY])
+      - pattern: require_once($_REQUEST[$KEY])
+
+  - id: winhood.php.security.sqli-mysqli-query
+    languages: [php]
+    severity: ERROR
+    message: "mysqli_query() com concatenacao de entrada de usuario habilita SQL Injection (CWE-89)."
+    metadata:
+      cwe: "CWE-89"
+      owasp: "A03:2021 - Injection"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern-either:
+      - pattern: mysqli_query($CONN, "..." . $INPUT)
+      - pattern: "$CONN->query(\"...\" . $INPUT)"
+
+  - id: winhood.ruby.security.command-injection-system
+    languages: [ruby]
+    severity: ERROR
+    message: "Chamada a system() ou exec() com string interpolada em Ruby habilita Command Injection (CWE-78)."
+    metadata:
+      cwe: "CWE-78"
+      owasp: "A03:2021 - Injection"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern-either:
+      - pattern: 'system("...#{$INPUT}...")'
+      - pattern: 'exec("...#{$INPUT}...")'
+      - pattern: 'Open3.capture3("...#{$INPUT}...")'
+
+  - id: winhood.ruby.security.marshal-load-unsafe
+    languages: [ruby]
+    severity: ERROR
+    message: "Marshal.load() em dados nao confiaveis permite execucao arbitraria de codigo (CWE-502)."
+    metadata:
+      cwe: "CWE-502"
+      owasp: "A08:2021 - Software and Data Integrity Failures"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern-either:
+      - pattern: Marshal.load($DATA)
+      - pattern: Marshal.restore($DATA)
+
+  - id: winhood.ruby.security.yaml-load-unsafe
+    languages: [ruby]
+    severity: ERROR
+    message: "YAML.load() pode instanciar objetos arbitrarios em Ruby; prefira YAML.safe_load() (CWE-502)."
+    metadata:
+      cwe: "CWE-502"
+      owasp: "A08:2021 - Software and Data Integrity Failures"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern: YAML.load($DATA)
+
+  - id: winhood.ruby.security.rails-html-safe-xss
+    languages: [ruby]
+    severity: WARNING
+    message: "Uso de .html_safe ou raw() desabilita escape HTML no Rails e requer sanitizacao previa (CWE-79)."
+    metadata:
+      cwe: "CWE-79"
+      owasp: "A03:2021 - Injection"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: SECURITY_HOTSPOT
+      confidence: HIGH
+    pattern-either:
+      - pattern: $VAL.html_safe
+      - pattern: raw($VAL)
+
+  - id: winhood.ruby.security.activerecord-where-interpolation
+    languages: [ruby]
+    severity: ERROR
+    message: "Interpolacao de params em ActiveRecord.where() habilita SQL Injection (CWE-89)."
+    metadata:
+      cwe: "CWE-89"
+      owasp: "A03:2021 - Injection"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern-either:
+      - pattern: '$MODEL.where("...#{params[$KEY]}...")'
+      - pattern: '$MODEL.find_by_sql("...#{params[$KEY]}...")'

@@ -225,6 +225,35 @@ const SCREEN_HELP_CATALOG: Record<Exclude<AppNavSection, 'user_guide'>, ScreenGu
       },
     ],
   },
+  forensic_xray: {
+    stepBadge: 'PASSO 4C — RAIO-X FORENSE',
+    screenTitle: 'Como usar o Raio-X Forense do Projeto',
+    plainSummary:
+      'Disseca deterministicamente o projeto em 5 lentes técnicas: Superfície de Ataque com fluxos Taint, Grafo Arquitetural com ciclos Tarjan, Clones Calibrados & Dívida SQALE (A–E), Reachability real de CVEs e revisão humana de Security Hotspots.',
+    howToSteps: [
+      '1. Selecione a execução e o software no topo e confira o hash SHA-256 de custódia que prova a imutabilidade do relatório forense.',
+      '2. Inspecione Superfície de Ataque, Ciclos Arquiteturais, Blocos Duplicados e filtre CVEs por DIRECT_REACHABLE para priorizar risco real.',
+      '3. Na aba Security Hotspots, registre sua decisão (SAFE, FIXED ou ACKNOWLEDGED) com justificativa obrigatória para atualizar o Security Review Rating (A–E).',
+    ],
+    abInterpretationTip:
+      'Uma CVE marcada como DIRECT_REACHABLE (importada e invocada no AST) exige ação imediata, enquanto TRANSITIVE_UNREACHED indica dependência transitiva sem chamada direta detectada no código.',
+    guideChapterId: 'gitar-security-guide',
+    guideChapterLabel: 'Raio-X Forense, Reachability & Hotspots',
+    glossaryTerms: [
+      {
+        term: 'Reachability SCA',
+        meaning: 'Cruza CVEs de bibliotecas com imports e call sites reais do AST para separar risco diretamente alcançável de transitivo não chamado.',
+      },
+      {
+        term: 'Dívida SQALE (A–E)',
+        meaning: 'Razão entre o esforço estimado de remediação e o custo de desenvolvimento (LOC × 30 min): A ≤ 5%, B < 10%, C < 20%, D < 50%, E ≥ 50%.',
+      },
+      {
+        term: 'Security Review Rating',
+        meaning: 'Classificação A–E baseada na porcentagem de Security Hotspots auditados por revisão humana com justificativa registrada.',
+      },
+    ],
+  },
   findings: {
     stepBadge: 'PASSO 4B DA JORNADA',
     screenTitle: 'Como auditar Achados de Código & DevSecOps',

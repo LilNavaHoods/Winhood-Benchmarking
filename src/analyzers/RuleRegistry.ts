@@ -1,8 +1,22 @@
 import crypto from 'node:crypto';
-import type { RuleDefinition, RulePackMetadata, SupportedAstLanguage } from './types';
+import {
+  CLEAN_CODE_ATTRIBUTE_TO_CATEGORY,
+  type CleanCodeAttribute,
+  type CleanCodeAttributeCategory,
+  type IssueKind,
+  type RuleDefinition,
+  type RulePackMetadata,
+  type RuleStandardsMapping,
+  type SoftwareQuality,
+  type SoftwareQualityImpact,
+  type SoftwareQualitySeverity,
+  type SupportedAstLanguage,
+} from './types';
+
+import { MODULAR_RULEPACK_BUNDLES } from './rulepacks';
 
 export const RULE_ENGINE_VERSION = '4.3.0';
-export const RULE_CATALOG_VERSION = '4.4.1';
+export const RULE_CATALOG_VERSION = '5.0.0-m3';
 
 const BUILTIN_RULES_DATA: RuleDefinition[] = [
   {
@@ -799,7 +813,414 @@ const BUILTIN_RULES_DATA: RuleDefinition[] = [
   },
 ];
 
-export const BUILTIN_RULES: RuleDefinition[] = BUILTIN_RULES_DATA;
+interface BuiltinMqrEnrichment {
+  issueKind: IssueKind;
+  cleanCodeAttribute: CleanCodeAttribute;
+  cleanCodeCategory: CleanCodeAttributeCategory;
+  impacts: SoftwareQualityImpact[];
+  standards: RuleStandardsMapping;
+  tags: string[];
+}
+
+const BUILTIN_RULE_MQR_ENRICHMENTS: Record<string, BuiltinMqrEnrichment> = {
+  'ts:S3649': {
+    issueKind: 'ISSUE',
+    cleanCodeAttribute: 'COMPLETE',
+    cleanCodeCategory: 'INTENTIONALITY',
+    impacts: [{ softwareQuality: 'SECURITY', severity: 'BLOCKER' }],
+    standards: { owasp2025: ['A05:2025'], asvs: ['5.3.4'], cweTop25: true, pciDss: ['6.2.4'], nistSsdf: ['PW.8'] },
+    tags: ['security', 'injection', 'sql', 'sink', 'cwe-top-25'],
+  },
+  'taint:S3649': {
+    issueKind: 'ISSUE',
+    cleanCodeAttribute: 'COMPLETE',
+    cleanCodeCategory: 'INTENTIONALITY',
+    impacts: [{ softwareQuality: 'SECURITY', severity: 'BLOCKER' }],
+    standards: { owasp2025: ['A05:2025'], asvs: ['5.3.4'], cweTop25: true, pciDss: ['6.2.4'], nistSsdf: ['PW.8'] },
+    tags: ['security', 'taint', 'injection', 'sql', 'sink', 'cwe-top-25'],
+  },
+  'ts:S2076': {
+    issueKind: 'ISSUE',
+    cleanCodeAttribute: 'COMPLETE',
+    cleanCodeCategory: 'INTENTIONALITY',
+    impacts: [
+      { softwareQuality: 'SECURITY', severity: 'BLOCKER' },
+      { softwareQuality: 'RELIABILITY', severity: 'HIGH' },
+    ],
+    standards: { owasp2025: ['A05:2025'], owaspLlm: ['LLM05:2025'], asvs: ['5.3.8'], cweTop25: true, pciDss: ['6.2.4'] },
+    tags: ['security', 'injection', 'command-injection', 'sink', 'owasp-llm', 'cwe-top-25'],
+  },
+  'taint:S2076': {
+    issueKind: 'ISSUE',
+    cleanCodeAttribute: 'COMPLETE',
+    cleanCodeCategory: 'INTENTIONALITY',
+    impacts: [
+      { softwareQuality: 'SECURITY', severity: 'BLOCKER' },
+      { softwareQuality: 'RELIABILITY', severity: 'HIGH' },
+    ],
+    standards: { owasp2025: ['A05:2025'], owaspLlm: ['LLM05:2025'], asvs: ['5.3.8'], cweTop25: true, pciDss: ['6.2.4'] },
+    tags: ['security', 'taint', 'injection', 'command-injection', 'sink', 'owasp-llm', 'cwe-top-25'],
+  },
+  'taint:S1523': {
+    issueKind: 'ISSUE',
+    cleanCodeAttribute: 'TRUSTWORTHY',
+    cleanCodeCategory: 'RESPONSIBILITY',
+    impacts: [
+      { softwareQuality: 'SECURITY', severity: 'BLOCKER' },
+      { softwareQuality: 'RELIABILITY', severity: 'HIGH' },
+    ],
+    standards: { owasp2025: ['A05:2025'], owaspLlm: ['LLM05:2025'], asvs: ['5.2.4'], cweTop25: true },
+    tags: ['security', 'taint', 'code-injection', 'eval', 'sink', 'owasp-llm'],
+  },
+  'taint:S2083': {
+    issueKind: 'ISSUE',
+    cleanCodeAttribute: 'COMPLETE',
+    cleanCodeCategory: 'INTENTIONALITY',
+    impacts: [{ softwareQuality: 'SECURITY', severity: 'HIGH' }],
+    standards: { owasp2025: ['A01:2025'], asvs: ['12.3.1'], cweTop25: true, pciDss: ['6.2.4'] },
+    tags: ['security', 'taint', 'path-traversal', 'sink', 'cwe-top-25'],
+  },
+  'taint:S5131': {
+    issueKind: 'ISSUE',
+    cleanCodeAttribute: 'COMPLETE',
+    cleanCodeCategory: 'INTENTIONALITY',
+    impacts: [{ softwareQuality: 'SECURITY', severity: 'HIGH' }],
+    standards: { owasp2025: ['A05:2025'], owaspLlm: ['LLM05:2025'], asvs: ['5.3.3'], cweTop25: true, pciDss: ['6.2.4'] },
+    tags: ['security', 'taint', 'xss', 'sink', 'owasp-llm', 'cwe-top-25'],
+  },
+  'taint:S5144': {
+    issueKind: 'ISSUE',
+    cleanCodeAttribute: 'COMPLETE',
+    cleanCodeCategory: 'INTENTIONALITY',
+    impacts: [{ softwareQuality: 'SECURITY', severity: 'HIGH' }],
+    standards: { owasp2025: ['A01:2025'], owaspLlm: ['LLM06:2025'], asvs: ['12.6.1'], cweTop25: true, nistSsdf: ['PW.8'] },
+    tags: ['security', 'taint', 'ssrf', 'sink', 'owasp-llm', 'cwe-top-25'],
+  },
+  'taint:S5135': {
+    issueKind: 'ISSUE',
+    cleanCodeAttribute: 'TRUSTWORTHY',
+    cleanCodeCategory: 'RESPONSIBILITY',
+    impacts: [{ softwareQuality: 'SECURITY', severity: 'BLOCKER' }],
+    standards: { owasp2025: ['A08:2025'], asvs: ['5.5.3'], cweTop25: true, pciDss: ['6.2.4'] },
+    tags: ['security', 'taint', 'deserialization', 'sink', 'cwe-top-25'],
+  },
+  'ts:S6418': {
+    issueKind: 'ISSUE',
+    cleanCodeAttribute: 'TRUSTWORTHY',
+    cleanCodeCategory: 'RESPONSIBILITY',
+    impacts: [{ softwareQuality: 'SECURITY', severity: 'BLOCKER' }],
+    standards: { owasp2025: ['A04:2025'], owaspLlm: ['LLM02:2025'], asvs: ['2.10.4'], cweTop25: true, pciDss: ['3.5.1'], nistSsdf: ['PW.4'] },
+    tags: ['security', 'secrets', 'credentials', 'owasp-llm', 'cwe-top-25'],
+  },
+  'ts:S4790': {
+    issueKind: 'SECURITY_HOTSPOT',
+    cleanCodeAttribute: 'TRUSTWORTHY',
+    cleanCodeCategory: 'RESPONSIBILITY',
+    impacts: [{ softwareQuality: 'SECURITY', severity: 'HIGH' }],
+    standards: { owasp2025: ['A04:2025'], asvs: ['6.2.2'], pciDss: ['3.5.1'], disaStig: ['V-222596'] },
+    tags: ['security', 'hotspot', 'cryptography', 'weak-hash'],
+  },
+  'ts:S2245': {
+    issueKind: 'SECURITY_HOTSPOT',
+    cleanCodeAttribute: 'TRUSTWORTHY',
+    cleanCodeCategory: 'RESPONSIBILITY',
+    impacts: [{ softwareQuality: 'SECURITY', severity: 'MEDIUM' }],
+    standards: { owasp2025: ['A04:2025'], asvs: ['6.3.1'], nistSsdf: ['PW.4'] },
+    tags: ['security', 'hotspot', 'cryptography', 'prng'],
+  },
+  'ts:S2486': {
+    issueKind: 'ISSUE',
+    cleanCodeAttribute: 'LOGICAL',
+    cleanCodeCategory: 'INTENTIONALITY',
+    impacts: [
+      { softwareQuality: 'RELIABILITY', severity: 'HIGH' },
+      { softwareQuality: 'MAINTAINABILITY', severity: 'MEDIUM' },
+    ],
+    standards: { owasp2025: ['A09:2025'], asvs: ['7.4.1'] },
+    tags: ['reliability', 'error-handling', 'empty-catch'],
+  },
+  'ts:S1763': {
+    issueKind: 'ISSUE',
+    cleanCodeAttribute: 'LOGICAL',
+    cleanCodeCategory: 'INTENTIONALITY',
+    impacts: [
+      { softwareQuality: 'RELIABILITY', severity: 'MEDIUM' },
+      { softwareQuality: 'MAINTAINABILITY', severity: 'LOW' },
+    ],
+    standards: { nistSsdf: ['PW.7'] },
+    tags: ['reliability', 'dead-code', 'control-flow'],
+  },
+  'ts:S1128': {
+    issueKind: 'ISSUE',
+    cleanCodeAttribute: 'CLEAR',
+    cleanCodeCategory: 'INTENTIONALITY',
+    impacts: [{ softwareQuality: 'MAINTAINABILITY', severity: 'LOW' }],
+    standards: { nistSsdf: ['PW.7'] },
+    tags: ['maintainability', 'unused-import', 'hygiene'],
+  },
+  'ts:S4204': {
+    issueKind: 'ISSUE',
+    cleanCodeAttribute: 'CLEAR',
+    cleanCodeCategory: 'INTENTIONALITY',
+    impacts: [{ softwareQuality: 'MAINTAINABILITY', severity: 'LOW' }],
+    standards: { nistSsdf: ['PW.7'] },
+    tags: ['maintainability', 'typescript', 'type-safety'],
+  },
+  'sql:S2068': {
+    issueKind: 'ISSUE',
+    cleanCodeAttribute: 'TRUSTWORTHY',
+    cleanCodeCategory: 'RESPONSIBILITY',
+    impacts: [
+      { softwareQuality: 'SECURITY', severity: 'HIGH' },
+      { softwareQuality: 'MAINTAINABILITY', severity: 'MEDIUM' },
+    ],
+    standards: { owasp2025: ['A04:2025'], asvs: ['2.4.1'], pciDss: ['3.5.1'] },
+    tags: ['security', 'database', 'sql', 'cryptography'],
+  },
+  'sql:S1999': {
+    issueKind: 'ISSUE',
+    cleanCodeAttribute: 'EFFICIENT',
+    cleanCodeCategory: 'INTENTIONALITY',
+    impacts: [
+      { softwareQuality: 'MAINTAINABILITY', severity: 'MEDIUM' },
+      { softwareQuality: 'SECURITY', severity: 'LOW' },
+    ],
+    standards: { owasp2025: ['A01:2025'], asvs: ['1.6.1'] },
+    tags: ['database', 'sql', 'data-minimization', 'performance'],
+  },
+  'iac:TF-001': {
+    issueKind: 'SECURITY_HOTSPOT',
+    cleanCodeAttribute: 'TRUSTWORTHY',
+    cleanCodeCategory: 'RESPONSIBILITY',
+    impacts: [{ softwareQuality: 'SECURITY', severity: 'HIGH' }],
+    standards: { owasp2025: ['A02:2025'], pciDss: ['1.2.1'], disaStig: ['V-222602'] },
+    tags: ['security', 'hotspot', 'iac', 'terraform', 'network'],
+  },
+  'iac:TF-002': {
+    issueKind: 'ISSUE',
+    cleanCodeAttribute: 'TRUSTWORTHY',
+    cleanCodeCategory: 'RESPONSIBILITY',
+    impacts: [{ softwareQuality: 'SECURITY', severity: 'HIGH' }],
+    standards: { owasp2025: ['A02:2025', 'A04:2025'], pciDss: ['3.5.1'] },
+    tags: ['security', 'iac', 'terraform', 'storage'],
+  },
+  'iac:K8S-001': {
+    issueKind: 'ISSUE',
+    cleanCodeAttribute: 'TRUSTWORTHY',
+    cleanCodeCategory: 'RESPONSIBILITY',
+    impacts: [{ softwareQuality: 'SECURITY', severity: 'HIGH' }],
+    standards: { owasp2025: ['A02:2025'], cweTop25: true, disaStig: ['V-242414'] },
+    tags: ['security', 'iac', 'kubernetes', 'least-privilege'],
+  },
+  'iac:DOCKER-001': {
+    issueKind: 'SECURITY_HOTSPOT',
+    cleanCodeAttribute: 'TRUSTWORTHY',
+    cleanCodeCategory: 'RESPONSIBILITY',
+    impacts: [
+      { softwareQuality: 'SECURITY', severity: 'MEDIUM' },
+      { softwareQuality: 'MAINTAINABILITY', severity: 'LOW' },
+    ],
+    standards: { owasp2025: ['A02:2025'], cweTop25: true, nistSsdf: ['PW.4'] },
+    tags: ['security', 'hotspot', 'iac', 'docker', 'supply-chain'],
+  },
+  'iac:GHA-001': {
+    issueKind: 'ISSUE',
+    cleanCodeAttribute: 'COMPLETE',
+    cleanCodeCategory: 'INTENTIONALITY',
+    impacts: [{ softwareQuality: 'SECURITY', severity: 'BLOCKER' }],
+    standards: { owasp2025: ['A03:2025', 'A05:2025'], cweTop25: true, nistSsdf: ['PO.3'] },
+    tags: ['security', 'iac', 'ci-cd', 'github-actions', 'injection', 'supply-chain'],
+  },
+  'iac:GHA-002': {
+    issueKind: 'ISSUE',
+    cleanCodeAttribute: 'TRUSTWORTHY',
+    cleanCodeCategory: 'RESPONSIBILITY',
+    impacts: [{ softwareQuality: 'SECURITY', severity: 'HIGH' }],
+    standards: { owasp2025: ['A03:2025'], nistSsdf: ['PW.4'] },
+    tags: ['security', 'iac', 'ci-cd', 'github-actions', 'supply-chain'],
+  },
+  'sca:LIC-001': {
+    issueKind: 'ISSUE',
+    cleanCodeAttribute: 'LAWFUL',
+    cleanCodeCategory: 'RESPONSIBILITY',
+    impacts: [
+      { softwareQuality: 'MAINTAINABILITY', severity: 'HIGH' },
+      { softwareQuality: 'SECURITY', severity: 'LOW' },
+    ],
+    standards: { owasp2025: ['A03:2025'], nistSsdf: ['PW.4'] },
+    tags: ['sca', 'license', 'compliance', 'supply-chain'],
+  },
+  'typescript:S9383': {
+    issueKind: 'ISSUE',
+    cleanCodeAttribute: 'COMPLETE',
+    cleanCodeCategory: 'INTENTIONALITY',
+    impacts: [{ softwareQuality: 'RELIABILITY', severity: 'HIGH' }],
+    standards: { nistSsdf: ['PW.7'] },
+    tags: ['reliability', 'async', 'promises', 'typescript'],
+  },
+  'typescript:S2871': {
+    issueKind: 'ISSUE',
+    cleanCodeAttribute: 'LOGICAL',
+    cleanCodeCategory: 'INTENTIONALITY',
+    impacts: [{ softwareQuality: 'RELIABILITY', severity: 'MEDIUM' }],
+    standards: { nistSsdf: ['PW.7'] },
+    tags: ['reliability', 'bug', 'arrays', 'typescript'],
+  },
+  'typescript:S3923': {
+    issueKind: 'ISSUE',
+    cleanCodeAttribute: 'LOGICAL',
+    cleanCodeCategory: 'INTENTIONALITY',
+    impacts: [
+      { softwareQuality: 'RELIABILITY', severity: 'HIGH' },
+      { softwareQuality: 'MAINTAINABILITY', severity: 'MEDIUM' },
+    ],
+    standards: { nistSsdf: ['PW.7'] },
+    tags: ['reliability', 'bug', 'control-flow', 'typescript'],
+  },
+  'typescript:S8786': {
+    issueKind: 'ISSUE',
+    cleanCodeAttribute: 'EFFICIENT',
+    cleanCodeCategory: 'INTENTIONALITY',
+    impacts: [
+      { softwareQuality: 'SECURITY', severity: 'HIGH' },
+      { softwareQuality: 'RELIABILITY', severity: 'MEDIUM' },
+    ],
+    standards: { owasp2025: ['A05:2025'], asvs: ['5.1.4'] },
+    tags: ['security', 'redos', 'regex', 'dos'],
+  },
+  'typescript:S6853': {
+    issueKind: 'ISSUE',
+    cleanCodeAttribute: 'RESPECTFUL',
+    cleanCodeCategory: 'RESPONSIBILITY',
+    impacts: [{ softwareQuality: 'MAINTAINABILITY', severity: 'MEDIUM' }],
+    standards: { nistSsdf: ['PW.7'] },
+    tags: ['accessibility', 'wcag', 'jsx', 'maintainability'],
+  },
+  'typescript:S6848': {
+    issueKind: 'ISSUE',
+    cleanCodeAttribute: 'RESPECTFUL',
+    cleanCodeCategory: 'RESPONSIBILITY',
+    impacts: [{ softwareQuality: 'MAINTAINABILITY', severity: 'MEDIUM' }],
+    standards: { nistSsdf: ['PW.7'] },
+    tags: ['accessibility', 'wcag', 'jsx', 'maintainability'],
+  },
+  'typescript:S2310': {
+    issueKind: 'ISSUE',
+    cleanCodeAttribute: 'LOGICAL',
+    cleanCodeCategory: 'INTENTIONALITY',
+    impacts: [
+      { softwareQuality: 'RELIABILITY', severity: 'MEDIUM' },
+      { softwareQuality: 'MAINTAINABILITY', severity: 'LOW' },
+    ],
+    standards: { nistSsdf: ['PW.7'] },
+    tags: ['reliability', 'cfg', 'loop', 'typescript'],
+  },
+  'typescript:S2583': {
+    issueKind: 'ISSUE',
+    cleanCodeAttribute: 'LOGICAL',
+    cleanCodeCategory: 'INTENTIONALITY',
+    impacts: [{ softwareQuality: 'RELIABILITY', severity: 'HIGH' }],
+    standards: { nistSsdf: ['PW.7'] },
+    tags: ['reliability', 'cfg', 'invariant', 'typescript'],
+  },
+  'githubactions:S8233': {
+    issueKind: 'SECURITY_HOTSPOT',
+    cleanCodeAttribute: 'TRUSTWORTHY',
+    cleanCodeCategory: 'RESPONSIBILITY',
+    impacts: [{ softwareQuality: 'SECURITY', severity: 'HIGH' }],
+    standards: { owasp2025: ['A02:2025'], cweTop25: true, nistSsdf: ['PO.3'] },
+    tags: ['security', 'hotspot', 'iac', 'github-actions', 'least-privilege'],
+  },
+  'githubactions:S8543': {
+    issueKind: 'ISSUE',
+    cleanCodeAttribute: 'TRUSTWORTHY',
+    cleanCodeCategory: 'RESPONSIBILITY',
+    impacts: [{ softwareQuality: 'SECURITY', severity: 'HIGH' }],
+    standards: { owasp2025: ['A03:2025'], nistSsdf: ['PW.4'] },
+    tags: ['security', 'iac', 'github-actions', 'supply-chain'],
+  },
+  'common:DuplicatedBlocks': {
+    issueKind: 'ISSUE',
+    cleanCodeAttribute: 'DISTINCT',
+    cleanCodeCategory: 'ADAPTABILITY',
+    impacts: [{ softwareQuality: 'MAINTAINABILITY', severity: 'MEDIUM' }],
+    standards: { nistSsdf: ['PW.7'] },
+    tags: ['maintainability', 'architecture', 'duplication', 'cpd'],
+  },
+};
+
+const MQR_SEVERITY_RANK: Record<SoftwareQualitySeverity, number> = {
+  INFO: 1,
+  LOW: 2,
+  MEDIUM: 3,
+  HIGH: 4,
+  BLOCKER: 5,
+};
+
+const SECURITY_RULE_CATEGORIES = new Set<RuleDefinition['category']>([
+  'SAST',
+  'SECRETS',
+  'DAST',
+  'IAC',
+]);
+
+function resolveDefaultMqrImpacts(
+  rule: RuleDefinition,
+  builtinImpacts: SoftwareQualityImpact[] | undefined
+): SoftwareQualityImpact[] {
+  if (rule.impacts && rule.impacts.length > 0) return rule.impacts;
+  if (builtinImpacts && builtinImpacts.length > 0) return builtinImpacts;
+  const softwareQuality: SoftwareQuality = SECURITY_RULE_CATEGORIES.has(rule.category)
+    ? 'SECURITY'
+    : 'MAINTAINABILITY';
+  const severity: SoftwareQualitySeverity =
+    rule.severity === 'CRITICAL' ? 'HIGH' : rule.severity;
+  return [{ softwareQuality, severity }];
+}
+
+function enrichRuleWithMqrDefaults(rule: RuleDefinition): RuleDefinition {
+  const builtin = BUILTIN_RULE_MQR_ENRICHMENTS[rule.ruleId];
+  const cleanCodeAttribute = rule.cleanCodeAttribute ?? builtin?.cleanCodeAttribute ?? 'CLEAR';
+  const cleanCodeCategory =
+    rule.cleanCodeCategory ??
+    builtin?.cleanCodeCategory ??
+    CLEAN_CODE_ATTRIBUTE_TO_CATEGORY[cleanCodeAttribute];
+  const impacts = resolveDefaultMqrImpacts(rule, builtin?.impacts);
+  return {
+    ...rule,
+    issueKind: rule.issueKind ?? builtin?.issueKind ?? 'ISSUE',
+    cleanCodeAttribute,
+    cleanCodeCategory,
+    impacts,
+    standards: rule.standards ?? builtin?.standards,
+    tags: rule.tags ?? builtin?.tags ?? [],
+  };
+}
+
+export const BUILTIN_RULES: RuleDefinition[] = BUILTIN_RULES_DATA.map(enrichRuleWithMqrDefaults);
+
+export interface RuleFilterCriteria {
+  language?: SupportedAstLanguage;
+  softwareQuality?: SoftwareQuality;
+  minSeverity?: SoftwareQualitySeverity;
+  issueKind?: IssueKind;
+  cleanCodeAttribute?: CleanCodeAttribute;
+  tag?: string;
+  standard?: string;
+  packId?: string;
+}
+
+export interface RuleCatalogSummary {
+  engineVersion: string;
+  catalogVersion: string;
+  totalRules: number;
+  packsCount: number;
+  byLanguage: Record<string, number>;
+  byIssueKind: Record<IssueKind, number>;
+  bySoftwareQuality: Record<SoftwareQuality, number>;
+  byCleanCodeCategory: Record<CleanCodeAttributeCategory, number>;
+  catalogSha256: string;
+}
 
 export interface RuleGovernanceMetadata {
   ruleId: string;
@@ -824,17 +1245,268 @@ export interface RuleCatalogAuditReport {
   catalogSha256: string;
 }
 
+function computeRulesChecksumSha256(rules: RuleDefinition[]): string {
+  const canonical = [...rules].sort((a, b) => a.ruleId.localeCompare(b.ruleId));
+  return crypto.createHash('sha256').update(JSON.stringify(canonical), 'utf8').digest('hex');
+}
+
+function matchesRuleStandard(rule: RuleDefinition, standardQuery: string): boolean {
+  const q = standardQuery.trim().toLowerCase();
+  if (!q) return true;
+  if (rule.cwe && rule.cwe.toLowerCase().includes(q)) return true;
+  if (rule.owaspTop10 && rule.owaspTop10.toLowerCase().includes(q)) return true;
+  const st = rule.standards;
+  if (!st) return false;
+  if (st.cweTop25 && (q === 'cwe-top-25' || q === 'cwetop25' || q === 'cwe_top_25')) {
+    return true;
+  }
+  const arrays: Array<[string, string[] | undefined]> = [
+    ['owasp2025', st.owasp2025],
+    ['owaspllm', st.owaspLlm],
+    ['owasp-llm', st.owaspLlm],
+    ['owaspmobile2024', st.owaspMobile2024],
+    ['asvs', st.asvs],
+    ['pcidss', st.pciDss],
+    ['pci-dss', st.pciDss],
+    ['nistssdf', st.nistSsdf],
+    ['nist-ssdf', st.nistSsdf],
+    ['disastig', st.disaStig],
+    ['disa-stig', st.disaStig],
+  ];
+  for (const [keyName, values] of arrays) {
+    if (!values || values.length === 0) continue;
+    if (keyName === q) return true;
+    if (values.some((v) => v.toLowerCase().includes(q))) return true;
+  }
+  return false;
+}
+
 export class RuleRegistry {
+  private static readonly officialModularPackIds = new Set<string>(
+    MODULAR_RULEPACK_BUNDLES.map((b) => b.metadata.packId)
+  );
+  private static readonly dynamicRulePacks = new Map<
+    string,
+    { metadata: RulePackMetadata; rules: RuleDefinition[] }
+  >();
+  private static officialPacksBootstrapped = false;
+
+  private static ensureOfficialModularPacksRegistered(): void {
+    if (RuleRegistry.officialPacksBootstrapped) return;
+    RuleRegistry.officialPacksBootstrapped = true;
+    for (const bundle of MODULAR_RULEPACK_BUNDLES) {
+      if (!RuleRegistry.dynamicRulePacks.has(bundle.metadata.packId)) {
+        RuleRegistry.registerRulePack(
+          bundle.metadata,
+          bundle.specs.map((s) => s.definition)
+        );
+      }
+    }
+  }
+
   public static getAllRules(): RuleDefinition[] {
-    return BUILTIN_RULES;
+    RuleRegistry.ensureOfficialModularPacksRegistered();
+    if (RuleRegistry.dynamicRulePacks.size === 0) {
+      return BUILTIN_RULES;
+    }
+    const extra: RuleDefinition[] = [];
+    for (const entry of RuleRegistry.dynamicRulePacks.values()) {
+      extra.push(...entry.rules);
+    }
+    return [...BUILTIN_RULES, ...extra];
+  }
+
+  public static registerRulePack(pack: RulePackMetadata, rules: RuleDefinition[]): void {
+    RuleRegistry.ensureOfficialModularPacksRegistered();
+    const packId = String(pack?.packId || '').trim();
+    if (!packId) {
+      throw new Error('INVALID_RULE_PACK: packId é obrigatório.');
+    }
+    if (!Array.isArray(rules) || rules.length === 0) {
+      throw new Error(`INVALID_RULE_PACK: Rule Pack "${packId}" deve conter ao menos uma regra.`);
+    }
+
+    const existingIds = new Set(RuleRegistry.getAllRules().map((r) => r.ruleId));
+    const batchIds = new Set<string>();
+    const normalizedRules: RuleDefinition[] = [];
+
+    for (const rawRule of rules) {
+      const ruleId = String(rawRule?.ruleId || '').trim();
+      if (!ruleId) {
+        throw new Error(`INVALID_RULE_DEFINITION: Regra sem ruleId no pack "${packId}".`);
+      }
+      if (existingIds.has(ruleId) || batchIds.has(ruleId)) {
+        throw new Error(
+          `DUPLICATE_RULE_ID: A regra "${ruleId}" já está registrada no catálogo ou duplicada no pack "${packId}".`
+        );
+      }
+      batchIds.add(ruleId);
+      normalizedRules.push(
+        enrichRuleWithMqrDefaults({
+          ...rawRule,
+          ruleId,
+          packId: rawRule.packId || packId,
+        })
+      );
+    }
+
+    const checksumSha256 = computeRulesChecksumSha256(normalizedRules);
+    const derivedLanguages = Array.from(
+      new Set<SupportedAstLanguage>([
+        ...(pack.languages || []),
+        ...normalizedRules.flatMap((r) => r.languages),
+      ])
+    );
+
+    const metadata: RulePackMetadata = {
+      packId,
+      name: (pack.name || packId).trim(),
+      version: (pack.version || '1.0.0').trim(),
+      releasedAt: pack.releasedAt || new Date().toISOString(),
+      rulesCount: normalizedRules.length,
+      checksumSha256,
+      languages: derivedLanguages,
+    };
+
+    RuleRegistry.dynamicRulePacks.set(packId, {
+      metadata,
+      rules: normalizedRules,
+    });
+  }
+
+  public static unregisterRulePack(packId: string): boolean {
+    if (RuleRegistry.officialModularPackIds.has(packId)) {
+      return false;
+    }
+    return RuleRegistry.dynamicRulePacks.delete(packId);
+  }
+
+  public static resetDynamicRulePacks(): void {
+    RuleRegistry.ensureOfficialModularPacksRegistered();
+    for (const packId of Array.from(RuleRegistry.dynamicRulePacks.keys())) {
+      if (!RuleRegistry.officialModularPackIds.has(packId)) {
+        RuleRegistry.dynamicRulePacks.delete(packId);
+      }
+    }
+  }
+
+  public static getDynamicRulePacks(): RulePackMetadata[] {
+    RuleRegistry.ensureOfficialModularPacksRegistered();
+    const custom: RulePackMetadata[] = [];
+    for (const [packId, entry] of RuleRegistry.dynamicRulePacks.entries()) {
+      if (!RuleRegistry.officialModularPackIds.has(packId)) {
+        custom.push({ ...entry.metadata });
+      }
+    }
+    return custom;
+  }
+
+  public static getRegisteredModularPacks(): RulePackMetadata[] {
+    RuleRegistry.ensureOfficialModularPacksRegistered();
+    return Array.from(RuleRegistry.dynamicRulePacks.values()).map((entry) => ({
+      ...entry.metadata,
+    }));
   }
 
   public static getRulesForLanguage(language: SupportedAstLanguage): RuleDefinition[] {
-    return BUILTIN_RULES.filter((r) => r.languages.includes(language));
+    return RuleRegistry.getAllRules().filter((r) => r.languages.includes(language));
   }
 
   public static findRule(ruleId: string): RuleDefinition | undefined {
-    return BUILTIN_RULES.find((r) => r.ruleId === ruleId);
+    return RuleRegistry.getAllRules().find((r) => r.ruleId === ruleId);
+  }
+
+  private static matchesImpactCriteria(
+    rule: RuleDefinition,
+    softwareQuality: SoftwareQuality | undefined,
+    minRank: number
+  ): boolean {
+    if (!softwareQuality && minRank === 0) return true;
+    const impacts = rule.impacts || [];
+    const matchingImpacts = softwareQuality
+      ? impacts.filter((imp) => imp.softwareQuality === softwareQuality)
+      : impacts;
+    if (matchingImpacts.length === 0) return false;
+    return minRank === 0 || matchingImpacts.some((imp) => MQR_SEVERITY_RANK[imp.severity] >= minRank);
+  }
+
+  private static matchesRuleFilter(
+    rule: RuleDefinition,
+    filter: RuleFilterCriteria,
+    minRank: number,
+    tagLower: string
+  ): boolean {
+    if (filter.language && !rule.languages.includes(filter.language)) return false;
+    if (filter.packId && rule.packId !== filter.packId) return false;
+    if (filter.issueKind && (rule.issueKind ?? 'ISSUE') !== filter.issueKind) return false;
+    if (filter.cleanCodeAttribute && rule.cleanCodeAttribute !== filter.cleanCodeAttribute) {
+      return false;
+    }
+    if (tagLower && !(rule.tags || []).some((t) => t.toLowerCase() === tagLower)) return false;
+    if (filter.standard && !matchesRuleStandard(rule, filter.standard)) return false;
+    return RuleRegistry.matchesImpactCriteria(rule, filter.softwareQuality, minRank);
+  }
+
+  public static getRulesByFilter(filter: RuleFilterCriteria = {}): RuleDefinition[] {
+    const minRank = filter.minSeverity ? MQR_SEVERITY_RANK[filter.minSeverity] : 0;
+    const tagLower = filter.tag ? filter.tag.trim().toLowerCase() : '';
+    return RuleRegistry.getAllRules().filter((rule) =>
+      RuleRegistry.matchesRuleFilter(rule, filter, minRank, tagLower)
+    );
+  }
+
+  public static getCatalogSummary(): RuleCatalogSummary {
+    const allRules = RuleRegistry.getAllRules();
+    const packs = RulePackVersionManager.listRulePacks();
+    const byLanguage: Record<string, number> = {};
+    const byIssueKind: Record<IssueKind, number> = {
+      ISSUE: 0,
+      SECURITY_HOTSPOT: 0,
+    };
+    const bySoftwareQuality: Record<SoftwareQuality, number> = {
+      SECURITY: 0,
+      RELIABILITY: 0,
+      MAINTAINABILITY: 0,
+    };
+    const byCleanCodeCategory: Record<CleanCodeAttributeCategory, number> = {
+      CONSISTENCY: 0,
+      INTENTIONALITY: 0,
+      ADAPTABILITY: 0,
+      RESPONSIBILITY: 0,
+    };
+
+    for (const rule of allRules) {
+      for (const lang of rule.languages) {
+        byLanguage[lang] = (byLanguage[lang] || 0) + 1;
+      }
+      const kind: IssueKind = rule.issueKind ?? 'ISSUE';
+      byIssueKind[kind] += 1;
+
+      const qualitiesSeen = new Set<SoftwareQuality>();
+      for (const imp of rule.impacts || []) {
+        if (!qualitiesSeen.has(imp.softwareQuality)) {
+          qualitiesSeen.add(imp.softwareQuality);
+          bySoftwareQuality[imp.softwareQuality] += 1;
+        }
+      }
+
+      const category =
+        rule.cleanCodeCategory ??
+        (rule.cleanCodeAttribute ? CLEAN_CODE_ATTRIBUTE_TO_CATEGORY[rule.cleanCodeAttribute] : 'INTENTIONALITY');
+      byCleanCodeCategory[category] += 1;
+    }
+
+    return {
+      engineVersion: RULE_ENGINE_VERSION,
+      catalogVersion: RULE_CATALOG_VERSION,
+      totalRules: allRules.length,
+      packsCount: packs.length,
+      byLanguage,
+      byIssueKind,
+      bySoftwareQuality,
+      byCleanCodeCategory,
+      catalogSha256: computeRulesChecksumSha256(allRules),
+    };
   }
 
   private static collectMissingRuleFields(rule: RuleDefinition): string[] {
@@ -848,6 +1520,9 @@ export class RuleRegistry {
       ['version', rule.version],
       ['remediation', rule.remediation],
       ['evidenceRequirement', rule.evidenceRequirement],
+      ['issueKind', rule.issueKind],
+      ['cleanCodeAttribute', rule.cleanCodeAttribute],
+      ['cleanCodeCategory', rule.cleanCodeCategory],
     ];
     const missing = stringFields
       .filter(([, value]) => typeof value !== 'string' || value.trim().length === 0)
@@ -857,6 +1532,7 @@ export class RuleRegistry {
       ['languages', rule.languages],
       ['positiveExamples', rule.positiveExamples],
       ['negativeExamples', rule.negativeExamples],
+      ['impacts', rule.impacts],
     ];
     for (const [name, list] of arrayFields) {
       if (!Array.isArray(list) || list.length === 0) {
@@ -867,11 +1543,12 @@ export class RuleRegistry {
   }
 
   public static auditCatalogCompleteness(): RuleCatalogAuditReport {
+    const allRules = RuleRegistry.getAllRules();
     const seen = new Set<string>();
     const duplicateRuleIds: string[] = [];
     const issues: Array<{ ruleId: string; missingFields: string[] }> = [];
 
-    for (const rule of BUILTIN_RULES) {
+    for (const rule of allRules) {
       if (seen.has(rule.ruleId)) {
         duplicateRuleIds.push(rule.ruleId);
       }
@@ -883,16 +1560,13 @@ export class RuleRegistry {
       }
     }
 
-    const catalogSha256 = crypto
-      .createHash('sha256')
-      .update(JSON.stringify(BUILTIN_RULES))
-      .digest('hex');
+    const catalogSha256 = computeRulesChecksumSha256(allRules);
 
     return {
       catalogVersion: RULE_CATALOG_VERSION,
       engineVersion: RULE_ENGINE_VERSION,
-      totalRules: BUILTIN_RULES.length,
-      completeRules: BUILTIN_RULES.length - issues.length,
+      totalRules: allRules.length,
+      completeRules: allRules.length - issues.length,
       incompleteRules: issues.length,
       duplicateRuleIds,
       passed: issues.length === 0 && duplicateRuleIds.length === 0,
@@ -907,7 +1581,7 @@ export class RuleRegistry {
     const ruleOrigin: RuleGovernanceMetadata['ruleOrigin'] =
       rule.packId === 'winhood-taint-core'
         ? 'WINHOOD_TAINT_CALLGRAPH'
-        : rule.packId === 'winhood-iac-core'
+        : rule.packId === 'winhood-iac-core' || rule.packId === 'winhood-pack-iac-cloud-ci'
           ? 'WINHOOD_IAC_RULE'
           : rule.packId === 'winhood-sca-core'
             ? 'WINHOOD_SCA_RULE'
@@ -936,27 +1610,26 @@ export class RuleRegistry {
       ],
       limitations: rule.languages.some((l) => l !== 'TypeScript' && l !== 'JavaScript')
         ? [
-            'Em linguagens fora de TypeScript/JavaScript, o motor embarcado usa parser estrutural por tokens (não compilador completo da linguagem).',
+            'Em linguagens fora de TypeScript/JavaScript, o motor embarcado usa Tree-sitter WASM (quando instalado) ou parser estrutural dedicado.',
           ]
         : ['Sem resolução de tipos cross-package de dependências compiladas em node_modules.'],
     };
   }
 
   public static getCatalogSnapshot() {
+    const allRules = RuleRegistry.getAllRules();
     const packs = RulePackVersionManager.listRulePacks();
-    const checksumSha256 = crypto
-      .createHash('sha256')
-      .update(JSON.stringify(BUILTIN_RULES))
-      .digest('hex');
+    const checksumSha256 = computeRulesChecksumSha256(allRules);
 
     return {
       engineVersion: RULE_ENGINE_VERSION,
       catalogVersion: RULE_CATALOG_VERSION,
       semverPolicy: 'MAJOR breaking rule removals/reclassifications | MINOR new rules | PATCH FP tuning',
-      totalRules: BUILTIN_RULES.length,
+      totalRules: allRules.length,
       catalogSha256: checksumSha256,
+      summary: RuleRegistry.getCatalogSummary(),
       packs,
-      rules: BUILTIN_RULES,
+      rules: allRules,
     };
   }
 }
@@ -981,10 +1654,7 @@ export class RulePackVersionManager {
     const result: RulePackMetadata[] = [];
     for (const [packId, rules] of groups.entries()) {
       const langs = Array.from(new Set(rules.flatMap((r) => r.languages)));
-      const checksumSha256 = crypto
-        .createHash('sha256')
-        .update(JSON.stringify(rules))
-        .digest('hex');
+      const checksumSha256 = computeRulesChecksumSha256(rules);
       result.push({
         packId,
         name: packInfo[packId]?.name || packId,
@@ -994,6 +1664,9 @@ export class RulePackVersionManager {
         checksumSha256,
         languages: langs,
       });
+    }
+    for (const registeredPack of RuleRegistry.getRegisteredModularPacks()) {
+      result.push(registeredPack);
     }
     return result;
   }

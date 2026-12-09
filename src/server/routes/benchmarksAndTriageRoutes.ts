@@ -21,6 +21,8 @@ import type {
   UnifiedExecutionRecord,
   VulnerabilityValidationState,
 } from '../../types/benchmark';
+import type { ForensicDissectionReport } from '../../types/forensic';
+import { ForensicDissector } from '../../engine/ForensicDissector';
 import {
   ALL_BENCHMARK_CATEGORIES,
   DEFAULT_CATEGORY_WEIGHTS,
@@ -78,6 +80,7 @@ import { QualityGateEngine, type QualityGateDefinition } from '../../gate/Qualit
 import { ComplianceMapper } from '../../evidence/ComplianceMapper';
 import { PortfolioEngine } from '../../engine/portfolioEngine';
 import { PdfReportGenerator } from '../../reports/PdfReportGenerator';
+import { RegulatoryBundleExporter } from '../../reports/RegulatoryBundleExporter';
 import { buildOpenApiSpec } from '../../api/openApiSpec';
 import { PrDecorationAdapter, type PrCiProvider } from '../../integrations/ci/PrDecorationAdapter';
 import {
@@ -179,6 +182,97 @@ interface CliIngestPayload {
 function getErrorMessage(err: unknown, fallback: string): string {
   if (err instanceof Error && err.message) return err.message;
   return fallback;
+}
+
+const SAFE_FORENSIC_ID_REGEX = /^[a-zA-Z0-9._:-]{1,128}$/;
+
+function populateMissingForensicReports(
+  ctx: WinHoodServerContext,
+  run: BenchmarkRun,
+  reportsBySoftware: Record<string, ForensicDissectionReport>
+): void {
+  const candidateSoftwareIds = Array.from(
+    new Set([
+      ...Object.keys(reportsBySoftware),
+      ...(run.softwareIds || []),
+      ...run.scoreCards.map((sc) => sc.softwareId),
+    ])
+  ).filter(Boolean);
+
+  for (const swId of candidateSoftwareIds) {
+    if (reportsBySoftware[swId]) continue;
+    const sw = ctx.db.softwares.find((s) => s.id === swId);
+    const swCard = run.scoreCards.find((sc) => sc.softwareId === swId);
+    const swFindings = (run.findings || []).filter((f) => !f.softwareId || f.softwareId === swId);
+    const computed = ForensicDissector.analyze({
+      runId: run.id,
+      softwareId: swId,
+      softwareName: sw?.name || swCard?.softwareName || swId,
+      filesMap: sw?.sourceFilesContent || {},
+      findings: swFindings,
+      scaCorrelations: run.scaCorrelationsBySoftware?.[swId] || [],
+    });
+    reportsBySoftware[swId] = computed;
+    try {
+      ctx.dbManager.saveForensicDissection(ctx.storeFile, computed, run.completedAt || run.startedAt);
+    } catch {
+      // Non-fatal if SQLite store is read-only or run is not yet persisted in benchmark_runs
+    }
+  }
+}
+
+function selectPreferredForensicSoftwareId(
+  run: BenchmarkRun,
+  reportsBySoftware: Record<string, ForensicDissectionReport>,
+  requestedSoftwareId?: string
+): string {
+  if (requestedSoftwareId && reportsBySoftware[requestedSoftwareId]) return requestedSoftwareId;
+  if (run.winnerSoftwareId && reportsBySoftware[run.winnerSoftwareId]) return run.winnerSoftwareId;
+  return Object.keys(reportsBySoftware)[0] || '';
+}
+
+function resolveRunForensicDissection(
+  ctx: WinHoodServerContext,
+  run: BenchmarkRun,
+  requestedSoftwareId?: string
+): {
+  softwareId: string;
+  report: ForensicDissectionReport | null;
+  reportsBySoftware: Record<string, ForensicDissectionReport>;
+  availableSoftwares: Array<{ softwareId: string; softwareName: string; forensicReportSha256: string }>;
+} {
+  const persisted = ctx.dbManager.getForensicDissectionByRunId(
+    ctx.storeFile,
+    run.id,
+    requestedSoftwareId
+  );
+  const reportsBySoftware: Record<string, ForensicDissectionReport> = {
+    ...(run.forensicDissectionsBySoftware || {}),
+    ...persisted.bySoftware,
+  };
+  if (Object.keys(reportsBySoftware).length === 0 && run.forensicDissection?.softwareId) {
+    reportsBySoftware[run.forensicDissection.softwareId] = run.forensicDissection;
+  }
+
+  populateMissingForensicReports(ctx, run, reportsBySoftware);
+
+  const softwareId = selectPreferredForensicSoftwareId(run, reportsBySoftware, requestedSoftwareId);
+  const report = softwareId ? reportsBySoftware[softwareId] || null : null;
+
+  const availableSoftwares = Object.values(reportsBySoftware)
+    .sort((a, b) => a.softwareName.localeCompare(b.softwareName))
+    .map((rep) => ({
+      softwareId: rep.softwareId,
+      softwareName: rep.softwareName,
+      forensicReportSha256: rep.custodyDigest.forensicReportSha256,
+    }));
+
+  return {
+    softwareId,
+    report,
+    reportsBySoftware,
+    availableSoftwares,
+  };
 }
 
 function ensureQuickRunProject(ctx: WinHoodServerContext, projectId: string | undefined, actorName: string): Project {
@@ -571,6 +665,45 @@ function buildHtmlReportDocument(run: BenchmarkRun, reportType: string): string 
         )
         .join('')}
     </div>
+    ${
+      run.scoreCards.some((sc) => (sc.languageCoverageBreakdown?.length || 0) > 0)
+        ? `<div class="card">
+      <h2>Cobertura Real por Linguagem &amp; Profundidade Analítica (3 Níveis)</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>Software</th>
+            <th>Linguagem / Formato</th>
+            <th>Nível</th>
+            <th>Arquivos</th>
+            <th>LOC</th>
+            <th>Profundidade Real</th>
+            <th>Motor</th>
+            <th>Limitações Transparentes</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${run.scoreCards
+            .flatMap((sc) =>
+              (sc.languageCoverageBreakdown || []).map(
+                (entry) => `<tr>
+            <td>${escapeHtml(sc.softwareName)}</td>
+            <td><strong>${escapeHtml(entry.language)}</strong></td>
+            <td>Tier ${escapeHtml(entry.tier)}</td>
+            <td>${Number(entry.filesCount)}</td>
+            <td>${Number(entry.loc)}</td>
+            <td><span class="badge">${escapeHtml(entry.analyticalDepth)}</span></td>
+            <td><code>${escapeHtml(entry.parserEngine)}</code></td>
+            <td>${escapeHtml((entry.limitations || []).join(' ') || 'Nenhuma limitação adicional.')}</td>
+          </tr>`
+              )
+            )
+            .join('')}
+        </tbody>
+      </table>
+    </div>`
+        : ''
+    }
     <div class="card">
       <h2>Motivos de Avaliação e Evidências no Código-Fonte (12 Categorias — MQR)</h2>
       ${run.scoreCards
@@ -729,7 +862,17 @@ function formatScoreCardMarkdownSummary(sc: SoftwareScoreCard): string {
     formatScoreCardRatingsLine(sc, qgStatus) +
     `- Segurança: ${sc.groupedScores.securityScore.toFixed(2)} | Qualidade: ${sc.groupedScores.qualityScore.toFixed(2)} | Arquitetura: ${sc.groupedScores.architectureScore.toFixed(2)} | Desempenho: ${perfDisplay}\n` +
     `- Travas Matemáticas (Penalty Caps) Acionadas: ${sc.penaltyCapsTriggered.length}\n` +
-    capsList
+    capsList +
+    ((sc.languageCoverageBreakdown?.length || 0) > 0
+      ? `- **Cobertura por Linguagem (Profundidade Real):**\n` +
+        sc
+          .languageCoverageBreakdown!.map(
+            (lc) =>
+              `  - **${lc.language}** (Tier ${lc.tier}): ${lc.filesCount} arquivo(s), ${lc.loc} LOC, profundidade \`${lc.analyticalDepth}\` via \`${lc.parserEngine}\`${lc.limitations.length > 0 ? ` — Limitações: ${lc.limitations.join(' ')}` : ''}`
+          )
+          .join('\n') +
+        '\n'
+      : '')
   );
 }
 
@@ -917,6 +1060,7 @@ function buildForensicJsonReportPayload(
       qualityGate: sc.qualityGate,
       metricsSummary: sc.metricsSummary,
       penaltyCapsTriggered: sc.penaltyCapsTriggered,
+      languageCoverageBreakdown: sc.languageCoverageBreakdown || [],
       categoryScores: sc.categoryScores,
       categoryDetails: sc.categoryDetails,
     })),
@@ -2433,6 +2577,57 @@ export function registerBenchmarksAndTriageRoutes(
     return res.send(JSON.stringify(forensicPayload, null, 2));
   });
 
+  app.get('/api/runs/:runId/regulatory-bundle.zip', (req, res) => {
+    if (!requireWritePermission(res, req, 'reports:export')) return;
+    const run = db.runs.find((r) => r.id === req.params.runId) || db.runs[0];
+    if (!run) {
+      return res.status(404).json({
+        error: 'Execução não encontrada para exportação do Dossiê Regulatório (.zip).',
+      });
+    }
+    const runSoftwares = db.softwares.filter((s) => run.softwareIds.includes(s.id));
+    const storedForensic = dbManager.getForensicDissectionByRunId(storeFile, run.id);
+    const triageDecisions = dbManager.listTriageDecisionsForProject(
+      storeFile,
+      run.projectId
+    );
+    const hotspotReviews = dbManager.listSecurityHotspotReviewsForProject(
+      storeFile,
+      run.projectId
+    );
+
+    const bundle = RegulatoryBundleExporter.exportBundle({
+      run,
+      softwares: runSoftwares,
+      forensicDissection: storedForensic.primary || run.forensicDissection || null,
+      forensicDissectionsBySoftware:
+        Object.keys(storedForensic.bySoftware).length > 0
+          ? storedForensic.bySoftware
+          : run.forensicDissectionsBySoftware,
+      triageDecisions,
+      hotspotReviews,
+    });
+
+    appendAuditLog(
+      db,
+      'REGULATORY_BUNDLE_EXPORTED',
+      'REPORT',
+      run.id,
+      `Dossiê Regulatório Assinado (.ZIP) exportado (${bundle.manifest.files.length} artefatos, rootSha256=${bundle.manifest.bundleRootSha256.slice(0, 16)}).`
+    );
+    saveDatabase(db);
+
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-WinHood-Bundle-Root-SHA256', bundle.manifest.bundleRootSha256);
+    res.setHeader('X-WinHood-Bundle-HMAC-SHA256', bundle.manifest.hmacSha256);
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="${bundle.fileName}"`
+    );
+    return res.end(bundle.zipBuffer);
+  });
+
   app.get('/api/tools-integrations', (_req, res) => {
     const cacheStats = toolCacheManager.getCacheStats();
     db.toolsDb.optimization_report = ToolResourceMonitor.buildOptimizationReport(
@@ -2937,6 +3132,42 @@ export function registerBenchmarksAndTriageRoutes(
       signature: sbom.signature || null,
       signatureVerification: sbomVerification,
       scaCorrelations: correlations || [],
+    });
+  });
+
+  app.get('/api/runs/:runId/forensic-dissection', (req, res) => {
+    const rawRunId = String(req.params.runId || '').trim();
+    if (!rawRunId || !SAFE_FORENSIC_ID_REGEX.test(rawRunId)) {
+      return res.status(400).json({ error: 'Parâmetro runId inválido.' });
+    }
+    const run =
+      rawRunId === 'latest'
+        ? db.runs[0]
+        : db.runs.find((r) => r.id === rawRunId);
+    if (!run) {
+      return res.status(404).json({ error: `Execução de benchmark "${rawRunId}" não encontrada.` });
+    }
+
+    const requestedSoftwareId =
+      typeof req.query.softwareId === 'string' && SAFE_FORENSIC_ID_REGEX.test(req.query.softwareId)
+        ? req.query.softwareId
+        : undefined;
+
+    const resolved = resolveRunForensicDissection(ctx, run, requestedSoftwareId);
+    if (!resolved.report) {
+      return res.status(404).json({
+        error: 'Dissecação forense indisponível para a execução informada.',
+      });
+    }
+
+    return res.json({
+      runId: run.id,
+      projectId: run.projectId,
+      projectName: run.projectName,
+      softwareId: resolved.softwareId,
+      availableSoftwares: resolved.availableSoftwares,
+      summary: ForensicDissector.summarize(resolved.report),
+      report: resolved.report,
     });
   });
 

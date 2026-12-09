@@ -128,6 +128,13 @@ interface PortfolioSummary {
 }
 
 type ComplianceFrameworkKey =
+  | 'OWASP_TOP_10_2025'
+  | 'OWASP_LLM_2025_2026'
+  | 'OWASP_MOBILE_2024'
+  | 'OWASP_ASVS_5'
+  | 'CWE_TOP_25_2024'
+  | 'NIST_SSDF'
+  | 'DISA_STIG_V6'
   | 'OWASP_TOP_10_2021'
   | 'CWE_TOP_25'
   | 'PCI_DSS_V4'
@@ -210,8 +217,15 @@ interface SecretsCatalogResponse {
 type GovernanceSubTab = 'gates' | 'portfolio' | 'compliance' | 'catalog';
 
 const FRAMEWORK_LABELS: Record<ComplianceFrameworkKey, string> = {
-  OWASP_TOP_10_2021: 'OWASP Top 10 (2021)',
-  CWE_TOP_25: 'CWE Top 25',
+  OWASP_TOP_10_2025: 'OWASP Top 10 (2025)',
+  OWASP_LLM_2025_2026: 'OWASP LLM Top 10 (2025/2026)',
+  OWASP_MOBILE_2024: 'OWASP Mobile Top 10 (2024)',
+  OWASP_ASVS_5: 'OWASP ASVS 5.0 (L1/L2/L3)',
+  CWE_TOP_25_2024: 'CWE Top 25 (2024)',
+  NIST_SSDF: 'NIST SSDF (SP 800-218)',
+  DISA_STIG_V6: 'DISA AppSec STIG V6',
+  OWASP_TOP_10_2021: 'OWASP Top 10 (2021 Legado)',
+  CWE_TOP_25: 'CWE Top 25 (Legado)',
   PCI_DSS_V4: 'PCI DSS v4.0 (Rastreabilidade)',
   ISO_27001_2022: 'ISO/IEC 27001:2022 (Rastreabilidade)',
 };

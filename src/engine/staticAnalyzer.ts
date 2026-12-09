@@ -4,6 +4,7 @@ import type {
   CleanCodeAttribute,
   CodeExecutionFlowStep,
   FileInventoryItem,
+  LanguageCoverageEntry,
   MetricProvenanceRecord,
   MqrCategoryImpact,
   MultiLayerCoverageBreakdown,
@@ -17,6 +18,8 @@ import type {
   VeracityCheckResult,
 } from '../types/benchmark';
 import { ParserRegistry } from '../analyzers/ParserRegistry';
+import type { AstIssueCandidate, AstParseResult, CleanCodeAttributeCategory } from '../analyzers/types';
+import { evaluateModularRulePacksOnFiles } from '../analyzers/rulepacks';
 import { TaintAnalyzer } from '../analyzers/TaintAnalyzer';
 import { SbomGenerator } from '../analyzers/sca/SbomGenerator';
 import { ScaCorrelator } from '../analyzers/sca/ScaCorrelator';
@@ -31,15 +34,54 @@ import {
 const LANGUAGE_BY_EXT: Record<string, string> = {
   '.ts': 'TypeScript',
   '.tsx': 'TypeScript',
+  '.mts': 'TypeScript',
+  '.cts': 'TypeScript',
   '.js': 'JavaScript',
   '.jsx': 'JavaScript',
+  '.mjs': 'JavaScript',
+  '.cjs': 'JavaScript',
   '.py': 'Python',
-  '.sql': 'SQL',
-  '.json': 'JSON',
-  '.cs': 'C#',
+  '.pyi': 'Python',
   '.java': 'Java',
+  '.cs': 'C#',
   '.go': 'Go',
   '.rs': 'Rust',
+  '.php': 'PHP',
+  '.phtml': 'PHP',
+  '.c': 'C',
+  '.h': 'C',
+  '.cpp': 'C++',
+  '.cc': 'C++',
+  '.cxx': 'C++',
+  '.hpp': 'C++',
+  '.hh': 'C++',
+  '.hxx': 'C++',
+  '.kt': 'Kotlin',
+  '.kts': 'Kotlin',
+  '.rb': 'Ruby',
+  '.rake': 'Ruby',
+  '.swift': 'Swift',
+  '.dart': 'Dart',
+  '.sql': 'SQL',
+  '.psql': 'SQL',
+  '.plsql': 'SQL',
+  '.sh': 'Shell',
+  '.bash': 'Shell',
+  '.zsh': 'Shell',
+  '.ps1': 'PowerShell',
+  '.psm1': 'PowerShell',
+  '.psd1': 'PowerShell',
+  '.html': 'HTML',
+  '.htm': 'HTML',
+  '.css': 'CSS',
+  '.scss': 'CSS',
+  '.sass': 'CSS',
+  '.less': 'CSS',
+  '.tf': 'Terraform',
+  '.tfvars': 'Terraform',
+  '.hcl': 'Terraform',
+  '.dockerfile': 'Dockerfile',
+  '.json': 'JSON',
   '.md': 'Markdown',
   '.yml': 'YAML',
   '.yaml': 'YAML',
@@ -48,16 +90,153 @@ const LANGUAGE_BY_EXT: Record<string, string> = {
 const ELIGIBLE_EXTENSIONS = new Set([
   '.ts',
   '.tsx',
+  '.mts',
+  '.cts',
   '.js',
   '.jsx',
+  '.mjs',
+  '.cjs',
   '.py',
-  '.sql',
-  '.json',
-  '.cs',
+  '.pyi',
   '.java',
+  '.cs',
   '.go',
   '.rs',
+  '.php',
+  '.phtml',
+  '.c',
+  '.h',
+  '.cpp',
+  '.cc',
+  '.cxx',
+  '.hpp',
+  '.hh',
+  '.hxx',
+  '.kt',
+  '.kts',
+  '.rb',
+  '.rake',
+  '.swift',
+  '.dart',
+  '.sql',
+  '.psql',
+  '.plsql',
+  '.sh',
+  '.bash',
+  '.zsh',
+  '.ps1',
+  '.psm1',
+  '.psd1',
+  '.html',
+  '.htm',
+  '.css',
+  '.scss',
+  '.sass',
+  '.less',
+  '.tf',
+  '.tfvars',
+  '.hcl',
+  '.dockerfile',
+  '.json',
 ]);
+
+function isEligibleSourceOrIacFile(filePath: string, content = ''): boolean {
+  const ext = path.extname(filePath).toLowerCase();
+  if (ELIGIBLE_EXTENSIONS.has(ext)) return true;
+  const detected = ParserRegistry.detectFormat(filePath, content);
+  return (
+    detected === 'Dockerfile' ||
+    detected === 'GitLabCI' ||
+    detected === 'GitHubActions' ||
+    detected === 'Kubernetes' ||
+    detected === 'Helm' ||
+    detected === 'Ansible' ||
+    detected === 'CloudFormation'
+  );
+}
+
+const DEPTH_RANK: Record<LanguageCoverageEntry['analyticalDepth'], number> = {
+  FULL_AST: 5,
+  TREE_SITTER_AST: 4,
+  STRUCTURAL_AST: 3,
+  IAC_STRUCTURAL: 2,
+  PARTIAL_RECOVERY: 1,
+  UNSUPPORTED: 0,
+};
+
+export function buildLanguageCoverageBreakdown(
+  parseResults: AstParseResult[]
+): LanguageCoverageEntry[] {
+  const capabilityMap = new Map(
+    ParserRegistry.getLanguageAnalyticalCapabilities().map((cap) => [cap.language, cap])
+  );
+  const grouped = new Map<
+    string,
+    {
+      entry: LanguageCoverageEntry;
+      limitationsSet: Set<string>;
+    }
+  >();
+
+  for (const res of parseResults) {
+    const langKey =
+      res.language !== 'Other'
+        ? res.language
+        : res.detectedFormat && res.detectedFormat !== 'Other'
+          ? res.detectedFormat
+          : 'Other';
+    const cap = capabilityMap.get(langKey as Parameters<typeof capabilityMap.get>[0]);
+    const depth = res.analyticalDepth || 'UNSUPPORTED';
+    const tier: 'A' | 'B' | 'C' = cap?.tier || 'C';
+    const codeLines = res.codeLines ?? res.loc;
+    const commentLines = res.commentLines ?? 0;
+
+    let bucket = grouped.get(langKey);
+    if (!bucket) {
+      bucket = {
+        entry: {
+          language: langKey,
+          tier,
+          filesCount: 0,
+          loc: 0,
+          codeLines: 0,
+          commentLines: 0,
+          analyticalDepth: depth,
+          parserKind: res.parserKind,
+          parserEngine: res.parserEngine,
+          limitations: [],
+        },
+        limitationsSet: new Set<string>(),
+      };
+      grouped.set(langKey, bucket);
+    }
+
+    bucket.entry.filesCount += 1;
+    bucket.entry.loc += res.loc;
+    bucket.entry.codeLines += codeLines;
+    bucket.entry.commentLines += commentLines;
+    if (DEPTH_RANK[depth] > DEPTH_RANK[bucket.entry.analyticalDepth]) {
+      bucket.entry.analyticalDepth = depth;
+      bucket.entry.parserKind = res.parserKind;
+      bucket.entry.parserEngine = res.parserEngine;
+    }
+    for (const lim of res.limitations || []) {
+      bucket.limitationsSet.add(lim);
+    }
+    if (bucket.limitationsSet.size === 0 && cap) {
+      for (const lim of cap.limitations) {
+        bucket.limitationsSet.add(lim);
+      }
+    }
+  }
+
+  return Array.from(grouped.values())
+    .map(({ entry, limitationsSet }) => ({
+      ...entry,
+      limitations: Array.from(limitationsSet),
+    }))
+    .sort((a, b) => b.loc - a.loc || a.language.localeCompare(b.language));
+}
 
 export interface SourceUploadSecurityValidation {
   valid: boolean;
@@ -309,13 +488,17 @@ export function buildTechnicalInventory(
     }
 
     const ext = path.extname(relPath).toLowerCase();
-    const language = LANGUAGE_BY_EXT[ext] || 'Other';
+    const detectedFormat = ParserRegistry.detectFormat(relPath, content);
+    const language =
+      detectedFormat !== 'Other'
+        ? detectedFormat
+        : LANGUAGE_BY_EXT[ext] || 'Other';
     const sizeBytes = Buffer.byteLength(content, 'utf8');
     const lines = content
       .split(/\r?\n/)
       .filter((line) => line.trim().length > 0).length;
     const sha256 = computeSha256(content);
-    const eligibleForAnalysis = ELIGIBLE_EXTENSIONS.has(ext);
+    const eligibleForAnalysis = isEligibleSourceOrIacFile(relPath, content);
 
     if (!eligibleForAnalysis) {
       if (IGNORED_INVENTORY_EXTENSIONS.has(ext)) ignoredFilesCount += 1;
@@ -401,6 +584,9 @@ export interface StaticAnalysisBundleResult {
   scaCorrelations?: ScaVulnerabilityCorrelation[];
   coverageReportSummary?: ParsedCoverageReportSummary;
   metricProvenance?: Record<string, MetricProvenanceRecord>;
+  languageCoverageBreakdown?: LanguageCoverageEntry[];
+  astResults?: AstParseResult[];
+  taintFindings?: AstIssueCandidate[];
 }
 
 function extractLineContext(lines: string[], zeroBasedIdx: number): {
@@ -442,6 +628,199 @@ export interface StaticAnalysisInputParams {
   ingestionState?: string;
   isolatedStoragePath?: string;
   deterministicTimestamp?: string;
+}
+
+const MODULAR_CATEGORY_TO_LEGACY_CLEAN_CODE: Record<CleanCodeAttributeCategory, CleanCodeAttribute> = {
+  CONSISTENCY: 'CONSISTENT',
+  INTENTIONALITY: 'INTENTIONAL',
+  ADAPTABILITY: 'ADAPTABLE',
+  RESPONSIBILITY: 'RESPONSIBLE',
+};
+
+const MODULAR_QUALITY_TO_BENCHMARK: Record<'SECURITY' | 'RELIABILITY' | 'MAINTAINABILITY', MqrCategoryImpact['benchmarkCategory']> = {
+  SECURITY: 'security',
+  RELIABILITY: 'reliability',
+  MAINTAINABILITY: 'code_quality',
+};
+
+const MODULAR_SEVERITY_DEDUCTION: Record<string, number> = {
+  BLOCKER: 1.5,
+  CRITICAL: 1.25,
+  HIGH: 0.9,
+  MEDIUM: 0.45,
+  LOW: 0.2,
+  INFO: 0.05,
+};
+
+function resolveModularToolMeta(category: NormalizedFinding['category']): { toolId: string; toolName: string } {
+  if (category === 'SECRETS') {
+    return { toolId: 'gitleaks-secrets', toolName: 'WinHood Native Secret Scanner (Modular RulePack)' };
+  }
+  if (category === 'CODE_QUALITY') {
+    return { toolId: 'mqr-bridge-quality', toolName: 'WinHood Native Quality & Complexity Analyzer (Modular RulePack)' };
+  }
+  if (category === 'DATABASE') {
+    return { toolId: 'sqlfluff-db', toolName: 'WinHood Native SQL & Schema Auditor (Modular RulePack)' };
+  }
+  return { toolId: 'opengrep-sast', toolName: 'WinHood Native SAST (Modular RulePack)' };
+}
+
+function buildModularMqrImpacts(cand: AstIssueCandidate): MqrCategoryImpact[] {
+  const impacts = cand.impacts && cand.impacts.length > 0
+    ? cand.impacts
+    : [{ softwareQuality: cand.category === 'CODE_QUALITY' ? ('MAINTAINABILITY' as const) : ('SECURITY' as const), severity: cand.severity === 'CRITICAL' ? ('HIGH' as const) : cand.severity }];
+  return impacts.map((imp) => {
+    const benchmarkCategory = MODULAR_QUALITY_TO_BENCHMARK[imp.softwareQuality];
+    return {
+      softwareQuality: imp.softwareQuality,
+      qualityAttribute: imp.softwareQuality,
+      benchmarkCategory,
+      category: benchmarkCategory,
+      severity: imp.severity,
+      scoreDeduction: MODULAR_SEVERITY_DEDUCTION[imp.severity] ?? 0.3,
+      rationale: `${cand.ruleId} (${cand.cwe || 'MQR'}) impacta ${imp.softwareQuality} com severidade ${imp.severity}.`,
+    };
+  });
+}
+
+interface ModularCounterDelta {
+  bugs: number;
+  codeSmells: number;
+  criticalVulns: number;
+  highVulns: number;
+  mediumVulns: number;
+  lowVulns: number;
+  secretsExposed: number;
+}
+
+function incrementModularCounter(delta: ModularCounterDelta, cand: AstIssueCandidate): void {
+  if (cand.issueKind === 'SECURITY_HOTSPOT') return;
+  if (cand.category === 'SECRETS') {
+    delta.secretsExposed += 1;
+    delta.criticalVulns += 1;
+    return;
+  }
+  if (cand.category === 'CODE_QUALITY') {
+    const isReliability = cand.impacts?.some((i) => i.softwareQuality === 'RELIABILITY');
+    if (isReliability) {
+      delta.bugs += 1;
+    } else {
+      delta.codeSmells += 1;
+    }
+    return;
+  }
+  if (cand.severity === 'BLOCKER' || cand.severity === 'CRITICAL') {
+    delta.criticalVulns += 1;
+  } else if (cand.severity === 'HIGH') {
+    delta.highVulns += 1;
+  } else if (cand.severity === 'MEDIUM') {
+    delta.mediumVulns += 1;
+  } else {
+    delta.lowVulns += 1;
+  }
+}
+
+function appendModularRulePackFindings(params: {
+  entries: Array<[string, string]>;
+  parsedAstMap: Map<string, AstParseResult>;
+  existingFindings: NormalizedFinding[];
+  runId: string;
+  softwareId: string;
+  softwareName: string;
+  softwareVersion: string;
+  pushFinding: (f: Omit<NormalizedFinding, 'id' | 'evidenceSha256' | 'collectedAt'>) => void;
+}): ModularCounterDelta {
+  const delta: ModularCounterDelta = {
+    bugs: 0,
+    codeSmells: 0,
+    criticalVulns: 0,
+    highVulns: 0,
+    mediumVulns: 0,
+    lowVulns: 0,
+    secretsExposed: 0,
+  };
+  const fileList = params.entries.map(([filePath, content]) => ({ filePath, content }));
+  const candidates = evaluateModularRulePacksOnFiles(fileList, Array.from(params.parsedAstMap.values()));
+  if (candidates.length === 0) return delta;
+
+  const canonicalCweFamily = (cwe?: string): string => {
+    if (!cwe) return '';
+    if (cwe === 'CWE-95' || cwe === 'CWE-78' || cwe === 'CWE-77') return 'CWE-94';
+    return cwe;
+  };
+  const seenExact = new Set<string>(
+    params.existingFindings.map((f) => `${f.filePath}|${f.lineNumber}|${f.originalRuleId}`)
+  );
+  const seenCweLine = new Set<string>(
+    params.existingFindings
+      .filter((f) => f.cwe)
+      .map((f) => `${f.filePath}|${f.lineNumber}|${canonicalCweFamily(f.cwe)}`)
+  );
+  const contentByPath = new Map<string, string[]>(
+    params.entries.map(([fp, content]) => [fp, content.split(/\r?\n/)])
+  );
+
+  for (const cand of candidates) {
+    const exactKey = `${cand.filePath}|${cand.lineNumber}|${cand.ruleId}`;
+    const cweFamily = canonicalCweFamily(cand.cwe);
+    const cweKey = cweFamily ? `${cand.filePath}|${cand.lineNumber}|${cweFamily}` : '';
+    if (seenExact.has(exactKey) || (cweKey && seenCweLine.has(cweKey))) {
+      continue;
+    }
+    seenExact.add(exactKey);
+    if (cweKey) seenCweLine.add(cweKey);
+
+    const fileLines = contentByPath.get(cand.filePath) || [cand.snippet];
+    const lineCtx = extractLineContext(fileLines, Math.max(0, cand.lineNumber - 1));
+    const toolMeta = resolveModularToolMeta(cand.category);
+    const mqrImpacts = buildModularMqrImpacts(cand);
+    const cleanCodeAttribute = cand.cleanCodeCategory
+      ? MODULAR_CATEGORY_TO_LEGACY_CLEAN_CODE[cand.cleanCodeCategory]
+      : 'RESPONSIBLE';
+    const evaluationImpactSummary = mqrImpacts
+      .map((i) => `${i.softwareQuality}: -${i.scoreDeduction.toFixed(2)} pts (${i.severity})`)
+      .join(' | ');
+
+    params.pushFinding({
+      runId: params.runId,
+      softwareId: params.softwareId,
+      softwareName: params.softwareName,
+      softwareVersion: params.softwareVersion,
+      toolId: toolMeta.toolId,
+      toolName: toolMeta.toolName,
+      toolVersion: '5.0.0-m3',
+      detectionMethod: cand.detectionMethod,
+      category: cand.category,
+      originalRuleId: cand.ruleId,
+      title: cand.title,
+      description: cand.description,
+      severity: cand.severity,
+      confidence: cand.confidence,
+      cleanCodeAttribute,
+      mqrImpacts,
+      isNewCode: true,
+      filePath: cand.filePath,
+      lineNumber: cand.lineNumber,
+      endLineNumber: cand.endLineNumber,
+      columnStart: cand.columnStart ?? lineCtx.columnStart,
+      columnEnd: cand.columnEnd ?? lineCtx.columnEnd,
+      component: path.basename(cand.filePath),
+      snippet: cand.snippet,
+      contextBefore: lineCtx.contextBefore,
+      contextAfter: lineCtx.contextAfter,
+      whyItIsAnIssue: `${cand.description} Regra auditável ${cand.ruleId}${cand.cwe ? ` (${cand.cwe})` : ''} aplicada em ${cand.filePath}:${cand.lineNumber}.`,
+      evaluationImpactSummary,
+      executionFlows: cand.executionFlows || [],
+      remediationEffortMinutes: Math.max(5, cand.effortMinutes),
+      cwe: cand.cwe,
+      remediation: cand.remediation,
+      issueKind: cand.issueKind || 'ISSUE',
+      hotspotReviewStatus: cand.issueKind === 'SECURITY_HOTSPOT' ? 'TO_REVIEW' : undefined,
+      validationStatus: 'VALIDATED',
+    });
+    incrementModularCounter(delta, cand);
+  }
+  return delta;
 }
 
 export function executeRealStaticAnalysisOnSource(
@@ -488,8 +867,8 @@ export function executeRealStaticAnalysisOnSource(
   const entries = Object.entries(safeFilesMap).sort(([a], [b]) => a.localeCompare(b));
   const inventorySnapshot = buildTechnicalInventory(safeFilesMap, isolatedStoragePath);
 
-  const eligibleEntries = entries.filter(([filePath]) =>
-    ELIGIBLE_EXTENSIONS.has(path.extname(filePath).toLowerCase())
+  const eligibleEntries = entries.filter(([filePath, content]) =>
+    isEligibleSourceOrIacFile(filePath, content)
   );
 
   let bugs = 0;
@@ -1709,11 +2088,34 @@ export function executeRealStaticAnalysisOnSource(
   const duplicatedLinesPercent =
     totalCodeLines > 0 ? Math.round((duplicatedLines / totalCodeLines) * 1000) / 10 : 0;
 
+  const modularDelta = appendModularRulePackFindings({
+    entries: eligibleEntries,
+    parsedAstMap,
+    existingFindings: findings,
+    runId,
+    softwareId,
+    softwareName,
+    softwareVersion,
+    pushFinding,
+  });
+  bugs += modularDelta.bugs;
+  codeSmells += modularDelta.codeSmells;
+  criticalVulns += modularDelta.criticalVulns;
+  highVulns += modularDelta.highVulns;
+  mediumVulns += modularDelta.mediumVulns;
+  lowVulns += modularDelta.lowVulns;
+  secretsExposed += modularDelta.secretsExposed;
+
   const totalVulnerabilities = criticalVulns + highVulns + mediumVulns + lowVulns;
   const parseErrorsCount = inventorySnapshot.errorFilesCount;
-  const babelAstFiles = Array.from(parsedAstMap.values()).filter((p) => p.parserKind === 'BABEL_AST').length;
-  const structuralParserFiles = Array.from(parsedAstMap.values()).filter((p) => p.parserKind === 'STRUCTURAL_PARSER').length;
-  const successfullyParsedFiles = babelAstFiles + structuralParserFiles;
+  const parsedValues = Array.from(parsedAstMap.values());
+  const languageCoverageBreakdown = buildLanguageCoverageBreakdown(parsedValues);
+  const babelAstFiles = parsedValues.filter((p) => p.parserKind === 'BABEL_AST').length;
+  const treeSitterFiles = parsedValues.filter((p) => p.parserKind === 'TREE_SITTER_WASM').length;
+  const structuralParserFiles = parsedValues.filter((p) => p.parserKind === 'STRUCTURAL_PARSER').length;
+  const iacParserFiles = parsedValues.filter((p) => p.parserKind === 'IAC_PARSER').length;
+  const successfullyParsedFiles =
+    babelAstFiles + treeSitterFiles + structuralParserFiles + iacParserFiles;
   const totalNonIgnoredDiscovered = Math.max(
     0,
     inventorySnapshot.discoveredFilesCount - inventorySnapshot.ignoredFilesCount - inventorySnapshot.excludedFilesCount
@@ -2108,17 +2510,22 @@ export function executeRealStaticAnalysisOnSource(
       state: eligibleEntries.length > 0 ? 'STATIC_DERIVED' : 'NOT_MEASURED',
       numerator: successfullyParsedFiles,
       denominator: eligibleEntries.length,
-      detail: `Babel AST real: ${babelAstFiles} arquivo(s) TS/JS | Parser estrutural: ${structuralParserFiles} arquivo(s) | Erros de parse: ${parseErrorsCount}.`,
+      detail: `Babel AST real: ${babelAstFiles} arquivo(s) TS/JS | Tree-sitter WASM: ${treeSitterFiles} | Parser estrutural: ${structuralParserFiles} | IaC/Config: ${iacParserFiles} | Erros de parse: ${parseErrorsCount}.`,
     },
     language: {
       label: 'Cobertura por Linguagem',
       percent: Object.keys(inventorySnapshot.languageBreakdown).length > 0 ? coveragePercent : null,
       state: eligibleEntries.length > 0 ? 'STATIC_DERIVED' : 'NOT_MEASURED',
-      numerator: Object.keys(inventorySnapshot.languageBreakdown).length,
-      denominator: Object.keys(inventorySnapshot.languageBreakdown).length || null,
-      detail: Object.entries(inventorySnapshot.languageBreakdown)
-        .map(([lang, loc]) => `${lang}: ${loc} LOC`)
-        .join(' | ') || 'Nenhuma linguagem identificada.',
+      numerator: languageCoverageBreakdown.length || Object.keys(inventorySnapshot.languageBreakdown).length,
+      denominator: languageCoverageBreakdown.length || Object.keys(inventorySnapshot.languageBreakdown).length || null,
+      detail:
+        languageCoverageBreakdown.length > 0
+          ? languageCoverageBreakdown
+              .map((lc) => `${lc.language} (Tier ${lc.tier}): ${lc.loc} LOC [${lc.analyticalDepth}]`)
+              .join(' | ')
+          : Object.entries(inventorySnapshot.languageBreakdown)
+              .map(([lang, loc]) => `${lang}: ${loc} LOC`)
+              .join(' | ') || 'Nenhuma linguagem identificada.',
     },
     test: {
       label: 'Cobertura de Testes (Relatório Real LCOV/JaCoCo/Cobertura/Istanbul)',
@@ -2326,5 +2733,8 @@ export function executeRealStaticAnalysisOnSource(
     scaCorrelations,
     coverageReportSummary,
     metricProvenance,
+    languageCoverageBreakdown,
+    astResults: Array.from(parsedAstMap.values()),
+    taintFindings: realTaintIssues,
   };
 }

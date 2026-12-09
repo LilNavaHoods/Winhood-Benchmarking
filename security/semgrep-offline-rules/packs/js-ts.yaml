@@ -1,0 +1,377 @@
+rules:
+  - id: winhood.jsts.security.sqli-template-query
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: "Possivel SQL Injection via interpolacao de template literal em query SQL (CWE-89)."
+    metadata:
+      cwe: "CWE-89"
+      owasp: "A03:2021 - Injection"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern-either:
+      - pattern: $DB.query(`... ${$INPUT} ...`, ...)
+      - pattern: $DB.execute(`... ${$INPUT} ...`, ...)
+
+  - id: winhood.jsts.security.sqli-string-concat
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: "Possivel SQL Injection via concatenacao de strings em consulta de banco (CWE-89)."
+    metadata:
+      cwe: "CWE-89"
+      owasp: "A03:2021 - Injection"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern-either:
+      - pattern: $DB.query("..." + $INPUT + ...)
+      - pattern: $DB.raw("..." + $INPUT)
+
+  - id: winhood.jsts.security.nosqli-where-operator
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: "Uso de operador MongoDB $where com entrada dinamica habilita NoSQL Injection (CWE-943)."
+    metadata:
+      cwe: "CWE-943"
+      owasp: "A03:2021 - Injection"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern-either:
+      - pattern: '$COLL.find({ $where: $EXPR })'
+      - pattern: '$COLL.findOne({ $where: $EXPR })'
+
+  - id: winhood.jsts.security.nosqli-req-body-query
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: "Passagem direta de req.body/req.query como filtro NoSQL sem validacao de schema (CWE-943)."
+    metadata:
+      cwe: "CWE-943"
+      owasp: "A03:2021 - Injection"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: SECURITY_HOTSPOT
+      confidence: MEDIUM
+    pattern-either:
+      - pattern: $COLL.find(req.body)
+      - pattern: $COLL.findOne(req.query)
+
+  - id: winhood.jsts.security.spawn-shell-true
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: "Invocacao de spawn/spawnSync com shell: true facilita OS Command Injection (CWE-78)."
+    metadata:
+      cwe: "CWE-78"
+      owasp: "A03:2021 - Injection"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern-either:
+      - pattern: 'spawn($CMD, $ARGS, { ..., shell: true, ... })'
+      - pattern: 'spawnSync($CMD, $ARGS, { ..., shell: true, ... })'
+
+  - id: winhood.jsts.security.react-dangerously-set-inner-html
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: "Uso de dangerouslySetInnerHTML requer sanitizacao estrita para prevenir XSS (CWE-79)."
+    metadata:
+      cwe: "CWE-79"
+      owasp: "A03:2021 - Injection"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: SECURITY_HOTSPOT
+      confidence: HIGH
+    pattern: 'dangerouslySetInnerHTML={{ __html: $VAL }}'
+
+  - id: winhood.jsts.security.document-write-xss
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: "document.write() com conteudo dinamico cria vetor direto de DOM XSS (CWE-79)."
+    metadata:
+      cwe: "CWE-79"
+      owasp: "A03:2021 - Injection"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern-either:
+      - pattern: document.write($VAL)
+      - pattern: document.writeln($VAL)
+
+  - id: winhood.jsts.security.outerhtml-sink
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: "Atribuicao direta a outerHTML/insertAdjacentHTML sem sanitizacao pode introduzir XSS (CWE-79)."
+    metadata:
+      cwe: "CWE-79"
+      owasp: "A03:2021 - Injection"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern-either:
+      - pattern: $EL.outerHTML = $VAL
+      - pattern: $EL.insertAdjacentHTML($POS, $VAL)
+
+  - id: winhood.jsts.security.prototype-pollution-proto
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: "Manipulacao direta de __proto__ ou constructor.prototype permite Prototype Pollution (CWE-1321)."
+    metadata:
+      cwe: "CWE-1321"
+      owasp: "A08:2021 - Software and Data Integrity Failures"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern-either:
+      - pattern: $OBJ["__proto__"] = $VAL
+      - pattern: $OBJ.__proto__ = $VAL
+      - pattern: $OBJ.constructor.prototype[$KEY] = $VAL
+
+  - id: winhood.jsts.security.prototype-pollution-assign
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: "Object.assign() recebendo req.body diretamente pode sobrescrever propriedades sensiveis (CWE-1321)."
+    metadata:
+      cwe: "CWE-1321"
+      owasp: "A08:2021 - Software and Data Integrity Failures"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: SECURITY_HOTSPOT
+      confidence: MEDIUM
+    pattern-either:
+      - pattern: Object.assign($TARGET, req.body)
+      - pattern: Object.assign($TARGET, req.query)
+
+  - id: winhood.jsts.security.path-traversal-fs-read
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: "Leitura de arquivo usando entrada de requisicao sem normalizacao e validacao de prefixo (CWE-22)."
+    metadata:
+      cwe: "CWE-22"
+      owasp: "A01:2021 - Broken Access Control"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern-either:
+      - pattern: fs.readFileSync(path.join($BASE, req.params.$KEY), ...)
+      - pattern: fs.readFileSync(path.join($BASE, req.query.$KEY), ...)
+      - pattern: fs.readFile(path.join($BASE, req.params.$KEY), ...)
+
+  - id: winhood.jsts.security.ssrf-dynamic-fetch
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: "Requisicao HTTP de saida com URL derivada diretamente de entrada de usuario cria risco de SSRF (CWE-918)."
+    metadata:
+      cwe: "CWE-918"
+      owasp: "A10:2021 - Server-Side Request Forgery"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern-either:
+      - pattern: fetch(req.query.$URL, ...)
+      - pattern: fetch(req.body.$URL, ...)
+      - pattern: axios.get(req.query.$URL, ...)
+
+  - id: winhood.jsts.security.jwt-none-algorithm
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: "Configuracao JWT permitindo algoritmo 'none' anula verificacao criptografica de assinatura (CWE-347)."
+    metadata:
+      cwe: "CWE-347"
+      owasp: "A07:2021 - Identification and Authentication Failures"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern-either:
+      - pattern: 'jwt.verify($TOKEN, $SECRET, { ..., algorithms: [..., "none", ...], ... })'
+      - pattern: 'jwt.sign($PAYLOAD, $SECRET, { ..., algorithm: "none", ... })'
+
+  - id: winhood.jsts.security.jwt-decode-without-verify
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: "jwt.decode() nao valida a assinatura do token; revise se jwt.verify() e obrigatorio neste fluxo (CWE-347)."
+    metadata:
+      cwe: "CWE-347"
+      owasp: "A07:2021 - Identification and Authentication Failures"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: SECURITY_HOTSPOT
+      confidence: MEDIUM
+    pattern: jwt.decode($TOKEN, ...)
+
+  - id: winhood.jsts.security.express-cors-wildcard-credentials
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: "CORS configurado com origin '*' e credentials: true expoe sessoes a origens arbitrarias (CWE-942)."
+    metadata:
+      cwe: "CWE-942"
+      owasp: "A05:2021 - Security Misconfiguration"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern-either:
+      - pattern: 'cors({ ..., origin: "*", ..., credentials: true, ... })'
+      - pattern: 'cors({ ..., credentials: true, ..., origin: "*", ... })'
+
+  - id: winhood.jsts.security.vm-sandbox-escape
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: "O modulo node:vm nao constitui fronteira de seguranca; codigo nao confiavel pode escapar do sandbox (CWE-94)."
+    metadata:
+      cwe: "CWE-94"
+      owasp: "A03:2021 - Injection"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern-either:
+      - pattern: vm.runInNewContext($CODE, ...)
+      - pattern: vm.runInThisContext($CODE, ...)
+      - pattern: vm.runInContext($CODE, ...)
+
+  - id: winhood.jsts.security.dynamic-function-constructor
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: "new Function() executa codigo dinamico equivalente a eval() (CWE-95)."
+    metadata:
+      cwe: "CWE-95"
+      owasp: "A03:2021 - Injection"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern-either:
+      - pattern: new Function(...)
+      - pattern: Function($BODY)
+
+  - id: winhood.jsts.security.redos-dynamic-regexp
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: "Construcao de RegExp a partir de entrada de requisicao pode causar ReDoS (CWE-1333)."
+    metadata:
+      cwe: "CWE-1333"
+      owasp: "A05:2021 - Security Misconfiguration"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: SECURITY_HOTSPOT
+      confidence: MEDIUM
+    pattern-either:
+      - pattern: new RegExp(req.query.$P, ...)
+      - pattern: new RegExp(req.body.$P, ...)
+      - pattern: new RegExp(req.params.$P, ...)
+
+  - id: winhood.jsts.security.insecure-cookie-flags
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: "Cookie emitido com httpOnly: false ou secure: false expoe sessoes a XSS ou interceptacao (CWE-614)."
+    metadata:
+      cwe: "CWE-614"
+      owasp: "A05:2021 - Security Misconfiguration"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern-either:
+      - pattern: 'res.cookie($NAME, $VAL, { ..., httpOnly: false, ... })'
+      - pattern: 'res.cookie($NAME, $VAL, { ..., secure: false, ... })'
+
+  - id: winhood.jsts.security.tls-reject-unauthorized-false
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: "Desativar validacao TLS via rejectUnauthorized: false expoe conexoes a ataques MitM (CWE-295)."
+    metadata:
+      cwe: "CWE-295"
+      owasp: "A02:2021 - Cryptographic Failures"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern-either:
+      - pattern: "{ ..., rejectUnauthorized: false, ... }"
+      - pattern: process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0"
+
+  - id: winhood.jsts.security.open-redirect-express
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: "Redirecionamento HTTP com destino derivado de req.query/req.body habilita Open Redirect (CWE-601)."
+    metadata:
+      cwe: "CWE-601"
+      owasp: "A01:2021 - Broken Access Control"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern-either:
+      - pattern: res.redirect(req.query.$NEXT)
+      - pattern: res.redirect(req.body.$NEXT)
+      - pattern: res.redirect(req.params.$NEXT)
+
+  - id: winhood.jsts.security.weak-crypto-hash-node
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: "crypto.createHash com MD5 ou SHA1 nao deve ser usado para integridade criptografica ou credenciais (CWE-328)."
+    metadata:
+      cwe: "CWE-328"
+      owasp: "A02:2021 - Cryptographic Failures"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: SECURITY_HOTSPOT
+      confidence: HIGH
+    pattern-either:
+      - pattern: crypto.createHash("md5")
+      - pattern: crypto.createHash("sha1")
+
+  - id: winhood.jsts.security.insecure-random-token
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: "Math.random() nao e criptograficamente seguro; use crypto.randomBytes() para tokens ou segredos (CWE-338)."
+    metadata:
+      cwe: "CWE-338"
+      owasp: "A02:2021 - Cryptographic Failures"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: SECURITY_HOTSPOT
+      confidence: MEDIUM
+    pattern-either:
+      - pattern: const $TOKEN = Math.random().toString(36)...
+      - pattern: let $TOKEN = Math.random().toString(36)...
+
+  - id: winhood.jsts.security.settimeout-string-eval
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: "Passar string para setTimeout/setInterval provoca avaliacao dinamica equivalente a eval() (CWE-95)."
+    metadata:
+      cwe: "CWE-95"
+      owasp: "A03:2021 - Injection"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern-either:
+      - pattern: setTimeout("...", $MS)
+      - pattern: setInterval("...", $MS)
+
+  - id: winhood.jsts.security.express-send-untrusted-html
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: "Envio direto de entrada de requisicao em res.send() com markup HTML cria risco de XSS refletido (CWE-79)."
+    metadata:
+      cwe: "CWE-79"
+      owasp: "A03:2021 - Injection"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: MEDIUM
+    pattern-either:
+      - pattern: res.send(`... ${req.query.$X} ...`)
+      - pattern: res.send(`... ${req.params.$X} ...`)

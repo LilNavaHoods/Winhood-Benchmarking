@@ -18,6 +18,7 @@ import type {
   VeracityClassification,
 } from '../types/benchmark';
 import { QualityGateEngine } from '../gate/QualityGateEngine';
+import { RuleRegistry } from '../analyzers/RuleRegistry';
 import {
   ALL_BENCHMARK_CATEGORIES,
   DEFAULT_CATEGORY_WEIGHTS,
@@ -301,12 +302,16 @@ function computeCanonicalFindingFingerprint(
 }
 
 function buildOptionalFindingMetadata(partial: Partial<NormalizedFinding>) {
+  const catalogRule = partial.originalRuleId ? RuleRegistry.findRule(partial.originalRuleId) : undefined;
+  const resolvedIssueKind = partial.issueKind || catalogRule?.issueKind;
   return {
     ...(partial.detectionMethod ? { detectionMethod: partial.detectionMethod } : {}),
     ...(partial.originType ? { originType: partial.originType } : {}),
     ...(partial.inheritedFromRunId ? { inheritedFromRunId: partial.inheritedFromRunId } : {}),
     ...(partial.triageExpiresAt !== undefined ? { triageExpiresAt: partial.triageExpiresAt } : {}),
     ...(partial.lifecycleState ? { lifecycleState: partial.lifecycleState } : {}),
+    ...(resolvedIssueKind ? { issueKind: resolvedIssueKind } : {}),
+    ...(partial.hotspotReviewStatus ? { hotspotReviewStatus: partial.hotspotReviewStatus } : {}),
   };
 }
 
@@ -471,6 +476,46 @@ export function scoreToCategoryRating(score: number | null): 'A' | 'B' | 'C' | '
   return 'E';
 }
 
+export function isHotspotReviewedStatus(status?: string | null): boolean {
+  return status === 'ACKNOWLEDGED' || status === 'FIXED' || status === 'SAFE';
+}
+
+export function computeSecurityReviewRating(params: {
+  totalHotspots: number;
+  reviewedHotspots: number;
+}): {
+  securityReviewPercent: number;
+  securityReviewRating: 'A' | 'B' | 'C' | 'D' | 'E';
+} {
+  const total = Math.max(0, Math.floor(params.totalHotspots || 0));
+  if (total === 0) {
+    return {
+      securityReviewPercent: 100,
+      securityReviewRating: 'A',
+    };
+  }
+  const reviewed = Math.max(0, Math.min(total, Math.floor(params.reviewedHotspots || 0)));
+  const securityReviewPercent = Math.round(((reviewed / total) * 100) * 100) / 100;
+
+  let securityReviewRating: 'A' | 'B' | 'C' | 'D' | 'E';
+  if (securityReviewPercent >= 80) {
+    securityReviewRating = 'A';
+  } else if (securityReviewPercent >= 70) {
+    securityReviewRating = 'B';
+  } else if (securityReviewPercent >= 50) {
+    securityReviewRating = 'C';
+  } else if (securityReviewPercent >= 30) {
+    securityReviewRating = 'D';
+  } else {
+    securityReviewRating = 'E';
+  }
+
+  return {
+    securityReviewPercent,
+    securityReviewRating,
+  };
+}
+
 export interface RawEvaluationInput {
   softwareId: string;
   softwareName: string;
@@ -517,6 +562,7 @@ export interface RawEvaluationInput {
   sbomSummary?: SbomDocumentBundle | null;
   scaCorrelations?: ScaVulnerabilityCorrelation[];
   sonarNativeResults?: SoftwareScoreCard['sonarNativeResults'];
+  languageCoverageBreakdown?: SoftwareScoreCard['languageCoverageBreakdown'];
 }
 
 export function calculateDeterministicScoreCard(
@@ -569,6 +615,19 @@ export function calculateDeterministicScoreCard(
   const activeFindings = enrichedFindings.filter(
     (f) => !EXEMPT_LIFECYCLE_STATES.has(f.validationStatus) && !EXEMPT_LIFECYCLE_STATES.has(f.lifecycleState || '')
   );
+
+  const hotspotFindings = enrichedFindings.filter(
+    (f) =>
+      f.issueKind === 'SECURITY_HOTSPOT' ||
+      RuleRegistry.findRule(f.originalRuleId)?.issueKind === 'SECURITY_HOTSPOT'
+  );
+  const reviewedHotspotsCount = hotspotFindings.filter((f) =>
+    isHotspotReviewedStatus(f.hotspotReviewStatus)
+  ).length;
+  const securityReviewMetrics = computeSecurityReviewRating({
+    totalHotspots: hotspotFindings.length,
+    reviewedHotspots: reviewedHotspotsCount,
+  });
 
   // Determine explicitly unmeasured/unavailable categories from caller metadata or provenance
   const explicitlyUnmeasuredSet = new Set<BenchmarkCategoryKey>(input.unmeasuredCategories || []);
@@ -2216,7 +2275,11 @@ export function calculateDeterministicScoreCard(
       reliability: reliabilityRating,
       security: securityRating,
       maintainability: maintainabilityRating,
+      securityReview: securityReviewMetrics.securityReviewRating,
+      securityReviewPercent: securityReviewMetrics.securityReviewPercent,
     },
+    securityReviewPercent: securityReviewMetrics.securityReviewPercent,
+    securityReviewRating: securityReviewMetrics.securityReviewRating,
     isPartialEvaluation,
     unmeasuredCategories,
     metricProvenance: (() => {
@@ -2283,5 +2346,6 @@ export function calculateDeterministicScoreCard(
     },
     sbomSummary: input.sbomSummary ?? null,
     scaCorrelations: input.scaCorrelations || [],
+    languageCoverageBreakdown: input.languageCoverageBreakdown,
   };
 }

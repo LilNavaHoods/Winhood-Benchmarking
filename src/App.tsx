@@ -19,6 +19,7 @@ import {
   KeyRound,
   LayoutDashboard,
   Lock,
+  Microscope,
   Monitor,
   Moon,
   PanelLeftClose,
@@ -78,6 +79,11 @@ const BenchmarkWizardModule = lazy(() =>
 const SecurityAssessmentSuiteModule = lazy(() =>
   import('./components/SecurityAssessmentSuiteModule').then((m) => ({
     default: m.SecurityAssessmentSuiteModule,
+  }))
+);
+const ForensicDissectionModule = lazy(() =>
+  import('./components/ForensicDissectionModule').then((m) => ({
+    default: m.ForensicDissectionModule,
   }))
 );
 const FindingsAndDevSecOpsModule = lazy(() =>
@@ -660,6 +666,12 @@ export default function App() {
           icon: Crosshair,
         },
         {
+          id: 'forensic_xray',
+          stepBadge: '4E',
+          label: 'Raio-X Forense',
+          icon: Microscope,
+        },
+        {
           id: 'sonar_hub',
           stepBadge: '3A',
           label: 'Sonar Hub: Docker & Cloud',
@@ -1117,6 +1129,15 @@ export default function App() {
                 onSecuritySuiteFiltersChange={setSecuritySuiteFilters}
                 onRunUpdated={handleRunUpdated}
                 onRefresh={fetchAllBackendState}
+                onNotify={notify}
+              />
+            )}
+
+            {activeNav === 'forensic_xray' && (
+              <ForensicDissectionModule
+                latestRun={dashboardData?.latestRun || null}
+                recentRuns={dashboardData?.recentRuns || []}
+                onRefreshWorkspace={fetchAllBackendState}
                 onNotify={notify}
               />
             )}

@@ -1,0 +1,158 @@
+rules:
+  - id: winhood.aillm.security.system-prompt-injection-jsts
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: "Interpolacao direta de entrada de requisicao em prompt de sistema LLM cria vetor de Prompt Injection (CWE-74)."
+    metadata:
+      cwe: "CWE-74"
+      owasp: "LLM01:2025 - Prompt Injection"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern-either:
+      - pattern: "{ role: \"system\", content: `... ${req.body.$X} ...` }"
+      - pattern: "{ role: \"system\", content: `... ${req.query.$X} ...` }"
+      - pattern: "{ role: \"system\", content: $PREFIX + req.body.$X }"
+
+  - id: winhood.aillm.security.system-prompt-injection-python
+    languages: [python]
+    severity: ERROR
+    message: "Interpolacao de entrada de usuario em mensagem role='system' expoe o agente a Prompt Injection (CWE-74)."
+    metadata:
+      cwe: "CWE-74"
+      owasp: "LLM01:2025 - Prompt Injection"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern-either:
+      - pattern: '{"role": "system", "content": f"...{$USER_INPUT}..."}'
+      - pattern: '{"role": "system", "content": "..." + $USER_INPUT}'
+
+  - id: winhood.aillm.security.llm-output-eval-jsts
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: "Execucao de saida de modelo LLM via eval() ou new Function() habilita RCE por manipulacao de prompt (CWE-95)."
+    metadata:
+      cwe: "CWE-95"
+      owasp: "LLM05:2025 - Improper Output Handling"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern-either:
+      - pattern: eval($RESP.choices[0].message.content)
+      - pattern: new Function($RESP.choices[0].message.content)
+      - pattern: eval($RESP.text)
+
+  - id: winhood.aillm.security.llm-output-exec-python
+    languages: [python]
+    severity: ERROR
+    message: "Execucao direta da resposta de LLM via exec()/eval() em Python permite RCE (CWE-95)."
+    metadata:
+      cwe: "CWE-95"
+      owasp: "LLM05:2025 - Improper Output Handling"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern-either:
+      - pattern: exec($RESP.choices[0].message.content)
+      - pattern: eval($RESP.choices[0].message.content)
+      - pattern: exec($RESP.text)
+
+  - id: winhood.aillm.security.llm-output-subprocess-shell
+    languages: [python]
+    severity: ERROR
+    message: "Passagem direta de resposta LLM para subprocess/os.system cria Command Injection via agente (CWE-78)."
+    metadata:
+      cwe: "CWE-78"
+      owasp: "LLM05:2025 - Improper Output Handling"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern-either:
+      - pattern: subprocess.run($RESP.choices[0].message.content, ..., shell=True, ...)
+      - pattern: os.system($RESP.choices[0].message.content)
+      - pattern: os.system($RESP.text)
+
+  - id: winhood.aillm.security.llm-output-child-process-jsts
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: "Passagem direta de saida LLM para child_process.exec/execSync habilita Command Injection (CWE-78)."
+    metadata:
+      cwe: "CWE-78"
+      owasp: "LLM05:2025 - Improper Output Handling"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern-either:
+      - pattern: exec($RESP.choices[0].message.content, ...)
+      - pattern: execSync($RESP.choices[0].message.content, ...)
+      - pattern: exec($RESP.text, ...)
+
+  - id: winhood.aillm.security.secrets-sent-to-llm-jsts
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: "Envio direto de process.env ou credenciais para SDK de LLM externo cria vazamento de segredos (CWE-200)."
+    metadata:
+      cwe: "CWE-200"
+      owasp: "LLM02:2025 - Sensitive Information Disclosure"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern-either:
+      - pattern: '$CLIENT.chat.completions.create({ ..., messages: [..., { ..., content: JSON.stringify(process.env), ... }, ...], ... })'
+      - pattern: '$CLIENT.messages.create({ ..., messages: [..., { ..., content: JSON.stringify(process.env), ... }, ...], ... })'
+      - pattern: '$CLIENT.models.generateContent({ ..., contents: JSON.stringify(process.env), ... })'
+
+  - id: winhood.aillm.security.secrets-sent-to-llm-python
+    languages: [python]
+    severity: ERROR
+    message: "Envio direto de os.environ ou dados sensiveis em payload de chamada LLM gera vazamento de PII/segredos (CWE-200)."
+    metadata:
+      cwe: "CWE-200"
+      owasp: "LLM02:2025 - Sensitive Information Disclosure"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern-either:
+      - pattern: '$CLIENT.chat.completions.create(..., messages=[..., {"role": "user", "content": str(os.environ)}, ...], ...)'
+      - pattern: '$CLIENT.messages.create(..., messages=[..., {"role": "user", "content": str(os.environ)}, ...], ...)'
+
+  - id: winhood.aillm.reliability.missing-max-tokens-jsts
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: "Chamada de API LLM sem max_tokens/maxOutputTokens definido expoe servicos a consumo ilimitado (CWE-770)."
+    metadata:
+      cwe: "CWE-770"
+      owasp: "LLM10:2025 - Unbounded Consumption"
+      category: security
+      cleanCodeAttribute: COMPLETE
+      issueKind: SECURITY_HOTSPOT
+      confidence: MEDIUM
+    patterns:
+      - pattern: '$CLIENT.chat.completions.create({ model: $M, messages: $MSGS })'
+      - pattern-not: '$CLIENT.chat.completions.create({ ..., max_tokens: $MAX, ... })'
+      - pattern-not: '$CLIENT.chat.completions.create({ ..., max_completion_tokens: $MAX, ... })'
+
+  - id: winhood.aillm.reliability.missing-timeout-python
+    languages: [python]
+    severity: WARNING
+    message: "Chamada agente/LLM em Python sem timeout e max_tokens explicitos pode travar workers ou esgotar cota (CWE-770)."
+    metadata:
+      cwe: "CWE-770"
+      owasp: "LLM10:2025 - Unbounded Consumption"
+      category: security
+      cleanCodeAttribute: COMPLETE
+      issueKind: SECURITY_HOTSPOT
+      confidence: MEDIUM
+    patterns:
+      - pattern: $CLIENT.chat.completions.create(model=$M, messages=$MSGS)
+      - pattern-not: $CLIENT.chat.completions.create(..., timeout=$T, ...)
+      - pattern-not: $CLIENT.chat.completions.create(..., max_tokens=$MAX, ...)

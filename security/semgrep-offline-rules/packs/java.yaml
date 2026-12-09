@@ -1,0 +1,216 @@
+rules:
+  - id: winhood.java.security.processbuilder-shell
+    languages: [java]
+    severity: ERROR
+    message: "ProcessBuilder invocando interpretador de shell com comando dinamico cria risco de Command Injection (CWE-78)."
+    metadata:
+      cwe: "CWE-78"
+      owasp: "A03:2021 - Injection"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern-either:
+      - pattern: new ProcessBuilder("sh", "-c", $CMD)
+      - pattern: new ProcessBuilder("/bin/sh", "-c", $CMD)
+      - pattern: new ProcessBuilder("cmd.exe", "/c", $CMD)
+
+  - id: winhood.java.security.jdbc-statement-concat
+    languages: [java]
+    severity: ERROR
+    message: "Concatenacao de string em Statement.executeQuery/executeUpdate habilita SQL Injection; use PreparedStatement (CWE-89)."
+    metadata:
+      cwe: "CWE-89"
+      owasp: "A03:2021 - Injection"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern-either:
+      - pattern: $STMT.executeQuery("..." + $INPUT)
+      - pattern: $STMT.executeUpdate("..." + $INPUT)
+      - pattern: $STMT.execute("..." + $INPUT)
+
+  - id: winhood.java.security.object-input-stream-deserialize
+    languages: [java]
+    severity: ERROR
+    message: "ObjectInputStream.readObject() em dados nao confiaveis permite desserializacao insegura / RCE (CWE-502)."
+    metadata:
+      cwe: "CWE-502"
+      owasp: "A08:2021 - Software and Data Integrity Failures"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern: (ObjectInputStream $OIS).readObject()
+
+  - id: winhood.java.security.xxe-document-builder
+    languages: [java]
+    severity: ERROR
+    message: "DocumentBuilderFactory sem desativacao de DOCTYPE/entidades externas expoe a XXE (CWE-611)."
+    metadata:
+      cwe: "CWE-611"
+      owasp: "A05:2021 - Security Misconfiguration"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: SECURITY_HOTSPOT
+      confidence: HIGH
+    pattern: DocumentBuilderFactory.newInstance()
+
+  - id: winhood.java.security.xxe-sax-parser
+    languages: [java]
+    severity: WARNING
+    message: "SAXParserFactory.newInstance() requer desabilitacao explicita de entidades externas contra XXE (CWE-611)."
+    metadata:
+      cwe: "CWE-611"
+      owasp: "A05:2021 - Security Misconfiguration"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: SECURITY_HOTSPOT
+      confidence: HIGH
+    pattern: SAXParserFactory.newInstance()
+
+  - id: winhood.java.security.spring-csrf-disabled
+    languages: [java]
+    severity: ERROR
+    message: "Desativacao de protecao CSRF no Spring Security expoe endpoints baseados em cookie a CSRF (CWE-352)."
+    metadata:
+      cwe: "CWE-352"
+      owasp: "A01:2021 - Broken Access Control"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: SECURITY_HOTSPOT
+      confidence: HIGH
+    pattern-either:
+      - pattern: $HTTP.csrf().disable()
+      - pattern: $HTTP.csrf($C -> $C.disable())
+
+  - id: winhood.java.security.trust-all-certs-verifier
+    languages: [java]
+    severity: ERROR
+    message: "HostnameVerifier retornando sempre true desativa validacao de identidade TLS (CWE-295)."
+    metadata:
+      cwe: "CWE-295"
+      owasp: "A02:2021 - Cryptographic Failures"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern: |
+      public boolean verify(String $HOST, SSLSession $SESSION) {
+        return true;
+      }
+
+  - id: winhood.java.security.weak-message-digest-md5
+    languages: [java]
+    severity: WARNING
+    message: "MessageDigest com MD5 ou SHA-1 e criptograficamente fraco; utilize SHA-256 ou superior (CWE-328)."
+    metadata:
+      cwe: "CWE-328"
+      owasp: "A02:2021 - Cryptographic Failures"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern-either:
+      - pattern: MessageDigest.getInstance("MD5")
+      - pattern: MessageDigest.getInstance("SHA-1")
+      - pattern: MessageDigest.getInstance("SHA1")
+
+  - id: winhood.java.security.path-traversal-file
+    languages: [java]
+    severity: WARNING
+    message: "Construcao de java.io.File com parametro HTTP requer validacao de caminho canonico contra Path Traversal (CWE-22)."
+    metadata:
+      cwe: "CWE-22"
+      owasp: "A01:2021 - Broken Access Control"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: SECURITY_HOTSPOT
+      confidence: MEDIUM
+    pattern-either:
+      - pattern: new File($BASE, $REQ.getParameter($KEY))
+      - pattern: new File($REQ.getParameter($KEY))
+
+  - id: winhood.java.security.ldap-injection-search
+    languages: [java]
+    severity: ERROR
+    message: "Filtro LDAP construido por concatenacao de string permite LDAP Injection (CWE-90)."
+    metadata:
+      cwe: "CWE-90"
+      owasp: "A03:2021 - Injection"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern: $CTX.search($NAME, "..." + $INPUT + "...", ...)
+
+  - id: winhood.java.security.insecure-java-util-random
+    languages: [java]
+    severity: WARNING
+    message: "java.util.Random e previsivel; utilize java.security.SecureRandom em contextos de seguranca (CWE-338)."
+    metadata:
+      cwe: "CWE-338"
+      owasp: "A02:2021 - Cryptographic Failures"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: SECURITY_HOTSPOT
+      confidence: MEDIUM
+    pattern: new java.util.Random(...)
+
+  - id: winhood.java.security.weak-cipher-ecb
+    languages: [java]
+    severity: ERROR
+    message: "Uso de cifra DES ou modo ECB nao fornece confidencialidade semantica; utilize AES/GCM/NoPadding (CWE-327)."
+    metadata:
+      cwe: "CWE-327"
+      owasp: "A02:2021 - Cryptographic Failures"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern-either:
+      - pattern: Cipher.getInstance("AES/ECB/PKCS5Padding")
+      - pattern: Cipher.getInstance("DES")
+      - pattern: Cipher.getInstance("DES/ECB/PKCS5Padding")
+
+  - id: winhood.java.security.script-engine-eval
+    languages: [java]
+    severity: ERROR
+    message: "ScriptEngine.eval() com entrada dinamica permite execucao arbitraria de codigo (CWE-95)."
+    metadata:
+      cwe: "CWE-95"
+      owasp: "A03:2021 - Injection"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern: (ScriptEngine $ENG).eval($INPUT)
+
+  - id: winhood.java.security.spring-spel-injection
+    languages: [java]
+    severity: ERROR
+    message: "Avaliacao de expressao SpEL nao confiavel com ExpressionParser.parseExpression() permite RCE (CWE-917)."
+    metadata:
+      cwe: "CWE-917"
+      owasp: "A03:2021 - Injection"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern: (ExpressionParser $PARSER).parseExpression($INPUT)
+
+  - id: winhood.java.security.cookie-missing-httponly
+    languages: [java]
+    severity: WARNING
+    message: "Cookie configurado com setHttpOnly(false) ou setSecure(false) enfraquece a protecao de sessao (CWE-614)."
+    metadata:
+      cwe: "CWE-614"
+      owasp: "A05:2021 - Security Misconfiguration"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern-either:
+      - pattern: $COOKIE.setHttpOnly(false)
+      - pattern: $COOKIE.setSecure(false)

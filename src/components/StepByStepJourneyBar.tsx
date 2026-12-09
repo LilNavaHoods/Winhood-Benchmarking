@@ -23,6 +23,7 @@ export type AppNavSection =
   | 'sonar_hub'
   | 'tools_integrations'
   | 'security_suite'
+  | 'forensic_xray'
   | 'findings'
   | 'arch_qa_perf'
   | 'hardware_benchmark'
@@ -56,6 +57,7 @@ interface JourneyStepDescriptor {
 
 const SECURITY_NAV_SECTIONS: ReadonlySet<AppNavSection> = new Set([
   'security_suite',
+  'forensic_xray',
   'findings',
   'arch_qa_perf',
   'hardware_benchmark',

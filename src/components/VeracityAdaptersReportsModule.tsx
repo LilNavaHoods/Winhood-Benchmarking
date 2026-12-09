@@ -230,6 +230,62 @@ const EvaluationReasonEvidenceCard: React.FC<{ reason: CategoryEvaluationReason 
   );
 };
 
+const RegulatoryBundleDownloadButton: React.FC<{
+  runId: string | null;
+  disabled: boolean;
+  onFeedback: (msg: string) => void;
+}> = ({ runId, disabled, onFeedback }) => {
+  const [downloadingZip, setDownloadingZip] = useState(false);
+
+  const handleDownloadBundleZip = async () => {
+    if (!runId) return;
+    setDownloadingZip(true);
+    const filename = `winhood-regulatory-bundle-${runId}.zip`;
+    try {
+      const response = await fetch(`/api/runs/${encodeURIComponent(runId)}/regulatory-bundle.zip`, {
+        method: 'GET',
+        credentials: 'include',
+        headers: { Accept: 'application/zip' },
+      });
+      if (!response.ok) {
+        onFeedback(`Falha ao gerar Dossiê Regulatório .ZIP (HTTP ${response.status}).`);
+        return;
+      }
+      const blob = await response.blob();
+      const blobUrl = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = blobUrl;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 5000);
+      onFeedback(`Dossiê Regulatório Assinado (${filename}) exportado com MANIFEST.sha256.`);
+    } catch {
+      onFeedback('Erro de comunicação ao baixar Dossiê Regulatório (.ZIP).');
+    } finally {
+      setDownloadingZip(false);
+    }
+  };
+
+  return (
+    <button
+      type="button"
+      disabled={!runId || disabled || downloadingZip}
+      onClick={() => void handleDownloadBundleZip()}
+      className="w-full inline-flex items-center justify-between px-4 py-2.5 rounded-lg text-xs font-bold bg-emerald-500 text-slate-950 hover:bg-emerald-400 disabled:opacity-50 cursor-pointer shadow-sm"
+      title="Exportar pacote regulatório autocontido (.zip) com PDF Executivo, SARIF 2.1.0, SBOM CycloneDX, Matriz de Conformidade 2025/2026, Dissecação Forense, Log de Triagem/Hotspots e MANIFEST.sha256 assinado"
+    >
+      <span>
+        {downloadingZip
+          ? 'Empacotando Dossiê Regulatório (.ZIP)...'
+          : 'Exportar Dossiê Regulatório (.ZIP)'}
+      </span>
+      <Lock className="w-4 h-4" />
+    </button>
+  );
+};
+
 export const VeracityAdaptersReportsModule: React.FC<
   VeracityAdaptersReportsModuleProps
 > = ({ latestRun, adapters, auditLogs, initialTab = 'veracity' }) => {
@@ -411,6 +467,14 @@ export const VeracityAdaptersReportsModule: React.FC<
         mdLines.push(
           `- **Cobertura de Medição Efetiva**: \`${sc.measuredCoveragePercent ?? sc.separatedIndicators?.measuredCoveragePercent ?? 'NOT_MEASURED'}%\` | **Quality Gate**: \`${sc.separatedIndicators?.qualityGateDecision || sc.qualityGate?.status || 'INCONCLUSIVE'}\` | **Ratings (Seg / Conf / Manut)**: \`${sc.ratings?.security || 'NOT_MEASURED'} / ${sc.ratings?.reliability || 'NOT_MEASURED'} / ${sc.ratings?.maintainability || 'NOT_MEASURED'}\``
         );
+        if (sc.languageCoverageBreakdown && sc.languageCoverageBreakdown.length > 0) {
+          mdLines.push(`- **Cobertura por Linguagem (Profundidade Real):**`);
+          for (const lc of sc.languageCoverageBreakdown) {
+            mdLines.push(
+              `  - ${lc.language} (Tier ${lc.tier}): ${lc.filesCount} arquivo(s), ${lc.loc} LOC, profundidade \`${lc.analyticalDepth}\` (\`${lc.parserEngine}\`)`
+            );
+          }
+        }
         mdLines.push('');
       }
       return {
@@ -776,6 +840,50 @@ export const VeracityAdaptersReportsModule: React.FC<
                               ))}
                             </div>
                           )}
+                          {matchingCard.languageCoverageBreakdown &&
+                            matchingCard.languageCoverageBreakdown.length > 0 && (
+                              <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-1.5">
+                                <div className="font-bold text-slate-800 dark:text-slate-200">
+                                  Cobertura Analítica por Linguagem (3 Níveis Transparentes)
+                                </div>
+                                <div className="overflow-x-auto">
+                                  <table
+                                    aria-label="Cobertura analítica por linguagem"
+                                    className="w-full text-left border-collapse font-mono text-[10px]"
+                                  >
+                                    <thead>
+                                      <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
+                                        <th className="py-1 pr-2">Linguagem</th>
+                                        <th className="py-1 px-2">Nível</th>
+                                        <th className="py-1 px-2">Arquivos</th>
+                                        <th className="py-1 px-2">LOC</th>
+                                        <th className="py-1 px-2">Profundidade</th>
+                                        <th className="py-1 pl-2">Limitações</th>
+                                      </tr>
+                                    </thead>
+                                    <tbody>
+                                      {matchingCard.languageCoverageBreakdown.map((lc) => (
+                                        <tr
+                                          key={lc.language}
+                                          className="border-b border-slate-200/60 dark:border-slate-800/60 text-slate-700 dark:text-slate-300"
+                                        >
+                                          <td className="py-1 pr-2 font-bold">{lc.language}</td>
+                                          <td className="py-1 px-2">Tier {lc.tier}</td>
+                                          <td className="py-1 px-2">{lc.filesCount}</td>
+                                          <td className="py-1 px-2">{lc.loc}</td>
+                                          <td className="py-1 px-2 font-bold text-[#31d6c4]">
+                                            {lc.analyticalDepth}
+                                          </td>
+                                          <td className="py-1 pl-2 text-slate-600 dark:text-slate-400">
+                                            {lc.limitations[0] || 'Sem limitações registradas.'}
+                                          </td>
+                                        </tr>
+                                      ))}
+                                    </tbody>
+                                  </table>
+                                </div>
+                              </div>
+                            )}
                         </div>
                       );
                     })()}
@@ -1218,6 +1326,12 @@ export const VeracityAdaptersReportsModule: React.FC<
                 </span>
                 <Download className="w-4 h-4 text-[#31d6c4]" />
               </button>
+
+              <RegulatoryBundleDownloadButton
+                runId={latestRun?.id || null}
+                disabled={exportingFormat !== null}
+                onFeedback={(msg) => setExportFeedback(msg)}
+              />
 
               {sbomSigStatus && (
                 <div className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#080b10] font-mono text-[10px] space-y-0.5">

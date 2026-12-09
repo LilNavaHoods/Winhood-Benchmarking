@@ -4,10 +4,15 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { DatabaseSync } from 'node:sqlite';
 import { KeyManagementService } from '../security/KeyManagementService';
+import type { HotspotReviewStatus } from '../analyzers/types';
 import type {
   FindingValidationLifecycleState,
   NormalizedFinding,
 } from '../types/benchmark';
+import type {
+  ForensicDissectionReport,
+  ForensicDissectionSummary,
+} from '../types/forensic';
 import { WINHOOD_SQLITE_SCHEMA_SQL } from './SqliteMigrationPlan';
 
 export const WHDB_ENVELOPE_PREFIX = 'whdb:enc:v2:';
@@ -75,6 +80,55 @@ export interface IssueTriageDecisionRecord {
   expiresAt: string | null;
   sourceRunId: string | null;
   ruleId: string | null;
+}
+
+export const VALID_HOTSPOT_REVIEW_STATUSES: readonly HotspotReviewStatus[] = [
+  'TO_REVIEW',
+  'ACKNOWLEDGED',
+  'FIXED',
+  'SAFE',
+] as const;
+
+export function isValidHotspotReviewStatus(value: unknown): value is HotspotReviewStatus {
+  return (
+    typeof value === 'string' &&
+    (VALID_HOTSPOT_REVIEW_STATUSES as readonly string[]).includes(value)
+  );
+}
+
+export interface SecurityHotspotReviewRecord {
+  id: string;
+  projectId: string;
+  fingerprint: string;
+  ruleId: string;
+  status: HotspotReviewStatus;
+  comment: string;
+  reviewer: string;
+  reviewedAt: string;
+}
+
+export type QualityGateNcdMode = 'PREVIOUS_VERSION' | 'NUMBER_OF_DAYS' | 'SPECIFIC_DATE';
+
+export type QualityGateHistoryStatus =
+  | 'PASSED'
+  | 'BLOCKED'
+  | 'APPROVED_WITH_RESERVATIONS'
+  | 'NOT_COMPUTED';
+
+export interface QualityGateHistoryRecord {
+  id: string;
+  projectId: string;
+  runId: string;
+  projectVersion: string;
+  ncdMode: QualityGateNcdMode;
+  gateId: string;
+  status: QualityGateHistoryStatus;
+  newIssuesCount: number;
+  securityReviewRating: 'A' | 'B' | 'C' | 'D' | 'E';
+  coveragePercent: number | null;
+  duplicationPercent: number | null;
+  aiCodeDetected: boolean;
+  evaluatedAt: string;
 }
 
 export interface LegacyJsonMigrationReport {
@@ -203,6 +257,10 @@ export class SqliteDatabaseAdapter {
     string,
     Map<string, IssueTriageDecisionRecord>
   >();
+  private static readonly inMemoryHotspotReviewCache = new Map<
+    string,
+    Map<string, SecurityHotspotReviewRecord>
+  >();
 
   public readonly sqliteDbPath: string;
   public readonly dataDir: string;
@@ -260,6 +318,7 @@ export class SqliteDatabaseAdapter {
     this.db.exec(WINHOOD_SQLITE_SCHEMA_SQL);
     this.ensureSchemaColumns();
     this.warmTriageCacheFromSqlite();
+    this.warmHotspotReviewCacheFromSqlite();
   }
 
   private ensureSchemaColumns(): void {
@@ -306,6 +365,30 @@ export class SqliteDatabaseAdapter {
     }
   }
 
+  private warmHotspotReviewCacheFromSqlite(): void {
+    try {
+      const stmt = this.db.prepare(`
+        SELECT
+          id,
+          project_id,
+          fingerprint,
+          rule_id,
+          status,
+          comment,
+          reviewer,
+          reviewed_at
+        FROM security_hotspot_reviews
+      `);
+      const rows = stmt.all() as Array<Record<string, unknown>>;
+      for (const row of rows) {
+        const record = this.mapRowToHotspotReview(row);
+        SqliteDatabaseAdapter.cacheHotspotReviewInMemory(record);
+      }
+    } catch {
+      // ignore if table not ready
+    }
+  }
+
   private static cacheTriageDecisionInMemory(record: IssueTriageDecisionRecord): void {
     let projectMap = SqliteDatabaseAdapter.inMemoryTriageCache.get(record.projectId);
     if (!projectMap) {
@@ -313,6 +396,32 @@ export class SqliteDatabaseAdapter {
       SqliteDatabaseAdapter.inMemoryTriageCache.set(record.projectId, projectMap);
     }
     projectMap.set(record.fingerprint, record);
+  }
+
+  private static cacheHotspotReviewInMemory(record: SecurityHotspotReviewRecord): void {
+    let projectMap = SqliteDatabaseAdapter.inMemoryHotspotReviewCache.get(record.projectId);
+    if (!projectMap) {
+      projectMap = new Map<string, SecurityHotspotReviewRecord>();
+      SqliteDatabaseAdapter.inMemoryHotspotReviewCache.set(record.projectId, projectMap);
+    }
+    projectMap.set(record.fingerprint, record);
+  }
+
+  private mapRowToHotspotReview(row: Record<string, unknown>): SecurityHotspotReviewRecord {
+    const rawStatus = String(row.status || 'TO_REVIEW');
+    const status: HotspotReviewStatus = isValidHotspotReviewStatus(rawStatus)
+      ? rawStatus
+      : 'TO_REVIEW';
+    return {
+      id: String(row.id || ''),
+      projectId: String(row.project_id || ''),
+      fingerprint: String(row.fingerprint || ''),
+      ruleId: String(row.rule_id || 'security-hotspot'),
+      status,
+      comment: String(row.comment || ''),
+      reviewer: String(row.reviewer || 'local-operator'),
+      reviewedAt: String(row.reviewed_at || new Date().toISOString()),
+    };
   }
 
   private mapRowToTriageDecision(row: Record<string, unknown>): IssueTriageDecisionRecord {
@@ -641,6 +750,494 @@ export class SqliteDatabaseAdapter {
     }
   }
 
+  public upsertSecurityHotspotReview(input: {
+    id?: string;
+    projectId: string;
+    fingerprint: string;
+    ruleId: string;
+    status: HotspotReviewStatus;
+    comment?: string;
+    reviewer?: string;
+    reviewedAt?: string;
+  }): SecurityHotspotReviewRecord {
+    const projectId = String(input.projectId || '').trim();
+    const fingerprint = String(input.fingerprint || '').trim();
+    const ruleId = String(input.ruleId || 'security-hotspot').trim();
+    if (!projectId) {
+      throw new Error('HOTSPOT_REVIEW_INVALID: projectId é obrigatório.');
+    }
+    if (!fingerprint) {
+      throw new Error('HOTSPOT_REVIEW_INVALID: fingerprint é obrigatório.');
+    }
+    if (!isValidHotspotReviewStatus(input.status)) {
+      throw new Error(
+        `HOTSPOT_REVIEW_INVALID: status inválido "${String(input.status)}". Valores permitidos: ${VALID_HOTSPOT_REVIEW_STATUSES.join(', ')}.`
+      );
+    }
+    const comment = typeof input.comment === 'string' ? input.comment.trim() : '';
+    if (input.status === 'SAFE' && comment.length === 0) {
+      throw new Error(
+        'HOTSPOT_SAFE_COMMENT_REQUIRED: Comentário justificativo obrigatório ao marcar um Security Hotspot como SAFE.'
+      );
+    }
+
+    const existing = this.getSecurityHotspotReview(projectId, fingerprint);
+    const id = existing?.id || (input.id && input.id.trim()) || `hsr-${crypto.randomUUID().slice(0, 12)}`;
+    const reviewer =
+      typeof input.reviewer === 'string' && input.reviewer.trim().length > 0
+        ? input.reviewer.trim()
+        : 'local-operator';
+    const reviewedAt =
+      typeof input.reviewedAt === 'string' && input.reviewedAt.trim().length > 0
+        ? input.reviewedAt.trim()
+        : new Date().toISOString();
+
+    const record: SecurityHotspotReviewRecord = {
+      id,
+      projectId,
+      fingerprint,
+      ruleId,
+      status: input.status,
+      comment,
+      reviewer,
+      reviewedAt,
+    };
+
+    const stmt = this.db.prepare(`
+      INSERT INTO security_hotspot_reviews (
+        id,
+        project_id,
+        fingerprint,
+        rule_id,
+        status,
+        comment,
+        reviewer,
+        reviewed_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(project_id, fingerprint) DO UPDATE SET
+        rule_id = excluded.rule_id,
+        status = excluded.status,
+        comment = excluded.comment,
+        reviewer = excluded.reviewer,
+        reviewed_at = excluded.reviewed_at
+    `);
+
+    stmt.run(
+      record.id,
+      record.projectId,
+      record.fingerprint,
+      record.ruleId,
+      record.status,
+      record.comment,
+      record.reviewer,
+      record.reviewedAt
+    );
+
+    SqliteDatabaseAdapter.cacheHotspotReviewInMemory(record);
+    return record;
+  }
+
+  public getSecurityHotspotReview(
+    projectId: string,
+    fingerprint: string
+  ): SecurityHotspotReviewRecord | null {
+    if (!projectId || !fingerprint) return null;
+    const stmt = this.db.prepare(`
+      SELECT
+        id,
+        project_id,
+        fingerprint,
+        rule_id,
+        status,
+        comment,
+        reviewer,
+        reviewed_at
+      FROM security_hotspot_reviews
+      WHERE project_id = ? AND fingerprint = ?
+      LIMIT 1
+    `);
+    const row = stmt.get(projectId, fingerprint) as Record<string, unknown> | undefined;
+    if (!row) return null;
+    const record = this.mapRowToHotspotReview(row);
+    SqliteDatabaseAdapter.cacheHotspotReviewInMemory(record);
+    return record;
+  }
+
+  public listSecurityHotspotReviewsForProject(projectId: string): SecurityHotspotReviewRecord[] {
+    if (!projectId) return [];
+    const stmt = this.db.prepare(`
+      SELECT
+        id,
+        project_id,
+        fingerprint,
+        rule_id,
+        status,
+        comment,
+        reviewer,
+        reviewed_at
+      FROM security_hotspot_reviews
+      WHERE project_id = ?
+      ORDER BY reviewed_at DESC
+    `);
+    const rows = stmt.all(projectId) as Array<Record<string, unknown>>;
+    const results = rows.map((row) => this.mapRowToHotspotReview(row));
+    for (const item of results) {
+      SqliteDatabaseAdapter.cacheHotspotReviewInMemory(item);
+    }
+    return results;
+  }
+
+  public applySecurityHotspotCarryOver<T extends Partial<NormalizedFinding>>(
+    projectId: string,
+    findings: T[]
+  ): {
+    carriedOverCount: number;
+    reviewsByFingerprint: Map<string, SecurityHotspotReviewRecord>;
+  } {
+    const reviews = this.listSecurityHotspotReviewsForProject(projectId);
+    const reviewsByFingerprint = new Map<string, SecurityHotspotReviewRecord>();
+    for (const review of reviews) {
+      reviewsByFingerprint.set(review.fingerprint, review);
+    }
+    let carriedOverCount = 0;
+    for (const finding of findings) {
+      const fp = computeCanonicalFindingFingerprint(finding);
+      finding.fingerprint = fp;
+      const review = reviewsByFingerprint.get(fp);
+      if (review) {
+        finding.hotspotReviewStatus = review.status;
+        carriedOverCount += 1;
+      } else if (finding.issueKind === 'SECURITY_HOTSPOT' && !finding.hotspotReviewStatus) {
+        finding.hotspotReviewStatus = 'TO_REVIEW';
+      }
+    }
+    return { carriedOverCount, reviewsByFingerprint };
+  }
+
+  public static resolveProjectHotspotReviews(
+    projectId: string,
+    explicitDataDir?: string
+  ): Map<string, SecurityHotspotReviewRecord> {
+    const merged = new Map<string, SecurityHotspotReviewRecord>();
+    if (!projectId) return merged;
+
+    const cached = SqliteDatabaseAdapter.inMemoryHotspotReviewCache.get(projectId);
+    if (cached) {
+      for (const [fp, rec] of cached.entries()) {
+        merged.set(fp, rec);
+      }
+    }
+
+    if (explicitDataDir) {
+      try {
+        const adapter = SqliteDatabaseAdapter.getOrCreate(explicitDataDir);
+        for (const rec of adapter.listSecurityHotspotReviewsForProject(projectId)) {
+          merged.set(rec.fingerprint, rec);
+        }
+      } catch {
+        // ignore if explicit dir cannot be opened
+      }
+    }
+
+    for (const adapter of SqliteDatabaseAdapter.activeAdaptersByPath.values()) {
+      if (adapter.isClosed()) continue;
+      try {
+        for (const rec of adapter.listSecurityHotspotReviewsForProject(projectId)) {
+          merged.set(rec.fingerprint, rec);
+        }
+      } catch {
+        // ignore closed adapter errors
+      }
+    }
+
+    return merged;
+  }
+
+  public static clearInMemoryHotspotReviewCacheForProject(projectId?: string): void {
+    if (projectId) {
+      SqliteDatabaseAdapter.inMemoryHotspotReviewCache.delete(projectId);
+    } else {
+      SqliteDatabaseAdapter.inMemoryHotspotReviewCache.clear();
+    }
+  }
+
+  private static summarizeForensicReport(report: ForensicDissectionReport): ForensicDissectionSummary {
+    return {
+      runId: report.runId,
+      softwareId: report.softwareId,
+      softwareName: report.softwareName,
+      forensicReportSha256: report.custodyDigest.forensicReportSha256,
+      entrypointsCount: report.attackSurface.summary.entrypointsCount,
+      criticalSinksCount: report.attackSurface.summary.criticalSinksCount,
+      confirmedPathsCount: report.attackSurface.summary.confirmedPathsCount,
+      circularDependenciesCount: report.architectureGraph.summary.circularDependenciesCount,
+      godFilesCount: report.architectureGraph.summary.godFilesCount,
+      duplicatedBlocksCount: report.duplicationAndDebt.duplicatedBlocksCount,
+      duplicatedLinesDensity: report.duplicationAndDebt.duplicatedLinesDensity,
+      sqaleDebtMinutes: report.duplicationAndDebt.sqaleDebtMinutes,
+      sqaleDebtRatio: report.duplicationAndDebt.sqaleDebtRatio,
+      sqaleRating: report.duplicationAndDebt.sqaleRating,
+      commentLinesDensity: report.duplicationAndDebt.commentLinesDensity,
+      scaTotalCves: report.scaReachability.summary.totalCves,
+      scaDirectReachableCount: report.scaReachability.summary.directReachableCount,
+      scaImportedCount: report.scaReachability.summary.importedCount,
+      scaTransitiveUnreachedCount: report.scaReachability.summary.transitiveUnreachedCount,
+      filesCount: report.custodyDigest.filesCount,
+    };
+  }
+
+  public saveForensicDissection(
+    report: ForensicDissectionReport,
+    createdAtIso?: string
+  ): ForensicDissectionSummary {
+    const summary = SqliteDatabaseAdapter.summarizeForensicReport(report);
+    const id = `fdis-${report.runId}-${report.softwareId}`;
+    const createdAt = createdAtIso || new Date().toISOString();
+    this.db
+      .prepare(`
+        INSERT OR REPLACE INTO forensic_dissections (
+          id, run_id, software_id, software_name, forensic_report_sha256, summary_json, report_json, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `)
+      .run(
+        id,
+        report.runId,
+        report.softwareId,
+        report.softwareName,
+        report.custodyDigest.forensicReportSha256,
+        JSON.stringify(summary),
+        JSON.stringify(report),
+        createdAt
+      );
+    return summary;
+  }
+
+  public getForensicDissectionByRunId(
+    runId: string,
+    softwareId?: string
+  ): {
+    primary: ForensicDissectionReport | null;
+    bySoftware: Record<string, ForensicDissectionReport>;
+    summariesBySoftware: Record<string, ForensicDissectionSummary>;
+  } {
+    const rows = this.db
+      .prepare(
+        'SELECT software_id, summary_json, report_json FROM forensic_dissections WHERE run_id = ? ORDER BY software_id ASC'
+      )
+      .all(runId) as Array<Record<string, unknown>>;
+
+    const bySoftware: Record<string, ForensicDissectionReport> = {};
+    const summariesBySoftware: Record<string, ForensicDissectionSummary> = {};
+    for (const row of rows) {
+      const swId = String(row.software_id || '');
+      if (!swId) continue;
+      const report = safeJsonParse<ForensicDissectionReport | null>(
+        String(row.report_json || ''),
+        null
+      );
+      if (!report) continue;
+      bySoftware[swId] = report;
+      summariesBySoftware[swId] = safeJsonParse<ForensicDissectionSummary>(
+        String(row.summary_json || ''),
+        SqliteDatabaseAdapter.summarizeForensicReport(report)
+      );
+    }
+
+    const keys = Object.keys(bySoftware);
+    const primary =
+      (softwareId && bySoftware[softwareId]) || (keys.length > 0 ? bySoftware[keys[0]] : null);
+    return { primary, bySoftware, summariesBySoftware };
+  }
+
+  private mapRowToQualityGateHistory(row: Record<string, unknown>): QualityGateHistoryRecord {
+    const validRatings = new Set<QualityGateHistoryRecord['securityReviewRating']>([
+      'A',
+      'B',
+      'C',
+      'D',
+      'E',
+    ]);
+    const rawRating = String(row.security_review_rating || 'A').toUpperCase() as QualityGateHistoryRecord['securityReviewRating'];
+    const rating = validRatings.has(rawRating) ? rawRating : 'A';
+
+    const validNcds = new Set<QualityGateNcdMode>([
+      'PREVIOUS_VERSION',
+      'NUMBER_OF_DAYS',
+      'SPECIFIC_DATE',
+    ]);
+    const rawNcd = String(row.ncd_mode || 'PREVIOUS_VERSION') as QualityGateNcdMode;
+    const ncdMode = validNcds.has(rawNcd) ? rawNcd : 'PREVIOUS_VERSION';
+
+    const validStatuses = new Set<QualityGateHistoryStatus>([
+      'PASSED',
+      'BLOCKED',
+      'APPROVED_WITH_RESERVATIONS',
+      'NOT_COMPUTED',
+    ]);
+    const rawStatus = String(row.status || 'NOT_COMPUTED') as QualityGateHistoryStatus;
+    const status = validStatuses.has(rawStatus) ? rawStatus : 'NOT_COMPUTED';
+
+    const toNullableNum = (v: unknown): number | null =>
+      v === null || v === undefined ? null : Number(v);
+
+    return {
+      id: String(row.id || ''),
+      projectId: String(row.project_id || ''),
+      runId: String(row.run_id || ''),
+      projectVersion: String(row.project_version || '1.0.0'),
+      ncdMode,
+      gateId: String(row.gate_id || 'winhood-standard-v2'),
+      status,
+      newIssuesCount: Number(row.new_issues_count ?? 0),
+      securityReviewRating: rating,
+      coveragePercent: toNullableNum(row.coverage_percent),
+      duplicationPercent: toNullableNum(row.duplication_percent),
+      aiCodeDetected: Number(row.ai_code_detected ?? 0) === 1,
+      evaluatedAt: String(row.evaluated_at || ''),
+    };
+  }
+
+  public recordQualityGateHistory(input: {
+    id?: string;
+    projectId: string;
+    runId: string;
+    projectVersion: string;
+    ncdMode?: QualityGateNcdMode;
+    gateId: string;
+    status: QualityGateHistoryStatus;
+    newIssuesCount?: number;
+    securityReviewRating?: 'A' | 'B' | 'C' | 'D' | 'E';
+    coveragePercent?: number | null;
+    duplicationPercent?: number | null;
+    aiCodeDetected?: boolean;
+    evaluatedAt?: string;
+  }): QualityGateHistoryRecord {
+    const id =
+      (input.id && input.id.trim()) ||
+      `qgh-${input.projectId}-${input.runId}-${crypto.randomUUID().slice(0, 8)}`;
+    const record: QualityGateHistoryRecord = {
+      id,
+      projectId: input.projectId,
+      runId: input.runId,
+      projectVersion: input.projectVersion || '1.0.0',
+      ncdMode: input.ncdMode || 'PREVIOUS_VERSION',
+      gateId: input.gateId || 'winhood-standard-v2',
+      status: input.status,
+      newIssuesCount: Math.max(0, Math.floor(input.newIssuesCount ?? 0)),
+      securityReviewRating: input.securityReviewRating || 'A',
+      coveragePercent:
+        input.coveragePercent === undefined || input.coveragePercent === null
+          ? null
+          : Number(input.coveragePercent),
+      duplicationPercent:
+        input.duplicationPercent === undefined || input.duplicationPercent === null
+          ? null
+          : Number(input.duplicationPercent),
+      aiCodeDetected: Boolean(input.aiCodeDetected),
+      evaluatedAt: input.evaluatedAt || new Date().toISOString(),
+    };
+
+    this.db
+      .prepare(`
+        INSERT OR REPLACE INTO quality_gate_history (
+          id,
+          project_id,
+          run_id,
+          project_version,
+          ncd_mode,
+          gate_id,
+          status,
+          new_issues_count,
+          security_review_rating,
+          coverage_percent,
+          duplication_percent,
+          ai_code_detected,
+          evaluated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `)
+      .run(
+        record.id,
+        record.projectId,
+        record.runId,
+        record.projectVersion,
+        record.ncdMode,
+        record.gateId,
+        record.status,
+        record.newIssuesCount,
+        record.securityReviewRating,
+        record.coveragePercent,
+        record.duplicationPercent,
+        record.aiCodeDetected ? 1 : 0,
+        record.evaluatedAt
+      );
+
+    return record;
+  }
+
+  public listQualityGateHistoryForProject(projectId: string): QualityGateHistoryRecord[] {
+    if (!projectId) return [];
+    const rows = this.db
+      .prepare(`
+        SELECT
+          id,
+          project_id,
+          run_id,
+          project_version,
+          ncd_mode,
+          gate_id,
+          status,
+          new_issues_count,
+          security_review_rating,
+          coverage_percent,
+          duplication_percent,
+          ai_code_detected,
+          evaluated_at
+        FROM quality_gate_history
+        WHERE project_id = ?
+        ORDER BY evaluated_at DESC, rowid DESC
+      `)
+      .all(projectId) as Array<Record<string, unknown>>;
+    return rows.map((r) => this.mapRowToQualityGateHistory(r));
+  }
+
+  public getLatestQualityGateHistoryForProject(
+    projectId: string,
+    excludeRunId?: string
+  ): QualityGateHistoryRecord | null {
+    const history = this.listQualityGateHistoryForProject(projectId);
+    for (const item of history) {
+      if (excludeRunId && item.runId === excludeRunId) continue;
+      return item;
+    }
+    return null;
+  }
+
+  private persistRunForensicDissectionsTx(
+    run: Record<string, unknown>,
+    runId: string,
+    nowIso: string
+  ): void {
+    const bySw =
+      run.forensicDissectionsBySoftware &&
+      typeof run.forensicDissectionsBySoftware === 'object' &&
+      !Array.isArray(run.forensicDissectionsBySoftware)
+        ? (run.forensicDissectionsBySoftware as Record<string, ForensicDissectionReport>)
+        : {};
+    const entries = Object.values(bySw).filter(
+      (rep): rep is ForensicDissectionReport => Boolean(rep && typeof rep === 'object' && rep.softwareId)
+    );
+    if (
+      entries.length === 0 &&
+      run.forensicDissection &&
+      typeof run.forensicDissection === 'object'
+    ) {
+      entries.push(run.forensicDissection as ForensicDissectionReport);
+    }
+    for (const report of entries) {
+      this.saveForensicDissection({ ...report, runId }, nowIso);
+    }
+  }
+
   private persistProjectsTx(
     projects: Array<Record<string, unknown>>,
     projectIdsSet: Set<string>,
@@ -935,6 +1532,8 @@ export class SqliteDatabaseAdapter {
         );
         triageDecisionsImported += triageImported;
       }
+
+      this.persistRunForensicDissectionsTx(run, runId, nowIso);
     }
 
     return { runsImported, findingsImported, triageDecisionsImported };
@@ -1101,6 +1700,7 @@ export class SqliteDatabaseAdapter {
 
     this.db.exec('BEGIN IMMEDIATE');
     try {
+      this.db.exec('DELETE FROM forensic_dissections');
       this.db.exec('DELETE FROM findings');
       this.db.exec('DELETE FROM benchmark_runs');
       this.db.exec('DELETE FROM softwares');
@@ -1246,6 +1846,41 @@ export class SqliteDatabaseAdapter {
     return projects;
   }
 
+  private hydrateRunsFromRows(
+    runRows: Array<Record<string, unknown>>,
+    findingsByRunId: Map<string, Array<Record<string, unknown>>>
+  ): Array<Record<string, unknown>> {
+    const runs: Array<Record<string, unknown>> = [];
+    for (const row of runRows) {
+      const runId = String(row.id || '');
+      const parsed = safeJsonParse<Record<string, unknown>>(String(row.payload_json || ''), {
+        id: runId,
+        projectId: row.project_id,
+        status: row.status,
+        startedAt: row.started_at,
+        completedAt: row.completed_at,
+      });
+      const persistedForensics = this.getForensicDissectionByRunId(runId);
+      const hasPersistedForensics = Object.keys(persistedForensics.bySoftware).length > 0;
+      const hydratedRun: Record<string, unknown> = {
+        ...parsed,
+        findings: findingsByRunId.get(runId) || [],
+      };
+      if (hasPersistedForensics) {
+        hydratedRun.forensicDissection =
+          (parsed.forensicDissection as ForensicDissectionReport | undefined) ||
+          persistedForensics.primary ||
+          undefined;
+        hydratedRun.forensicDissectionsBySoftware =
+          (parsed.forensicDissectionsBySoftware as
+            | Record<string, ForensicDissectionReport>
+            | undefined) || persistedForensics.bySoftware;
+      }
+      runs.push(hydratedRun);
+    }
+    return runs;
+  }
+
   /**
    * Loads and decrypts the full workspace state from `winhood.sqlite`.
    * Returns `null` if the database has no persisted state yet.
@@ -1283,22 +1918,7 @@ export class SqliteDatabaseAdapter {
       .prepare('SELECT id, run_id, project_id, fingerprint, triage_status, encrypted_snippet, inherited_from_run_id, payload_json FROM findings ORDER BY rowid ASC')
       .all() as Array<Record<string, unknown>>;
     const findingsByRunId = this.hydrateFindingsByRunIdFromRows(findingRows);
-
-    const runs: Array<Record<string, unknown>> = [];
-    for (const row of runRows) {
-      const runId = String(row.id || '');
-      const parsed = safeJsonParse<Record<string, unknown>>(String(row.payload_json || ''), {
-        id: runId,
-        projectId: row.project_id,
-        status: row.status,
-        startedAt: row.started_at,
-        completedAt: row.completed_at,
-      });
-      runs.push({
-        ...parsed,
-        findings: findingsByRunId.get(runId) || [],
-      });
-    }
+    const runs = this.hydrateRunsFromRows(runRows, findingsByRunId);
 
     const auditRows = this.db
       .prepare('SELECT timestamp, action, domain, actor_id, target, details, payload_json FROM audit_logs ORDER BY id ASC')

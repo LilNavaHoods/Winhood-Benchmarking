@@ -1,3 +1,6 @@
+import type { ForensicDissectionReport } from './forensic';
+export type { ForensicDissectionReport };
+
 export type AppEnvironment = 'PRODUCTION' | 'DEMO' | 'TEST' | 'DEVELOPMENT';
 
 export type SourceIngestionState =
@@ -574,9 +577,34 @@ export interface Software {
     files: FileInventoryItem[];
     isolatedStoragePath: string;
     verifiedIntegrity: boolean;
+    languageCoverageBreakdown?: LanguageCoverageEntry[];
   };
   sourceFilesContent?: Record<string, string>;
   sourceCodeFiles?: Array<Record<string, unknown>>;
+}
+
+export interface LanguageCoverageEntry {
+  language: string;
+  tier: 'A' | 'B' | 'C';
+  filesCount: number;
+  loc: number;
+  codeLines: number;
+  commentLines: number;
+  analyticalDepth:
+    | 'FULL_AST'
+    | 'TREE_SITTER_AST'
+    | 'STRUCTURAL_AST'
+    | 'IAC_STRUCTURAL'
+    | 'PARTIAL_RECOVERY'
+    | 'UNSUPPORTED';
+  parserKind:
+    | 'BABEL_AST'
+    | 'TREE_SITTER_WASM'
+    | 'STRUCTURAL_PARSER'
+    | 'IAC_PARSER'
+    | 'UNSUPPORTED';
+  parserEngine: string;
+  limitations: string[];
 }
 
 export type ToolIntegrationType = 'NATIVE' | 'LOCAL_CLI' | 'REMOTE_API';
@@ -690,6 +718,8 @@ export interface NormalizedFinding {
   remediation: string;
   evidenceSha256: string;
   fingerprint?: string;
+  issueKind?: 'ISSUE' | 'SECURITY_HOTSPOT';
+  hotspotReviewStatus?: 'TO_REVIEW' | 'ACKNOWLEDGED' | 'FIXED' | 'SAFE';
   inheritedFromRunId?: string;
   triageExpiresAt?: string | null;
   validationStatus: FindingValidationLifecycleState;
@@ -1035,7 +1065,11 @@ export interface SoftwareScoreCard {
     reliability: 'A' | 'B' | 'C' | 'D' | 'E';
     security: 'A' | 'B' | 'C' | 'D' | 'E';
     maintainability: 'A' | 'B' | 'C' | 'D' | 'E';
+    securityReview?: 'A' | 'B' | 'C' | 'D' | 'E';
+    securityReviewPercent?: number;
   };
+  securityReviewRating?: 'A' | 'B' | 'C' | 'D' | 'E';
+  securityReviewPercent?: number;
   veracity?: VeracityCheckResult;
   isPartialEvaluation?: boolean;
   unmeasuredCategories?: BenchmarkCategoryKey[];
@@ -1059,6 +1093,7 @@ export interface SoftwareScoreCard {
   };
   sbomSummary?: SbomDocumentBundle | null;
   scaCorrelations?: ScaVulnerabilityCorrelation[];
+  languageCoverageBreakdown?: LanguageCoverageEntry[];
 }
 
 export interface BenchmarkRunProgress {
@@ -1277,9 +1312,12 @@ export interface BenchmarkRun {
   benchmarkMatchDecision?: BenchmarkMatchDecision;
   sbomsBySoftware?: Record<string, SbomDocumentBundle>;
   scaCorrelationsBySoftware?: Record<string, ScaVulnerabilityCorrelation[]>;
+  forensicDissection?: ForensicDissectionReport;
+  forensicDissectionsBySoftware?: Record<string, ForensicDissectionReport>;
   referenceSnapshotsUsed?: ReferenceSnapshotRecord[];
   unifiedExecutions?: UnifiedExecutionRecord[];
   executionRecords?: UnifiedExecutionRecord[];
+  languageCoverageBreakdown?: LanguageCoverageEntry[];
   executiveSummary: string;
 }
 

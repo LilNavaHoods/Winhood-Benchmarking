@@ -115,9 +115,26 @@ COPY --from=worker-builder --chown=winhood:winhood /app/dist-server/scanner-work
 COPY --chown=winhood:winhood security/semgrep-offline-rules /opt/winhood-scanner-rules
 COPY --chown=winhood:winhood package.json LICENSE SECURITY.md ./
 
-RUN node -e "import('express').then(() => process.exit(0))" \
+RUN chmod -R a+rX /opt/winhood-scanner-rules \
+  && (cd /opt/winhood-scanner-rules \
+      && find . -maxdepth 2 -type f \( -name '*.yaml' -o -name '*.yml' \) \
+         | sed 's|^\./||' | sort | xargs sha256sum > /opt/winhood-scanner-rules/rules-manifest.sha256) \
+  && chown winhood:winhood /opt/winhood-scanner-rules/rules-manifest.sha256 \
+  && chmod 0444 /opt/winhood-scanner-rules/rules-manifest.sha256 \
+  && (cd /opt/winhood-scanner-rules && sha256sum -c rules-manifest.sha256 >/dev/null) \
+  && node -e "import('express').then(() => process.exit(0))" \
   && test -s /app/dist-server/scanner-worker.mjs \
   && test -s /opt/winhood-scanner-rules/winhood-core.yaml \
+  && test -s /opt/winhood-scanner-rules/rules-manifest.sha256 \
+  && test -s /opt/winhood-scanner-rules/packs/js-ts.yaml \
+  && test -s /opt/winhood-scanner-rules/packs/python.yaml \
+  && test -s /opt/winhood-scanner-rules/packs/java.yaml \
+  && test -s /opt/winhood-scanner-rules/packs/go.yaml \
+  && test -s /opt/winhood-scanner-rules/packs/csharp.yaml \
+  && test -s /opt/winhood-scanner-rules/packs/php-ruby.yaml \
+  && test -s /opt/winhood-scanner-rules/packs/c-cpp.yaml \
+  && test -s /opt/winhood-scanner-rules/packs/iac-docker-ci.yaml \
+  && test -s /opt/winhood-scanner-rules/packs/ai-llm.yaml \
   && test -s /opt/winhood-scanner-rules/eslint.config.mjs \
   && /opt/winhood-pytools/bin/ruff --version >/dev/null \
   && /opt/winhood-pytools/bin/bandit --version >/dev/null \

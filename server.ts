@@ -31,6 +31,7 @@ import { registerSecurityAndTotpRoutes } from './src/server/routes/securityAndTo
 import { registerProjectsAndBackupsRoutes } from './src/server/routes/projectsAndBackupsRoutes';
 import { registerBenchmarksAndTriageRoutes } from './src/server/routes/benchmarksAndTriageRoutes';
 import { registerScannerWorkerAndSonarRoutes } from './src/server/routes/scannerWorkerAndSonarRoutes';
+import { registerSecurityHotspotsRoutes } from './src/server/routes/securityHotspotsRoutes';
 
 export {
   resolveDeploymentMode,
@@ -58,6 +59,7 @@ export async function createWinHoodApp(options?: CreateWinHoodAppOptions) {
   registerProjectsAndBackupsRoutes(app, ctx);
   registerBenchmarksAndTriageRoutes(app, ctx);
   registerScannerWorkerAndSonarRoutes(app, ctx);
+  registerSecurityHotspotsRoutes(app, ctx);
 
   attachWinHoodApiFallbacks(app);
 

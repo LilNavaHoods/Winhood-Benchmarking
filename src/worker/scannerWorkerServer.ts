@@ -19,7 +19,12 @@ interface PinnedScannerRunnerSpec {
   toolId: ScannerToolId;
   binaryNames: string[];
   versionArgs: string[];
-  buildArgs: (workspaceDir: string, outFilePath: string, prereqPath?: string) => string[];
+  buildArgs: (
+    workspaceDir: string,
+    outFilePath: string,
+    prereqPath?: string,
+    isSelfTest?: boolean
+  ) => string[];
   outputFormat: 'JSON' | 'SARIF';
   readsFromFile?: boolean;
   validateParsedOutput: (parsed: unknown) => { valid: boolean; findingsCount: number };
@@ -564,6 +569,421 @@ export function validateOfflineDbManifest(
  * Tools requiring offline rules/databases NEVER report `OPERATIONAL` or "0 vulnerabilities"
  * when their local ruleset or vulnerability DB cache is missing, corrupted, or expired.
  */
+export const SEMGREP_OFFLINE_PACK_FILES = [
+  'js-ts.yaml',
+  'python.yaml',
+  'java.yaml',
+  'go.yaml',
+  'csharp.yaml',
+  'php-ruby.yaml',
+  'c-cpp.yaml',
+  'iac-docker-ci.yaml',
+  'ai-llm.yaml',
+] as const;
+
+export const SEMGREP_FULL_SCAN_MIN_TIMEOUT_MS = 90_000;
+export const SEMGREP_SELFTEST_TIMEOUT_MS = 30_000;
+
+export interface SemgrepRulesManifestValidationResult {
+  valid: boolean;
+  manifestPresent: boolean;
+  verifiedFiles: number;
+  errorCode?:
+    | 'INVALID_MANIFEST'
+    | 'SYMLINK_FORBIDDEN'
+    | 'PATH_ESCAPE_FORBIDDEN'
+    | 'MISSING_RULE_FILE'
+    | 'SHA256_MISMATCH';
+  reason?: string;
+}
+
+export interface SemgrepOfflineRulesInventory {
+  offlineRulesCount: number;
+  coreRulesCount: number;
+  packRulesCount: number;
+  availablePacks: string[];
+}
+
+const SEMGREP_EXTENSION_PACK_MAP: Readonly<Record<string, string>> = {
+  '.ts': 'js-ts.yaml',
+  '.tsx': 'js-ts.yaml',
+  '.js': 'js-ts.yaml',
+  '.jsx': 'js-ts.yaml',
+  '.mjs': 'js-ts.yaml',
+  '.cjs': 'js-ts.yaml',
+  '.py': 'python.yaml',
+  '.java': 'java.yaml',
+  '.go': 'go.yaml',
+  '.cs': 'csharp.yaml',
+  '.php': 'php-ruby.yaml',
+  '.rb': 'php-ruby.yaml',
+  '.c': 'c-cpp.yaml',
+  '.h': 'c-cpp.yaml',
+  '.cpp': 'c-cpp.yaml',
+  '.cc': 'c-cpp.yaml',
+  '.cxx': 'c-cpp.yaml',
+  '.hpp': 'c-cpp.yaml',
+  '.tf': 'iac-docker-ci.yaml',
+  '.hcl': 'iac-docker-ci.yaml',
+  '.yml': 'iac-docker-ci.yaml',
+  '.yaml': 'iac-docker-ci.yaml',
+};
+
+const AI_SDK_IMPORT_PATTERN =
+  /\b(?:openai|@anthropic-ai\/sdk|@google\/genai|google\.generativeai|anthropic|langchain)\b/i;
+
+function validateSemgrepManifestEntry(
+  line: string,
+  resolvedDir: string,
+  realDir: string
+): SemgrepRulesManifestValidationResult | null {
+  const match = line.match(/^([0-9a-f]{64})\s+\*?(.+)$/i);
+  if (!match) {
+    return {
+      valid: false,
+      manifestPresent: true,
+      verifiedFiles: 0,
+      errorCode: 'INVALID_MANIFEST',
+      reason: 'Linha malformada em rules-manifest.sha256 das regras offline do Semgrep.',
+    };
+  }
+  const expectedSha = match[1].toLowerCase();
+  const relPath = match[2].trim().replaceAll('\\', '/').replace(/^\.\//, '');
+  if (!relPath || path.isAbsolute(relPath) || relPath.split('/').includes('..')) {
+    return {
+      valid: false,
+      manifestPresent: true,
+      verifiedFiles: 0,
+      errorCode: 'PATH_ESCAPE_FORBIDDEN',
+      reason: `Caminho inválido em rules-manifest.sha256: ${relPath}.`,
+    };
+  }
+
+  const targetPath = path.resolve(resolvedDir, relPath);
+  if (!targetPath.startsWith(resolvedDir + path.sep)) {
+    return {
+      valid: false,
+      manifestPresent: true,
+      verifiedFiles: 0,
+      errorCode: 'PATH_ESCAPE_FORBIDDEN',
+      reason: `Escape de diretório bloqueado em rules-manifest.sha256: ${relPath}.`,
+    };
+  }
+
+  let st: fs.Stats;
+  try {
+    st = fs.lstatSync(targetPath);
+  } catch {
+    return {
+      valid: false,
+      manifestPresent: true,
+      verifiedFiles: 0,
+      errorCode: 'MISSING_RULE_FILE',
+      reason: `Arquivo de regras Semgrep ausente: ${relPath}.`,
+    };
+  }
+  if (st.isSymbolicLink() || !st.isFile()) {
+    return {
+      valid: false,
+      manifestPresent: true,
+      verifiedFiles: 0,
+      errorCode: 'SYMLINK_FORBIDDEN',
+      reason: `Arquivo de regras Semgrep inválido ou symlink proibido: ${relPath}.`,
+    };
+  }
+  const realTarget = fs.realpathSync(targetPath);
+  if (!realTarget.startsWith(realDir + path.sep)) {
+    return {
+      valid: false,
+      manifestPresent: true,
+      verifiedFiles: 0,
+      errorCode: 'PATH_ESCAPE_FORBIDDEN',
+      reason: `Caminho real fora do diretório de regras Semgrep: ${relPath}.`,
+    };
+  }
+
+  const actualSha = hashFileSha256Sync(realTarget);
+  if (actualSha !== expectedSha) {
+    return {
+      valid: false,
+      manifestPresent: true,
+      verifiedFiles: 0,
+      errorCode: 'SHA256_MISMATCH',
+      reason: `Corrupção ou adulteração detectada (SHA-256 divergente) na regra Semgrep: ${relPath}.`,
+    };
+  }
+  return null;
+}
+
+export function validateSemgrepRulesManifest(
+  rulesDir: string
+): SemgrepRulesManifestValidationResult {
+  const resolvedDir = path.resolve(rulesDir);
+  const manifestPath = path.join(resolvedDir, 'rules-manifest.sha256');
+  if (!fs.existsSync(manifestPath)) {
+    return { valid: true, manifestPresent: false, verifiedFiles: 0 };
+  }
+  let realDir: string;
+  try {
+    const manifestStat = fs.lstatSync(manifestPath);
+    if (manifestStat.isSymbolicLink() || !manifestStat.isFile()) {
+      return {
+        valid: false,
+        manifestPresent: true,
+        verifiedFiles: 0,
+        errorCode: 'SYMLINK_FORBIDDEN',
+        reason: 'rules-manifest.sha256 do Semgrep não é arquivo regular.',
+      };
+    }
+    realDir = fs.realpathSync(resolvedDir);
+    const realManifest = fs.realpathSync(manifestPath);
+    if (!realManifest.startsWith(realDir + path.sep)) {
+      return {
+        valid: false,
+        manifestPresent: true,
+        verifiedFiles: 0,
+        errorCode: 'PATH_ESCAPE_FORBIDDEN',
+        reason: 'rules-manifest.sha256 do Semgrep aponta fora do diretório autorizado.',
+      };
+    }
+  } catch {
+    return {
+      valid: false,
+      manifestPresent: true,
+      verifiedFiles: 0,
+      errorCode: 'INVALID_MANIFEST',
+      reason: 'Falha ao inspecionar rules-manifest.sha256 do Semgrep.',
+    };
+  }
+
+  const lines = fs
+    .readFileSync(manifestPath, 'utf8')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0 && !l.startsWith('#'));
+  if (lines.length === 0) {
+    return {
+      valid: false,
+      manifestPresent: true,
+      verifiedFiles: 0,
+      errorCode: 'INVALID_MANIFEST',
+      reason: 'rules-manifest.sha256 do Semgrep está vazio.',
+    };
+  }
+
+  for (const line of lines) {
+    const err = validateSemgrepManifestEntry(line, resolvedDir, realDir);
+    if (err) return err;
+  }
+  return { valid: true, manifestPresent: true, verifiedFiles: lines.length };
+}
+
+function countYamlRuleIdsInFile(filePath: string): number {
+  try {
+    const st = fs.lstatSync(filePath);
+    if (st.isSymbolicLink() || !st.isFile() || st.size > 4 * 1024 * 1024) return 0;
+    const content = fs.readFileSync(filePath, 'utf8');
+    const matches = content.match(/^\s*-\s+id:\s+\S+/gm);
+    return matches ? matches.length : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export function inspectSemgrepOfflineRulesInventory(
+  rulesDir: string
+): SemgrepOfflineRulesInventory {
+  const resolvedDir = path.resolve(rulesDir);
+  const corePath = path.join(resolvedDir, 'winhood-core.yaml');
+  const coreRulesCount = fs.existsSync(corePath) ? countYamlRuleIdsInFile(corePath) : 0;
+
+  const packsDir = path.join(resolvedDir, 'packs');
+  const availablePacks: string[] = [];
+  let packRulesCount = 0;
+
+  if (fs.existsSync(packsDir)) {
+    try {
+      const entries = fs.readdirSync(packsDir, { withFileTypes: true });
+      for (const entry of entries) {
+        if (!entry.isFile() || !/\.ya?ml$/i.test(entry.name)) continue;
+        const full = path.resolve(packsDir, entry.name);
+        if (!full.startsWith(packsDir + path.sep)) continue;
+        availablePacks.push(entry.name);
+        packRulesCount += countYamlRuleIdsInFile(full);
+      }
+      availablePacks.sort((a, b) => a.localeCompare(b));
+    } catch {
+      // Ignore unreadable packs dir
+    }
+  }
+
+  return {
+    offlineRulesCount: coreRulesCount + packRulesCount,
+    coreRulesCount,
+    packRulesCount,
+    availablePacks,
+  };
+}
+
+function fileContainsAiSdkReference(filePath: string): boolean {
+  try {
+    const st = fs.lstatSync(filePath);
+    if (st.isSymbolicLink() || !st.isFile() || st.size === 0 || st.size > 1024 * 1024) {
+      return false;
+    }
+    const fd = fs.openSync(filePath, 'r');
+    try {
+      const buf = Buffer.alloc(Math.min(st.size, 65_536));
+      const read = fs.readSync(fd, buf, 0, buf.length, 0);
+      return AI_SDK_IMPORT_PATTERN.test(buf.subarray(0, read).toString('utf8'));
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    return false;
+  }
+}
+
+function classifyFileForSemgrepPacks(
+  fileName: string,
+  fullPath: string,
+  packs: Set<string>,
+  aiProbeBudget: { remaining: number }
+): void {
+  const lowerName = fileName.toLowerCase();
+  if (/^dockerfile(?:\..+)?$/.test(lowerName)) {
+    packs.add('iac-docker-ci.yaml');
+    return;
+  }
+  const ext = path.extname(lowerName);
+  const mappedPack = SEMGREP_EXTENSION_PACK_MAP[ext];
+  if (mappedPack) {
+    packs.add(mappedPack);
+    if (mappedPack === 'js-ts.yaml' || mappedPack === 'python.yaml') {
+      packs.add('ai-llm.yaml');
+    }
+  }
+  if (!packs.has('ai-llm.yaml') && aiProbeBudget.remaining > 0) {
+    aiProbeBudget.remaining -= 1;
+    if (fileContainsAiSdkReference(fullPath)) {
+      packs.add('ai-llm.yaml');
+    }
+  }
+}
+
+function collectWorkspacePackNames(workspaceDir: string): Set<string> {
+  const matched = new Set<string>();
+  const resolvedWs = path.resolve(workspaceDir);
+  if (!fs.existsSync(resolvedWs)) return matched;
+
+  const aiProbeBudget = { remaining: 100 };
+  let visitedFiles = 0;
+
+  const walk = (dir: string, depth: number): void => {
+    if (depth > 10 || visitedFiles >= 5_000) return;
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (visitedFiles >= 5_000) return;
+      if (entry.name === '.git' || entry.name === 'node_modules' || entry.name === '.semgrep') {
+        continue;
+      }
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(full, depth + 1);
+      } else if (entry.isFile()) {
+        visitedFiles += 1;
+        classifyFileForSemgrepPacks(entry.name, full, matched, aiProbeBudget);
+      }
+    }
+  };
+
+  walk(resolvedWs, 0);
+  return matched;
+}
+
+export function selectSemgrepRuleConfigsForWorkspace(
+  workspaceDir: string,
+  rulesDir: string,
+  isSelfTest: boolean
+): string[] {
+  const resolvedRulesDir = path.resolve(rulesDir || '/opt/winhood-scanner-rules');
+  const corePath = path.join(resolvedRulesDir, 'winhood-core.yaml');
+  const hasCore = fs.existsSync(corePath);
+
+  if (isSelfTest) {
+    return hasCore ? [corePath] : [resolvedRulesDir];
+  }
+
+  const selected: string[] = hasCore ? [corePath] : [];
+  const packsDir = path.join(resolvedRulesDir, 'packs');
+  if (fs.existsSync(packsDir)) {
+    const matchedPacks = collectWorkspacePackNames(workspaceDir);
+    for (const packFile of SEMGREP_OFFLINE_PACK_FILES) {
+      if (!matchedPacks.has(packFile)) continue;
+      const candidate = path.resolve(packsDir, packFile);
+      if (!candidate.startsWith(packsDir + path.sep)) continue;
+      try {
+        const st = fs.lstatSync(candidate);
+        if (!st.isSymbolicLink() && st.isFile() && st.size > 20) {
+          selected.push(candidate);
+        }
+      } catch {
+        // Pack absent on disk; skip gracefully
+      }
+    }
+  }
+
+  return selected.length > 0 ? selected : [resolvedRulesDir];
+}
+
+function summarizeSelectedSemgrepPacks(
+  rulesDir: string | undefined,
+  configPaths: string[]
+): { offlineRulesCount: number; activeRulePacks: string[] } {
+  const resolvedBase = path.resolve(rulesDir || '/opt/winhood-scanner-rules');
+  let offlineRulesCount = 0;
+  const activeRulePacks: string[] = [];
+
+  for (const cfg of configPaths) {
+    offlineRulesCount += countYamlRuleIdsInFile(cfg);
+    const rel = path.relative(resolvedBase, cfg).replaceAll('\\', '/');
+    activeRulePacks.push(rel && !rel.startsWith('..') ? rel : path.basename(cfg));
+  }
+
+  return { offlineRulesCount, activeRulePacks };
+}
+
+function resolveEffectiveScannerTimeoutMs(
+  toolId: ScannerToolId,
+  timeoutMs: number,
+  isSelfTest?: boolean
+): number {
+  const requested =
+    toolId === 'semgrep' && !isSelfTest
+      ? Math.max(SEMGREP_FULL_SCAN_MIN_TIMEOUT_MS, timeoutMs)
+      : timeoutMs;
+  return Math.max(2_000, Math.min(180_000, requested));
+}
+
+function buildSemgrepRunMetadata(
+  toolId: ScannerToolId,
+  workspaceRoot: string,
+  rulesDir: string | undefined,
+  isSelfTest?: boolean
+): { offlineRulesCount: number; activeRulePacks: string[] } | undefined {
+  if (toolId !== 'semgrep') return undefined;
+  const baseRules = rulesDir || '/opt/winhood-scanner-rules';
+  return summarizeSelectedSemgrepPacks(
+    rulesDir,
+    selectSemgrepRuleConfigsForWorkspace(workspaceRoot, baseRules, isSelfTest === true)
+  );
+}
+
 export function checkToolOfflinePrerequisites(toolId: ScannerToolId): OfflinePrerequisiteResult {
   if (toolId === 'semgrep') {
     const candidates = [
@@ -584,6 +1004,16 @@ export function checkToolOfflinePrerequisites(toolId: ScannerToolId): OfflinePre
           }
         })
       ) {
+        const manifestCheck = validateSemgrepRulesManifest(resolved);
+        if (!manifestCheck.valid) {
+          return {
+            ready: false,
+            state: 'RULES_UNAVAILABLE',
+            reason:
+              manifestCheck.reason ||
+              'Falha na verificação SHA-256 de rules-manifest.sha256 das regras offline do Semgrep.',
+          };
+        }
         return { ready: true, resolvedPath: resolved };
       }
     }
@@ -804,14 +1234,20 @@ const PINNED_SCANNER_SPECS: Record<ScannerToolId, PinnedScannerRunnerSpec> = {
     toolId: 'semgrep',
     binaryNames: ['semgrep', 'opengrep'],
     versionArgs: ['--version'],
-    buildArgs: (ws, _outFile, rulesDir) => {
+    buildArgs: (ws, _outFile, rulesDir, isSelfTest) => {
       const baseRules = rulesDir || '/opt/winhood-scanner-rules';
-      const coreRulePath = path.join(baseRules, 'winhood-core.yaml');
-      const configTarget = fs.existsSync(coreRulePath) ? coreRulePath : baseRules;
+      const configTargets = selectSemgrepRuleConfigsForWorkspace(
+        ws,
+        baseRules,
+        isSelfTest === true
+      );
+      const configArgs: string[] = [];
+      for (const cfg of configTargets) {
+        configArgs.push('--config', cfg);
+      }
       return [
         'scan',
-        '--config',
-        configTarget,
+        ...configArgs,
         '--disable-version-check',
         '--json',
         '--quiet',
@@ -1408,6 +1844,7 @@ export async function runIsolatedScannerTool(params: {
   filesMap: Record<string, string>;
   timeoutMs: number;
   baseWorkspaceDir?: string;
+  isSelfTest?: boolean;
 }): Promise<ScannerToolJobOutput> {
   const spec = PINNED_SCANNER_SPECS[params.toolId];
   if (CANCELLED_JOB_IDS.has(params.jobId)) {
@@ -1461,6 +1898,11 @@ export async function runIsolatedScannerTool(params: {
   }
 
   const startMs = performance.now();
+  const effectiveTimeoutMs = resolveEffectiveScannerTimeoutMs(
+    params.toolId,
+    params.timeoutMs,
+    params.isSelfTest
+  );
 
   const { result } = await EphemeralWorkspaceManager.withWorkspace(
     {
@@ -1470,8 +1912,19 @@ export async function runIsolatedScannerTool(params: {
     },
     async (ws) => {
       const outFilePath = path.join(ws.rootPath, `.winhood_${params.toolId}_out.json`);
-      const args = spec.buildArgs(ws.rootPath, outFilePath, prereq.resolvedPath);
+      const args = spec.buildArgs(
+        ws.rootPath,
+        outFilePath,
+        prereq.resolvedPath,
+        params.isSelfTest
+      );
       const env = buildSanitizedScannerEnv(ws.rootPath);
+      const semgrepMeta = buildSemgrepRunMetadata(
+        params.toolId,
+        ws.rootPath,
+        prereq.resolvedPath,
+        params.isSelfTest
+      );
 
       const proc = await spawnManagedScannerProcess({
         jobId: params.jobId,
@@ -1480,7 +1933,7 @@ export async function runIsolatedScannerTool(params: {
         args,
         cwd: ws.rootPath,
         env,
-        timeoutMs: Math.max(2_000, Math.min(180_000, params.timeoutMs)),
+        timeoutMs: effectiveTimeoutMs,
       });
 
       const durationMs = Math.max(1, Math.round(performance.now() - startMs));
@@ -1512,8 +1965,11 @@ export async function runIsolatedScannerTool(params: {
           outputValidated: false,
           findingsCount: 0,
           rawOutputSha256: crypto.createHash('sha256').update('TIMED_OUT').digest('hex'),
-          limitations: [`Execução excedeu timeout de ${params.timeoutMs}ms e o grupo de processos foi encerrado.`],
+          limitations: [
+            `Execução excedeu timeout de ${effectiveTimeoutMs}ms e o grupo de processos foi encerrado.`,
+          ],
           errorMessage: 'SCANNER_EXECUTION_TIMED_OUT',
+          ...semgrepMeta,
         };
       }
 
@@ -1559,6 +2015,7 @@ export async function runIsolatedScannerTool(params: {
           rawOutputSha256,
           limitations: ['Saída vazia do analisador; resultado não pôde ser validado estruturalmente.'],
           errorMessage: (proc.stderr || proc.spawnError || '').slice(0, 400) || undefined,
+          ...semgrepMeta,
         };
       }
 
@@ -1582,6 +2039,7 @@ export async function runIsolatedScannerTool(params: {
           limitations: validation.valid
             ? []
             : ['Saída JSON/SARIF produzida pelo analisador não atendeu ao esquema esperado.'],
+          ...semgrepMeta,
         };
       } catch {
         return {
@@ -1596,6 +2054,7 @@ export async function runIsolatedScannerTool(params: {
           rawOutputSha256,
           limitations: ['Falha ao interpretar saída JSON/SARIF do analisador.'],
           errorMessage: (proc.stderr || rawOutput).slice(0, 400),
+          ...semgrepMeta,
         };
       }
     }
@@ -1662,8 +2121,9 @@ async function runToolPositiveSelfTest(
     jobId: `selftest-pos-${spec.toolId}`,
     toolId: spec.toolId,
     filesMap: spec.positiveTestFiles,
-    timeoutMs: 30_000,
+    timeoutMs: SEMGREP_SELFTEST_TIMEOUT_MS,
     baseWorkspaceDir,
+    isSelfTest: true,
   });
   if (posRun.state !== 'COMPLETED' || !posRun.outputValidated || posRun.findingsCount < minFindings) {
     return {
@@ -1723,6 +2183,20 @@ async function probeSingleToolCapability(
     };
   }
 
+  const semgrepCapabilityMeta =
+    catalogEntry.toolId === 'semgrep' && prereq.resolvedPath
+      ? (() => {
+          const inv = inspectSemgrepOfflineRulesInventory(prereq.resolvedPath);
+          return {
+            offlineRulesCount: inv.offlineRulesCount,
+            activeRulePacks: [
+              ...(inv.coreRulesCount > 0 ? ['winhood-core.yaml'] : []),
+              ...inv.availablePacks.map((pack) => `packs/${pack}`),
+            ],
+          };
+        })()
+      : undefined;
+
   if (!isContainerizedWorker && process.env.WINHOOD_ALLOW_WORKER_SELFTEST_HOST !== 'true') {
     return {
       ...base,
@@ -1736,6 +2210,7 @@ async function probeSingleToolCapability(
         'Binário detectado, porém isolamento de container worker não está ativo; execução bloqueada.',
       ],
       finalState: 'BLOCKED',
+      ...semgrepCapabilityMeta,
     };
   }
 
@@ -1743,8 +2218,9 @@ async function probeSingleToolCapability(
     jobId: `selftest-neg-${catalogEntry.toolId}`,
     toolId: catalogEntry.toolId,
     filesMap: spec.selfTestFiles,
-    timeoutMs: 30_000,
+    timeoutMs: SEMGREP_SELFTEST_TIMEOUT_MS,
     baseWorkspaceDir,
+    isSelfTest: true,
   });
 
   let operational = probeRun.state === 'COMPLETED' && probeRun.outputValidated;
@@ -1768,6 +2244,7 @@ async function probeSingleToolCapability(
     outputValidated: operational,
     limitations: probeLimitations,
     finalState: mapProbeFinalState(operational, probeRun.state),
+    ...semgrepCapabilityMeta,
   };
 }
 

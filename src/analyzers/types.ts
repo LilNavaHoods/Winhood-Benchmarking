@@ -13,7 +13,18 @@ export type SupportedAstLanguage =
   | 'C#'
   | 'Go'
   | 'Rust'
+  | 'PHP'
+  | 'C'
+  | 'C++'
+  | 'Kotlin'
+  | 'Ruby'
+  | 'Swift'
+  | 'Dart'
   | 'SQL'
+  | 'Shell'
+  | 'PowerShell'
+  | 'HTML'
+  | 'CSS'
   | 'Other';
 
 export interface AstFunctionNode {
@@ -63,6 +74,72 @@ export interface AstImportNode {
   lineNumber: number;
 }
 
+export type CleanCodeAttributeCategory =
+  | 'CONSISTENCY'
+  | 'INTENTIONALITY'
+  | 'ADAPTABILITY'
+  | 'RESPONSIBILITY';
+
+export type CleanCodeAttribute =
+  | 'FORMATTED'
+  | 'CONVENTIONAL'
+  | 'IDENTIFIABLE'
+  | 'CLEAR'
+  | 'LOGICAL'
+  | 'COMPLETE'
+  | 'EFFICIENT'
+  | 'FOCUSED'
+  | 'DISTINCT'
+  | 'MODULAR'
+  | 'TESTED'
+  | 'LAWFUL'
+  | 'TRUSTWORTHY'
+  | 'RESPECTFUL';
+
+export const CLEAN_CODE_ATTRIBUTE_TO_CATEGORY: Record<
+  CleanCodeAttribute,
+  CleanCodeAttributeCategory
+> = {
+  FORMATTED: 'CONSISTENCY',
+  CONVENTIONAL: 'CONSISTENCY',
+  IDENTIFIABLE: 'CONSISTENCY',
+  CLEAR: 'INTENTIONALITY',
+  LOGICAL: 'INTENTIONALITY',
+  COMPLETE: 'INTENTIONALITY',
+  EFFICIENT: 'INTENTIONALITY',
+  FOCUSED: 'ADAPTABILITY',
+  DISTINCT: 'ADAPTABILITY',
+  MODULAR: 'ADAPTABILITY',
+  TESTED: 'ADAPTABILITY',
+  LAWFUL: 'RESPONSIBILITY',
+  TRUSTWORTHY: 'RESPONSIBILITY',
+  RESPECTFUL: 'RESPONSIBILITY',
+};
+
+export type SoftwareQuality = 'SECURITY' | 'RELIABILITY' | 'MAINTAINABILITY';
+
+export type SoftwareQualitySeverity = 'BLOCKER' | 'HIGH' | 'MEDIUM' | 'LOW' | 'INFO';
+
+export interface SoftwareQualityImpact {
+  softwareQuality: SoftwareQuality;
+  severity: SoftwareQualitySeverity;
+}
+
+export type IssueKind = 'ISSUE' | 'SECURITY_HOTSPOT';
+
+export type HotspotReviewStatus = 'TO_REVIEW' | 'ACKNOWLEDGED' | 'FIXED' | 'SAFE';
+
+export interface RuleStandardsMapping {
+  owasp2025?: string[];
+  owaspLlm?: string[];
+  owaspMobile2024?: string[];
+  asvs?: string[];
+  cweTop25?: boolean;
+  pciDss?: string[];
+  nistSsdf?: string[];
+  disaStig?: string[];
+}
+
 export interface AstIssueCandidate {
   ruleId: string;
   title: string;
@@ -81,23 +158,41 @@ export interface AstIssueCandidate {
   confidence: 'HIGH' | 'MEDIUM' | 'LOW';
   effortMinutes: number;
   executionFlows?: CodeExecutionFlowStep[];
+  issueKind?: IssueKind;
+  cleanCodeAttribute?: CleanCodeAttribute;
+  cleanCodeCategory?: CleanCodeAttributeCategory;
+  impacts?: SoftwareQualityImpact[];
+  standards?: RuleStandardsMapping;
+  tags?: string[];
 }
 
 export type AstAnalyticalDepth =
   | 'FULL_AST'
+  | 'TREE_SITTER_AST'
   | 'STRUCTURAL_AST'
+  | 'IAC_STRUCTURAL'
   | 'PARTIAL_RECOVERY'
+  | 'UNSUPPORTED';
+
+export type AstParserKind =
+  | 'BABEL_AST'
+  | 'TREE_SITTER_WASM'
+  | 'STRUCTURAL_PARSER'
+  | 'IAC_PARSER'
   | 'UNSUPPORTED';
 
 export interface AstParseResult {
   filePath: string;
   language: SupportedAstLanguage;
+  detectedFormat?: PluginSupportedLanguage;
   astParsed: boolean;
-  parserKind: 'BABEL_AST' | 'STRUCTURAL_PARSER' | 'UNSUPPORTED';
+  parserKind: AstParserKind;
   analyticalDepth?: AstAnalyticalDepth;
   errorCount?: number;
   parserEngine: string;
   loc: number;
+  codeLines?: number;
+  commentLines?: number;
   cyclomaticComplexity: number;
   cognitiveComplexity: number;
   imports: AstImportNode[];
@@ -109,6 +204,7 @@ export interface AstParseResult {
   hasWeakCryptoSignals: boolean;
   hasPreparedStatementSignals: boolean;
   todoCommentLines?: number[];
+  limitations?: string[];
 }
 
 export interface AnalysisScope {
@@ -143,6 +239,12 @@ export interface RuleDefinition {
   packId: string;
   positiveExamples?: string[];
   negativeExamples?: string[];
+  issueKind?: IssueKind;
+  cleanCodeAttribute?: CleanCodeAttribute;
+  cleanCodeCategory?: CleanCodeAttributeCategory;
+  impacts?: SoftwareQualityImpact[];
+  standards?: RuleStandardsMapping;
+  tags?: string[];
 }
 
 export interface RulePackMetadata {
@@ -187,8 +289,14 @@ export type PluginSupportedLanguage =
   | SupportedAstLanguage
   | 'Terraform'
   | 'Kubernetes'
+  | 'Helm'
   | 'Dockerfile'
-  | 'GitHubActions';
+  | 'GitHubActions'
+  | 'GitLabCI'
+  | 'Ansible'
+  | 'CloudFormation'
+  | 'YAML'
+  | 'JSON';
 
 export interface AnalyzerPluginContext {
   scope: AnalysisScope;

@@ -1,10 +1,25 @@
+import path from 'node:path';
 import { parse as babelParse, type ParserPlugin } from '@babel/parser';
+import {
+  detectPluginFormat,
+  parseCssStructuralAst,
+  parseExtendedBraceLanguage,
+  parseHtmlStructuralAst,
+  parseIacConfigStructural,
+  parsePowerShellStructuralAst,
+  parseRubyStructuralAst,
+  parseShellStructuralAst,
+} from './ExtendedLanguageParsers';
+import { TreeSitterBridge } from './TreeSitterBridge';
 import type {
+  AstAnalyticalDepth,
   AstCallSite,
   AstFunctionNode,
   AstImportNode,
   AstIssueCandidate,
   AstParseResult,
+  AstParserKind,
+  PluginSupportedLanguage,
   SupportedAstLanguage,
 } from './types';
 
@@ -207,49 +222,202 @@ function tokenizeGenericSource(
   return tokens;
 }
 
+const EXTENSION_TO_LANGUAGE: Record<string, SupportedAstLanguage> = {
+  '.ts': 'TypeScript',
+  '.tsx': 'TypeScript',
+  '.mts': 'TypeScript',
+  '.cts': 'TypeScript',
+  '.js': 'JavaScript',
+  '.jsx': 'JavaScript',
+  '.mjs': 'JavaScript',
+  '.cjs': 'JavaScript',
+  '.py': 'Python',
+  '.pyi': 'Python',
+  '.java': 'Java',
+  '.cs': 'C#',
+  '.go': 'Go',
+  '.rs': 'Rust',
+  '.php': 'PHP',
+  '.phtml': 'PHP',
+  '.c': 'C',
+  '.h': 'C',
+  '.cpp': 'C++',
+  '.cc': 'C++',
+  '.cxx': 'C++',
+  '.hpp': 'C++',
+  '.hh': 'C++',
+  '.hxx': 'C++',
+  '.kt': 'Kotlin',
+  '.kts': 'Kotlin',
+  '.rb': 'Ruby',
+  '.rake': 'Ruby',
+  '.swift': 'Swift',
+  '.dart': 'Dart',
+  '.sql': 'SQL',
+  '.psql': 'SQL',
+  '.plsql': 'SQL',
+  '.sh': 'Shell',
+  '.bash': 'Shell',
+  '.zsh': 'Shell',
+  '.ps1': 'PowerShell',
+  '.psm1': 'PowerShell',
+  '.psd1': 'PowerShell',
+  '.html': 'HTML',
+  '.htm': 'HTML',
+  '.css': 'CSS',
+  '.scss': 'CSS',
+  '.sass': 'CSS',
+  '.less': 'CSS',
+};
+
+const IAC_CONFIG_FORMATS = new Set<PluginSupportedLanguage>([
+  'Terraform',
+  'Kubernetes',
+  'Helm',
+  'Dockerfile',
+  'GitHubActions',
+  'GitLabCI',
+  'Ansible',
+  'CloudFormation',
+  'YAML',
+  'JSON',
+]);
+
+export type AnalyticalCapabilityTier = 'A' | 'B' | 'C';
+
+export interface LanguageAnalyticalCapability {
+  language: PluginSupportedLanguage;
+  tier: AnalyticalCapabilityTier;
+  parserKind: AstParserKind;
+  analyticalDepth: AstAnalyticalDepth;
+  analysisModeKinds: Array<
+    | 'FULL_AST'
+    | 'TREE_SITTER_AST'
+    | 'STRUCTURAL_AST'
+    | 'IAC_STRUCTURAL'
+    | 'LEXICAL'
+    | 'RULE_BASED'
+    | 'INTERPROCEDURAL'
+    | 'INTRAPROCEDURAL'
+    | 'NOT_EXECUTED'
+  >;
+  taintScope: 'INTERPROCEDURAL' | 'INTRAPROCEDURAL' | 'NONE';
+  parserEngine: string;
+  supportsCrossFileTaint: boolean;
+  supportsFullSyntaxTree: boolean;
+  treeSitterWasmAvailable?: boolean;
+  limitations: string[];
+}
+
+function buildTierBCapability(
+  language: SupportedAstLanguage,
+  tier: AnalyticalCapabilityTier,
+  fallbackEngine: string,
+  taintScope: 'INTERPROCEDURAL' | 'INTRAPROCEDURAL' | 'NONE',
+  supportsCrossFileTaint: boolean,
+  baseLimitations: string[]
+): LanguageAnalyticalCapability {
+  const hasWasm = TreeSitterBridge.isGrammarAvailable(language);
+  const wasmFile = TreeSitterBridge.getGrammarFileName(language);
+  const slug = language.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+  const limitations = hasWasm
+    ? baseLimitations
+    : [
+        ...baseLimitations,
+        ...(wasmFile
+          ? [
+              `Gramática Tree-sitter WASM offline (${wasmFile}) não instalada neste host; operando em fallback estrutural honesto (STRUCTURAL_AST).`,
+            ]
+          : []),
+      ];
+
+  return {
+    language,
+    tier,
+    parserKind: hasWasm ? 'TREE_SITTER_WASM' : 'STRUCTURAL_PARSER',
+    analyticalDepth: hasWasm ? 'TREE_SITTER_AST' : 'STRUCTURAL_AST',
+    analysisModeKinds: hasWasm
+      ? ['TREE_SITTER_AST', taintScope === 'NONE' ? 'RULE_BASED' : taintScope, 'RULE_BASED']
+      : ['STRUCTURAL_AST', 'LEXICAL', taintScope === 'NONE' ? 'RULE_BASED' : taintScope, 'RULE_BASED'],
+    taintScope,
+    parserEngine: hasWasm ? `web-tree-sitter-wasm-${slug}` : fallbackEngine,
+    supportsCrossFileTaint,
+    supportsFullSyntaxTree: hasWasm,
+    treeSitterWasmAvailable: hasWasm,
+    limitations,
+  };
+}
+
+function buildTierCIacCapability(
+  language: PluginSupportedLanguage,
+  parserEngine: string,
+  limitation: string
+): LanguageAnalyticalCapability {
+  return {
+    language,
+    tier: 'C',
+    parserKind: 'IAC_PARSER',
+    analyticalDepth: 'IAC_STRUCTURAL',
+    analysisModeKinds: ['IAC_STRUCTURAL', 'RULE_BASED'],
+    taintScope: 'NONE',
+    parserEngine,
+    supportsCrossFileTaint: false,
+    supportsFullSyntaxTree: false,
+    treeSitterWasmAvailable: false,
+    limitations: [limitation],
+  };
+}
+
+function resolveAnalyticalDepth(rawResult: AstParseResult): AstAnalyticalDepth {
+  if (rawResult.parserKind === 'UNSUPPORTED' || !rawResult.astParsed) {
+    return 'UNSUPPORTED';
+  }
+  if ((rawResult.errorCount ?? 0) > 0) {
+    return 'PARTIAL_RECOVERY';
+  }
+  if (rawResult.parserKind === 'BABEL_AST') return 'FULL_AST';
+  if (rawResult.parserKind === 'TREE_SITTER_WASM') return 'TREE_SITTER_AST';
+  if (rawResult.parserKind === 'IAC_PARSER') return 'IAC_STRUCTURAL';
+  return 'STRUCTURAL_AST';
+}
+
+function attachLineMetrics(result: AstParseResult, content: string): AstParseResult {
+  if (result.codeLines !== undefined && result.commentLines !== undefined) {
+    return result;
+  }
+  const lines = content.split(/\r?\n/);
+  const nonEmpty = lines.filter((l) => l.trim().length > 0).length;
+  const codeLines = result.loc;
+  const commentLines = Math.max(0, nonEmpty - codeLines);
+  return {
+    ...result,
+    codeLines,
+    commentLines,
+  };
+}
+
 /**
- * ParserRegistry (P1)
- * - Uses real TypeScript Compiler AST (`typescript` package) for TS/TSX/JS/JSX.
- * - Uses structural token-stream AST builders for Python, Java, C#, Go, Rust, SQL.
- * - Only marks `astParsed = true` when a genuine structural parse was performed.
+ * ParserRegistry (M2 — 24+ Languages & Formats, 3 Analytical Tiers)
+ * - Tier A: @babel/parser real AST + Interprocedural Taint (TypeScript, JavaScript) & Python.
+ * - Tier B: Offline Tree-sitter WASM (when .wasm is present locally) with transparent fallback to dedicated structural parsers.
+ * - Tier C: Structural IaC/Config/Web/Script parsers + dedicated security plugins.
  */
 export class ParserRegistry {
   public static detectLanguage(filePath: string): SupportedAstLanguage {
-    const lower = filePath.toLowerCase();
-    if (lower.endsWith('.ts') || lower.endsWith('.tsx')) return 'TypeScript';
-    if (lower.endsWith('.js') || lower.endsWith('.jsx') || lower.endsWith('.mjs') || lower.endsWith('.cjs'))
-      return 'JavaScript';
-    if (lower.endsWith('.py')) return 'Python';
-    if (lower.endsWith('.java')) return 'Java';
-    if (lower.endsWith('.cs')) return 'C#';
-    if (lower.endsWith('.go')) return 'Go';
-    if (lower.endsWith('.rs')) return 'Rust';
-    if (lower.endsWith('.sql')) return 'SQL';
-    return 'Other';
+    const ext = path.extname(filePath).toLowerCase();
+    return EXTENSION_TO_LANGUAGE[ext] || 'Other';
   }
 
-  public static getLanguageAnalyticalCapabilities(): Array<{
-    language: SupportedAstLanguage;
-    parserKind: 'BABEL_AST' | 'STRUCTURAL_PARSER';
-    analyticalDepth: 'FULL_AST' | 'STRUCTURAL_AST';
-    analysisModeKinds: Array<
-      | 'FULL_AST'
-      | 'STRUCTURAL_AST'
-      | 'LEXICAL'
-      | 'RULE_BASED'
-      | 'INTERPROCEDURAL'
-      | 'INTRAPROCEDURAL'
-      | 'NOT_EXECUTED'
-    >;
-    taintScope: 'INTERPROCEDURAL' | 'INTRAPROCEDURAL' | 'NONE';
-    parserEngine: string;
-    supportsCrossFileTaint: boolean;
-    supportsFullSyntaxTree: boolean;
-    limitations: string[];
-  }> {
+  public static detectFormat(filePath: string, content = ''): PluginSupportedLanguage {
+    return detectPluginFormat(filePath, content);
+  }
+
+  public static getLanguageAnalyticalCapabilities(): LanguageAnalyticalCapability[] {
     return [
+      // Tier A: FULL_AST + Interprocedural Taint
       {
         language: 'TypeScript',
+        tier: 'A',
         parserKind: 'BABEL_AST',
         analyticalDepth: 'FULL_AST',
         analysisModeKinds: ['FULL_AST', 'INTERPROCEDURAL', 'INTRAPROCEDURAL', 'RULE_BASED'],
@@ -257,6 +425,7 @@ export class ParserRegistry {
         parserEngine: '@babel/parser',
         supportsCrossFileTaint: true,
         supportsFullSyntaxTree: true,
+        treeSitterWasmAvailable: false,
         limitations: [
           'Resolução de chamadas dinâmicas (bracket dispatch, Reflection, eval) é sinalizada como caminho incompleto / confiança reduzida.',
           'Sem compilação de projeto completo (tsc type-checker cross-package); tipos inferidos de dependências externas em node_modules não são resolvidos.',
@@ -264,6 +433,7 @@ export class ParserRegistry {
       },
       {
         language: 'JavaScript',
+        tier: 'A',
         parserKind: 'BABEL_AST',
         analyticalDepth: 'FULL_AST',
         analysisModeKinds: ['FULL_AST', 'INTERPROCEDURAL', 'INTRAPROCEDURAL', 'RULE_BASED'],
@@ -271,105 +441,219 @@ export class ParserRegistry {
         parserEngine: '@babel/parser',
         supportsCrossFileTaint: true,
         supportsFullSyntaxTree: true,
+        treeSitterWasmAvailable: false,
         limitations: [
           'Despacho dinâmico em protótipos ou objetos mutados em runtime é sinalizado como caminho incompleto / confiança reduzida.',
           'Análise sensível a caminho completo (path-sensitive symbolic execution) não é executada nativamente.',
         ],
       },
-      ...[
-        'Python|winhood-python-token-ast-v1|INTERPROCEDURAL|1|STRUCTURAL_AST,LEXICAL,INTERPROCEDURAL,RULE_BASED|Parser estrutural baseado em tokens/indentação (não utiliza AST completo do interpretador CPython).;;Metaprogramação, decorators complexos e atribuições dinâmicas requerem analisador externo isolado (Ruff/Bandit/Semgrep) no scanner worker.',
-        'Java|winhood-java-token-ast-v1|INTERPROCEDURAL|1|STRUCTURAL_AST,LEXICAL,INTERPROCEDURAL,RULE_BASED|Parser estrutural baseado em tokens/blocos (sem resolução de bytecode javac ou hierarquia completa de herança/DI Spring).;;Para cobertura semântica completa de bytecode, utilize SpotBugs/Semgrep/CodeQL no worker isolado.',
-        'C#|winhood-csharp-token-ast-v1|INTERPROCEDURAL|1|STRUCTURAL_AST,LEXICAL,INTERPROCEDURAL,RULE_BASED|Parser estrutural baseado em tokens/blocos (sem compilação Roslyn/MSBuild nativa no motor embarcado).;;Resolução semântica de LINQ/EF Core e injeção de dependência ASP.NET requer Roslyn Analyzers ou Semgrep no worker isolado.',
-        'Go|winhood-go-token-ast-v1|INTERPROCEDURAL|1|STRUCTURAL_AST,LEXICAL,INTERPROCEDURAL,RULE_BASED|Parser estrutural baseado em tokens/blocos (sem go/types ou análise de canais/goroutines em SSA).',
-        'Rust|winhood-rust-token-ast-v1|INTRAPROCEDURAL|0|STRUCTURAL_AST,LEXICAL,INTRAPROCEDURAL,RULE_BASED|Parser estrutural baseado em tokens/blocos (sem rustc/MIR/borrow-checker ou expansão de macros procedurais).;;Foco em blocos unsafe, FFI e padrões estruturais explícitos.',
-        'SQL|winhood-sql-token-ast-v1|NONE|0|LEXICAL,RULE_BASED|Análise léxica e baseada em regras para DDL/DML e esquema (sem plano de execução ou dialeto completo de stored procedures).',
-      ]
-        .join('\n')
-        .split('\n')
-        .map((row) => {
-          const [language, parserEngine, taintScope, crossFileFlag, modesCsv, limsRaw] = row.split('|');
-          return {
-            language: language as SupportedAstLanguage,
-            parserKind: 'STRUCTURAL_PARSER' as const,
-            analyticalDepth: 'STRUCTURAL_AST' as const,
-            analysisModeKinds: modesCsv.split(',') as Array<
-              | 'FULL_AST'
-              | 'STRUCTURAL_AST'
-              | 'LEXICAL'
-              | 'RULE_BASED'
-              | 'INTERPROCEDURAL'
-              | 'INTRAPROCEDURAL'
-              | 'NOT_EXECUTED'
-            >,
-            taintScope: taintScope as 'INTERPROCEDURAL' | 'INTRAPROCEDURAL' | 'NONE',
-            parserEngine,
-            supportsCrossFileTaint: crossFileFlag === '1',
-            supportsFullSyntaxTree: false,
-            limitations: limsRaw.split(';;'),
-          };
-        }),
+      buildTierBCapability(
+        'Python',
+        'A',
+        'winhood-python-structural-ast-v2',
+        'INTERPROCEDURAL',
+        true,
+        [
+          'Parser estrutural baseado em tokens/indentação ou Tree-sitter WASM local (não utiliza AST interno do interpretador CPython).',
+          'Metaprogramação, decorators complexos e atribuições dinâmicas requerem analisador externo isolado (Ruff/Bandit/Semgrep) no scanner worker.',
+        ]
+      ),
+      // Tier B: TREE_SITTER_AST / STRUCTURAL_AST + Semgrep Worker
+      buildTierBCapability('Java', 'B', 'winhood-java-structural-ast-v2', 'INTERPROCEDURAL', true, [
+        'Sem resolução de bytecode javac ou hierarquia completa de herança/DI Spring; complemente com SpotBugs/Semgrep no worker isolado.',
+      ]),
+      buildTierBCapability('C#', 'B', 'winhood-c#-structural-ast-v2', 'INTERPROCEDURAL', true, [
+        'Sem compilação Roslyn/MSBuild nativa no motor embarcado; LINQ/EF Core e DI ASP.NET exigem Roslyn/Semgrep no worker.',
+      ]),
+      buildTierBCapability('Go', 'B', 'winhood-go-structural-ast-v2', 'INTERPROCEDURAL', true, [
+        'Sem go/types ou análise SSA completa de canais e goroutines.',
+      ]),
+      buildTierBCapability('Rust', 'B', 'winhood-rust-structural-ast-v2', 'INTRAPROCEDURAL', false, [
+        'Sem rustc/MIR/borrow-checker ou expansão de macros procedurais; foco em blocos unsafe, FFI e padrões estruturais.',
+      ]),
+      buildTierBCapability('PHP', 'B', 'winhood-php-structural-ast-v1', 'INTRAPROCEDURAL', false, [
+        'Sem resolução dinâmica de autoloader Composer, variáveis variáveis ($$var) ou eval em runtime.',
+      ]),
+      buildTierBCapability('C', 'B', 'winhood-c-structural-ast-v1', 'INTRAPROCEDURAL', false, [
+        'Análise estrutural sem Compilation Database (compile_commands.json) — macros complexas de pré-processador e regras MISRA completas exigem compilação nativa.',
+      ]),
+      buildTierBCapability('C++', 'B', 'winhood-cpp-structural-ast-v1', 'INTRAPROCEDURAL', false, [
+        'Análise estrutural sem Compilation Database (compile_commands.json) — templates avançados e regras MISRA C++ completas exigem clang/compile_commands.json.',
+      ]),
+      buildTierBCapability('Kotlin', 'B', 'winhood-kotlin-structural-ast-v1', 'INTRAPROCEDURAL', false, [
+        'Sem compilador kotlinc ou resolução completa de coroutines/extensões multi-arquivo.',
+      ]),
+      buildTierBCapability('Ruby', 'B', 'winhood-ruby-structural-ast-v1', 'INTRAPROCEDURAL', false, [
+        'Metaprogramação dinâmica (method_missing, define_method) não é resolvida estaticamente sem execução.',
+      ]),
+      buildTierBCapability('Swift', 'B', 'winhood-swift-structural-ast-v1', 'INTRAPROCEDURAL', false, [
+        'Sem SwiftSyntax/SDK Apple completo; análise focada em funções, imports, complexidade e chamadas.',
+      ]),
+      buildTierBCapability('Dart', 'B', 'winhood-dart-structural-ast-v1', 'INTRAPROCEDURAL', false, [
+        'Sem Dart Analyzer SDK completo; foco em funções, imports, complexidade e fluxos estruturais.',
+      ]),
+      buildTierBCapability('SQL', 'B', 'winhood-sql-token-ast-v1', 'NONE', false, [
+        'Análise léxica/estrutural para DDL/DML e esquema (sem plano de execução ou dialeto completo de stored procedures).',
+      ]),
+      // Tier C: IAC_STRUCTURAL + Secrets/Config & Scripts/Web
+      buildTierCIacCapability('Terraform', 'winhood-iac-terraform-structural-v1', 'Análise estrutural HCL/Terraform sem avaliação de providers/state remoto.'),
+      buildTierCIacCapability('Dockerfile', 'winhood-iac-dockerfile-structural-v1', 'Análise estrutural de instruções Dockerfile sem inspeção de camadas da imagem base.'),
+      buildTierCIacCapability('Kubernetes', 'winhood-iac-kubernetes-structural-v1', 'Análise estrutural de manifestos YAML Kubernetes sem resolução de admission controllers.'),
+      buildTierCIacCapability('Helm', 'winhood-iac-helm-structural-v1', 'Análise estrutural de charts e templates Helm sem renderização helm template completa.'),
+      buildTierCIacCapability('GitHubActions', 'winhood-iac-githubactions-structural-v1', 'Análise estrutural de workflows GitHub Actions (permissões, pinagem e expressões).'),
+      buildTierCIacCapability('GitLabCI', 'winhood-iac-gitlabci-structural-v1', 'Análise estrutural de pipelines .gitlab-ci.yml (imagens, privilégios, jobs de segurança e variáveis).'),
+      buildTierCIacCapability('Ansible', 'winhood-iac-ansible-structural-v1', 'Análise estrutural de playbooks e tasks Ansible (escalação become e validação TLS).'),
+      buildTierCIacCapability('CloudFormation', 'winhood-iac-cloudformation-structural-v1', 'Análise estrutural de templates AWS CloudFormation (Security Groups, S3 e IAM).'),
+      buildTierCIacCapability('YAML', 'winhood-iac-yaml-structural-v1', 'Análise estrutural de configuração YAML e detecção de segredos.'),
+      buildTierCIacCapability('JSON', 'winhood-iac-json-structural-v1', 'Validação sintática JSON, análise de manifestos e detecção de segredos.'),
+      buildTierCIacCapability('Shell', 'winhood-shell-structural-ast-v1', 'Análise estrutural de scripts Shell/Bash/Zsh (funções, complexidade e comandos de risco).'),
+      buildTierCIacCapability('PowerShell', 'winhood-powershell-structural-ast-v1', 'Análise estrutural de scripts PowerShell (funções, cmdlets, IEX e validação TLS).'),
+      buildTierCIacCapability('HTML', 'winhood-html-structural-v1', 'Análise estrutural HTML/DOM (SRI em CDN, nonce CSP e target=_blank).'),
+      buildTierCIacCapability('CSS', 'winhood-css-structural-v1', 'Análise estrutural CSS/SCSS/LESS (@import inseguro e referências externas).'),
     ];
+  }
+
+  private static parseDedicatedLanguage(
+    filePath: string,
+    content: string,
+    language: SupportedAstLanguage,
+    extraLimitations: string[]
+  ): AstParseResult | null {
+    const withLims = (res: AstParseResult, format: PluginSupportedLanguage): AstParseResult => ({
+      ...res,
+      detectedFormat: format,
+      limitations: [...(res.limitations || []), ...extraLimitations],
+    });
+
+    const handlers: Partial<Record<SupportedAstLanguage, () => AstParseResult>> = {
+      Python: () => withLims(ParserRegistry.parsePythonStructuralAst(filePath, content), 'Python'),
+      Java: () => withLims(ParserRegistry.parseBraceLanguageStructuralAst(filePath, content, 'Java'), 'Java'),
+      'C#': () => withLims(ParserRegistry.parseBraceLanguageStructuralAst(filePath, content, 'C#'), 'C#'),
+      Go: () => withLims(ParserRegistry.parseBraceLanguageStructuralAst(filePath, content, 'Go'), 'Go'),
+      Rust: () => withLims(ParserRegistry.parseBraceLanguageStructuralAst(filePath, content, 'Rust'), 'Rust'),
+      SQL: () => withLims(ParserRegistry.parseSqlAst(filePath, content), 'SQL'),
+      PHP: () => parseExtendedBraceLanguage(filePath, content, 'PHP', extraLimitations),
+      C: () => parseExtendedBraceLanguage(filePath, content, 'C', extraLimitations),
+      'C++': () => parseExtendedBraceLanguage(filePath, content, 'C++', extraLimitations),
+      Kotlin: () => parseExtendedBraceLanguage(filePath, content, 'Kotlin', extraLimitations),
+      Swift: () => parseExtendedBraceLanguage(filePath, content, 'Swift', extraLimitations),
+      Dart: () => parseExtendedBraceLanguage(filePath, content, 'Dart', extraLimitations),
+      Ruby: () => parseRubyStructuralAst(filePath, content, extraLimitations),
+      Shell: () => parseShellStructuralAst(filePath, content, extraLimitations),
+      PowerShell: () => parsePowerShellStructuralAst(filePath, content, extraLimitations),
+      HTML: () => parseHtmlStructuralAst(filePath, content),
+      CSS: () => parseCssStructuralAst(filePath, content),
+    };
+
+    const handler = handlers[language];
+    return handler ? handler() : null;
+  }
+
+  private static finalizeParseResult(rawResult: AstParseResult, content: string): AstParseResult {
+    const withLines = attachLineMetrics(rawResult, content);
+    const analyticalDepth = resolveAnalyticalDepth(withLines);
+    const calibratedIssues =
+      analyticalDepth === 'PARTIAL_RECOVERY'
+        ? withLines.issues.map((iss) => ({
+            ...iss,
+            confidence: iss.confidence === 'HIGH' ? ('MEDIUM' as const) : iss.confidence,
+          }))
+        : withLines.issues;
+
+    return {
+      ...withLines,
+      analyticalDepth,
+      issues: calibratedIssues,
+    };
   }
 
   public static parseFile(filePath: string, content: string): AstParseResult {
     const language = ParserRegistry.detectLanguage(filePath);
-    let rawResult: AstParseResult;
+
     if (language === 'TypeScript' || language === 'JavaScript') {
-      rawResult = ParserRegistry.parseTypeScriptOrJsAst(filePath, content, language);
-    } else if (language === 'Python') {
-      rawResult = ParserRegistry.parsePythonStructuralAst(filePath, content);
-    } else if (language === 'Java' || language === 'C#' || language === 'Go' || language === 'Rust') {
-      rawResult = ParserRegistry.parseBraceLanguageStructuralAst(filePath, content, language);
-    } else if (language === 'SQL') {
-      rawResult = ParserRegistry.parseSqlAst(filePath, content);
-    } else {
-      const lines = content.split(/\r?\n/);
-      rawResult = {
-        filePath,
-        language,
-        astParsed: false,
-        parserKind: 'UNSUPPORTED',
-        analyticalDepth: 'UNSUPPORTED',
-        errorCount: 0,
-        parserEngine: 'UNSUPPORTED_EXTENSION',
-        loc: lines.filter((l) => l.trim().length > 0).length,
-        cyclomaticComplexity: 1,
-        cognitiveComplexity: 0,
-        imports: [],
-        functions: [],
-        callSites: [],
-        issues: [],
-        hasAuditSignals: false,
-        hasCryptoSignals: false,
-        hasWeakCryptoSignals: false,
-        hasPreparedStatementSignals: false,
-      };
+      const raw = ParserRegistry.parseTypeScriptOrJsAst(filePath, content, language);
+      return ParserRegistry.finalizeParseResult({ ...raw, detectedFormat: language }, content);
     }
 
-    const errCount = rawResult.errorCount ?? 0;
-    const analyticalDepth =
-      rawResult.parserKind === 'UNSUPPORTED' || !rawResult.astParsed
-        ? 'UNSUPPORTED'
-        : errCount > 0
-          ? 'PARTIAL_RECOVERY'
-          : rawResult.parserKind === 'BABEL_AST'
-            ? 'FULL_AST'
-            : 'STRUCTURAL_AST';
+    if (language !== 'Other') {
+      const tsOutcome = TreeSitterBridge.tryParseCachedSync(filePath, content, language);
+      if (tsOutcome.available && tsOutcome.result) {
+        const structural = ParserRegistry.parseDedicatedLanguage(filePath, content, language, []);
+        const merged: AstParseResult = {
+          ...tsOutcome.result,
+          issues: structural?.issues || tsOutcome.result.issues,
+          hasPreparedStatementSignals:
+            tsOutcome.result.hasPreparedStatementSignals || Boolean(structural?.hasPreparedStatementSignals),
+          hasCryptoSignals: tsOutcome.result.hasCryptoSignals || Boolean(structural?.hasCryptoSignals),
+          hasWeakCryptoSignals: tsOutcome.result.hasWeakCryptoSignals || Boolean(structural?.hasWeakCryptoSignals),
+        };
+        return ParserRegistry.finalizeParseResult(merged, content);
+      }
 
-    // When a file required partial syntax error recovery, calibrate issue confidence (never claim HIGH on partial recovery)
-    const calibratedIssues =
-      analyticalDepth === 'PARTIAL_RECOVERY'
-        ? rawResult.issues.map((iss) => ({
-            ...iss,
-            confidence: iss.confidence === 'HIGH' ? ('MEDIUM' as const) : iss.confidence,
-          }))
-        : rawResult.issues;
+      const extraLims =
+        tsOutcome.limitationMessage && language !== 'HTML' && language !== 'CSS'
+          ? [tsOutcome.limitationMessage]
+          : [];
+      const dedicated = ParserRegistry.parseDedicatedLanguage(filePath, content, language, extraLims);
+      if (dedicated) {
+        return ParserRegistry.finalizeParseResult(dedicated, content);
+      }
+    }
 
+    const detectedFormat = ParserRegistry.detectFormat(filePath, content);
+    if (IAC_CONFIG_FORMATS.has(detectedFormat)) {
+      const iacRes = parseIacConfigStructural(filePath, content, detectedFormat);
+      return ParserRegistry.finalizeParseResult(iacRes, content);
+    }
+
+    const lines = content.split(/\r?\n/);
+    const nonEmpty = lines.filter((l) => l.trim().length > 0).length;
     return {
-      ...rawResult,
-      analyticalDepth,
-      issues: calibratedIssues,
+      filePath,
+      language: 'Other',
+      detectedFormat: 'Other',
+      astParsed: false,
+      parserKind: 'UNSUPPORTED',
+      analyticalDepth: 'UNSUPPORTED',
+      errorCount: 0,
+      parserEngine: 'UNSUPPORTED_EXTENSION',
+      loc: nonEmpty,
+      codeLines: nonEmpty,
+      commentLines: 0,
+      cyclomaticComplexity: 1,
+      cognitiveComplexity: 0,
+      imports: [],
+      functions: [],
+      callSites: [],
+      issues: [],
+      hasAuditSignals: false,
+      hasCryptoSignals: false,
+      hasWeakCryptoSignals: false,
+      hasPreparedStatementSignals: false,
+      limitations: [`Extensão não suportada para análise sintática (${path.extname(filePath) || 'sem extensão'}).`],
     };
+  }
+
+  public static async parseFileAsync(
+    filePath: string,
+    content: string,
+    wasmDir?: string
+  ): Promise<AstParseResult> {
+    const language = ParserRegistry.detectLanguage(filePath);
+    if (language !== 'TypeScript' && language !== 'JavaScript' && language !== 'Other') {
+      const tsOutcome = await TreeSitterBridge.parseFileAsync(filePath, content, language, wasmDir);
+      if (tsOutcome.available && tsOutcome.result) {
+        const structural = ParserRegistry.parseDedicatedLanguage(filePath, content, language, []);
+        return ParserRegistry.finalizeParseResult(
+          {
+            ...tsOutcome.result,
+            issues: structural?.issues || tsOutcome.result.issues,
+          },
+          content
+        );
+      }
+    }
+    return ParserRegistry.parseFile(filePath, content);
   }
 
   private static parseTypeScriptOrJsAst(

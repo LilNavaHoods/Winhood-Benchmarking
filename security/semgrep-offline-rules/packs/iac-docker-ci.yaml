@@ -1,0 +1,136 @@
+rules:
+  - id: winhood.iac.docker.user-root
+    languages: [dockerfile]
+    severity: WARNING
+    message: "Dockerfile define explicitamente USER root; execute o container com usuario nao-root dedicado (CWE-250)."
+    metadata:
+      cwe: "CWE-250"
+      owasp: "A05:2021 - Security Misconfiguration"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: SECURITY_HOTSPOT
+      confidence: HIGH
+    pattern-either:
+      - pattern: USER root
+      - pattern: "USER 0"
+
+  - id: winhood.iac.docker.unpinned-latest-tag
+    languages: [dockerfile]
+    severity: WARNING
+    message: "Imagem base Docker com tag ':latest' compromete reprodutibilidade e seguranca da supply chain (CWE-1357)."
+    metadata:
+      cwe: "CWE-1357"
+      owasp: "A08:2021 - Software and Data Integrity Failures"
+      category: security
+      cleanCodeAttribute: COMPLETE
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern-regex: "(?im)^FROM\\s+[^\\s]+:latest(?:\\s+AS\\s+[^\\s]+)?$"
+
+  - id: winhood.iac.docker.chmod-777
+    languages: [dockerfile]
+    severity: ERROR
+    message: "chmod 777 dentro de camada Dockerfile concede permissao de escrita global (CWE-732)."
+    metadata:
+      cwe: "CWE-732"
+      owasp: "A01:2021 - Broken Access Control"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern-regex: "(?i)chmod\\s+(?:-R\\s+)?0?777\\b"
+
+  - id: winhood.iac.k8s.privileged-container
+    languages: [yaml]
+    severity: ERROR
+    message: "Manifesto Kubernetes/Compose com privileged: true concede acesso completo ao kernel do host (CWE-250)."
+    metadata:
+      cwe: "CWE-250"
+      owasp: "A05:2021 - Security Misconfiguration"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern: "privileged: true"
+
+  - id: winhood.iac.k8s.host-network-enabled
+    languages: [yaml]
+    severity: ERROR
+    message: "hostNetwork: true compartilha o namespace de rede do no Kubernetes com o pod (CWE-668)."
+    metadata:
+      cwe: "CWE-668"
+      owasp: "A05:2021 - Security Misconfiguration"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern: "hostNetwork: true"
+
+  - id: winhood.iac.k8s.run-as-user-zero
+    languages: [yaml]
+    severity: ERROR
+    message: "securityContext com runAsUser: 0 executa o container como UID root (CWE-250)."
+    metadata:
+      cwe: "CWE-250"
+      owasp: "A05:2021 - Security Misconfiguration"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern: "runAsUser: 0"
+
+  - id: winhood.iac.terraform.open-cidr-ingress
+    languages: [terraform]
+    severity: ERROR
+    message: "Regra Terraform expoe CIDR 0.0.0.0/0 ou ::/0 de forma irrestrita a internet (CWE-284)."
+    metadata:
+      cwe: "CWE-284"
+      owasp: "A01:2021 - Broken Access Control"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: SECURITY_HOTSPOT
+      confidence: HIGH
+    pattern-either:
+      - pattern: 'cidr_blocks = ["0.0.0.0/0"]'
+      - pattern: 'ipv6_cidr_blocks = ["::/0"]'
+
+  - id: winhood.iac.terraform.s3-public-acl
+    languages: [terraform]
+    severity: ERROR
+    message: "Bucket S3 configurado com ACL publica (public-read/public-read-write) expoe dados (CWE-284)."
+    metadata:
+      cwe: "CWE-284"
+      owasp: "A01:2021 - Broken Access Control"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern-either:
+      - pattern: 'acl = "public-read"'
+      - pattern: 'acl = "public-read-write"'
+
+  - id: winhood.iac.gha.pull-request-target
+    languages: [yaml]
+    severity: ERROR
+    message: "Gatilho pull_request_target no GitHub Actions executa com permissoes privilegiadas do repositorio base (CWE-269)."
+    metadata:
+      cwe: "CWE-269"
+      owasp: "A08:2021 - Software and Data Integrity Failures"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: SECURITY_HOTSPOT
+      confidence: HIGH
+    pattern-regex: "(?m)^\\s*pull_request_target\\s*:"
+
+  - id: winhood.iac.gha.permissions-write-all
+    languages: [yaml]
+    severity: ERROR
+    message: "Workflow GitHub Actions com permissions: write-all viola principio do menor privilegio (CWE-269)."
+    metadata:
+      cwe: "CWE-269"
+      owasp: "A01:2021 - Broken Access Control"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern: "permissions: write-all"

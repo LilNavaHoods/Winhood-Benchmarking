@@ -3,11 +3,20 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { KeyManagementService } from '../security/KeyManagementService';
+import type { HotspotReviewStatus } from '../analyzers/types';
 import type { FindingValidationLifecycleState } from '../types/benchmark';
+import type {
+  ForensicDissectionReport,
+  ForensicDissectionSummary,
+} from '../types/forensic';
 import {
   SqliteDatabaseAdapter,
   type IssueTriageDecisionRecord,
   type LegacyJsonMigrationReport,
+  type QualityGateHistoryRecord,
+  type QualityGateHistoryStatus,
+  type QualityGateNcdMode,
+  type SecurityHotspotReviewRecord,
 } from './SqliteDatabaseAdapter';
 
 export type WinHoodStorageEngineMode = 'sqlite' | 'json';
@@ -141,6 +150,101 @@ export class PersistentDatabaseManager {
   ): IssueTriageDecisionRecord[] {
     const adapter = this.getSqliteAdapter(targetPathOrDir);
     return adapter.listTriageDecisionsForProject(projectId);
+  }
+
+  public upsertSecurityHotspotReview(
+    targetPathOrDir: string,
+    input: {
+      id?: string;
+      projectId: string;
+      fingerprint: string;
+      ruleId: string;
+      status: HotspotReviewStatus;
+      comment?: string;
+      reviewer?: string;
+      reviewedAt?: string;
+    }
+  ): SecurityHotspotReviewRecord {
+    const adapter = this.getSqliteAdapter(targetPathOrDir);
+    return adapter.upsertSecurityHotspotReview(input);
+  }
+
+  public getSecurityHotspotReview(
+    targetPathOrDir: string,
+    projectId: string,
+    fingerprint: string
+  ): SecurityHotspotReviewRecord | null {
+    const adapter = this.getSqliteAdapter(targetPathOrDir);
+    return adapter.getSecurityHotspotReview(projectId, fingerprint);
+  }
+
+  public listSecurityHotspotReviewsForProject(
+    targetPathOrDir: string,
+    projectId: string
+  ): SecurityHotspotReviewRecord[] {
+    const adapter = this.getSqliteAdapter(targetPathOrDir);
+    return adapter.listSecurityHotspotReviewsForProject(projectId);
+  }
+
+  public saveForensicDissection(
+    targetPathOrDir: string,
+    report: ForensicDissectionReport,
+    createdAtIso?: string
+  ): ForensicDissectionSummary {
+    const adapter = this.getSqliteAdapter(targetPathOrDir);
+    return adapter.saveForensicDissection(report, createdAtIso);
+  }
+
+  public getForensicDissectionByRunId(
+    targetPathOrDir: string,
+    runId: string,
+    softwareId?: string
+  ): {
+    primary: ForensicDissectionReport | null;
+    bySoftware: Record<string, ForensicDissectionReport>;
+    summariesBySoftware: Record<string, ForensicDissectionSummary>;
+  } {
+    const adapter = this.getSqliteAdapter(targetPathOrDir);
+    return adapter.getForensicDissectionByRunId(runId, softwareId);
+  }
+
+  public recordQualityGateHistory(
+    targetPathOrDir: string,
+    input: {
+      id?: string;
+      projectId: string;
+      runId: string;
+      projectVersion: string;
+      ncdMode?: QualityGateNcdMode;
+      gateId: string;
+      status: QualityGateHistoryStatus;
+      newIssuesCount?: number;
+      securityReviewRating?: 'A' | 'B' | 'C' | 'D' | 'E';
+      coveragePercent?: number | null;
+      duplicationPercent?: number | null;
+      aiCodeDetected?: boolean;
+      evaluatedAt?: string;
+    }
+  ): QualityGateHistoryRecord {
+    const adapter = this.getSqliteAdapter(targetPathOrDir);
+    return adapter.recordQualityGateHistory(input);
+  }
+
+  public listQualityGateHistoryForProject(
+    targetPathOrDir: string,
+    projectId: string
+  ): QualityGateHistoryRecord[] {
+    const adapter = this.getSqliteAdapter(targetPathOrDir);
+    return adapter.listQualityGateHistoryForProject(projectId);
+  }
+
+  public getLatestQualityGateHistoryForProject(
+    targetPathOrDir: string,
+    projectId: string,
+    excludeRunId?: string
+  ): QualityGateHistoryRecord | null {
+    const adapter = this.getSqliteAdapter(targetPathOrDir);
+    return adapter.getLatestQualityGateHistoryForProject(projectId, excludeRunId);
   }
 
   /**

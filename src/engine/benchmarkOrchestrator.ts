@@ -9,6 +9,7 @@ import type {
   BenchmarkRun,
   BenchmarkRunProgress,
   DataOrigin,
+  ForensicDissectionReport,
   FunctionalEquivalenceRow,
   NormalizedFinding,
   SbomDocumentBundle,
@@ -38,6 +39,7 @@ import {
 } from './scoringEngine';
 export { ALGORITHM_VERSION };
 import { executeRealStaticAnalysisOnSource } from './staticAnalyzer';
+import { ForensicDissector } from './ForensicDissector';
 import {
   buildVerifiableEvidenceChain,
   signEvidenceManifestHmacSha256,
@@ -93,12 +95,28 @@ export function applyProjectTriageDecisionsToFindings(params: {
     }
   }
 
+  const hotspotReviews = SqliteDatabaseAdapter.resolveProjectHotspotReviews(
+    params.projectId,
+    params.explicitDataDir
+  );
+
   let inheritedCount = 0;
   let expiredRevokedCount = 0;
 
   for (const finding of params.findings) {
     const fp = computeCanonicalFindingFingerprint(finding);
     finding.fingerprint = fp;
+
+    const hotspotReview = hotspotReviews.get(fp);
+    if (hotspotReview) {
+      finding.hotspotReviewStatus = hotspotReview.status;
+    } else if (
+      (finding.issueKind === 'SECURITY_HOTSPOT' ||
+        RuleRegistry.findRule(finding.originalRuleId)?.issueKind === 'SECURITY_HOTSPOT') &&
+      !finding.hotspotReviewStatus
+    ) {
+      finding.hotspotReviewStatus = 'TO_REVIEW';
+    }
 
     const expiredDecision = snapshot.expiredByFingerprint.get(fp);
     if (expiredDecision) {
@@ -743,6 +761,7 @@ export function executeBenchmarkRunOrchestration(params: {
 
   const sbomsBySoftware: Record<string, SbomDocumentBundle> = {};
   const scaCorrelationsBySoftware: Record<string, ScaVulnerabilityCorrelation[]> = {};
+  const forensicDissectionsBySoftware: Record<string, ForensicDissectionReport> = {};
   const collectedUnifiedExecutions: UnifiedExecutionRecord[] = [...(params.unifiedExecutions || [])];
 
   const totalFiles = params.softwares.reduce(
@@ -1164,6 +1183,20 @@ export function executeBenchmarkRunOrchestration(params: {
       scaCorrelationsBySoftware[sw.id] = bundle.scaCorrelations;
     }
 
+    forensicDissectionsBySoftware[sw.id] = ForensicDissector.analyze({
+      runId,
+      softwareId: sw.id,
+      softwareName: sw.name,
+      filesMap,
+      astResults: bundle.astResults,
+      taintFindings: bundle.taintFindings,
+      findings: bundle.findings,
+      scaCorrelations: bundle.scaCorrelations || [],
+      coverage: bundle.coverageReportSummary
+        ? { summary: bundle.coverageReportSummary }
+        : null,
+    });
+
     // Calculate deterministic scorecard with Penalty Caps, MQR Evaluation Reasons, and MqrBridge Ratings
     const scoreCard = calculateDeterministicScoreCard(
       {
@@ -1191,6 +1224,7 @@ export function executeBenchmarkRunOrchestration(params: {
         metricProvenance: bundle.metricProvenance,
         sbomSummary: bundle.sbomSummary ?? null,
         scaCorrelations: bundle.scaCorrelations || [],
+        languageCoverageBreakdown: bundle.languageCoverageBreakdown,
         deterministicTimestamp: params.deterministicTimestamp,
       },
       normalizedWeights,
@@ -1422,6 +1456,11 @@ export function executeBenchmarkRunOrchestration(params: {
     isPartialEvaluation,
     sbomsBySoftware,
     scaCorrelationsBySoftware,
+    forensicDissection:
+      forensicDissectionsBySoftware[
+        (winner || topCandidate || scoreCards[0])?.softwareId || params.softwares[0]?.id || ''
+      ],
+    forensicDissectionsBySoftware,
     referenceSnapshotsUsed,
     signedManifest,
     criteriaOutcomesBySoftware,
@@ -1450,6 +1489,7 @@ export function executeBenchmarkRunOrchestration(params: {
     winnerSoftwareId: winner ? winner.softwareId : null,
     qualityGate: (winner || topCandidate || scoreCards[0])?.qualityGate,
     ratings: (winner || topCandidate || scoreCards[0])?.ratings,
+    languageCoverageBreakdown: scoreCards.flatMap((sc) => sc.languageCoverageBreakdown || []),
     executiveSummary,
   };
 

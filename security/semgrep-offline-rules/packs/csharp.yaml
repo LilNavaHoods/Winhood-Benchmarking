@@ -1,0 +1,142 @@
+rules:
+  - id: winhood.csharp.security.sqlcommand-concat
+    languages: [csharp]
+    severity: ERROR
+    message: "Construcao de SqlCommand por concatenacao ou interpolacao habilita SQL Injection (CWE-89)."
+    metadata:
+      cwe: "CWE-89"
+      owasp: "A03:2021 - Injection"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern-either:
+      - pattern: new SqlCommand("..." + $INPUT, ...)
+      - pattern: new SqlCommand($"...{$INPUT}...", ...)
+
+  - id: winhood.csharp.security.process-start-dynamic
+    languages: [csharp]
+    severity: ERROR
+    message: "Process.Start() com comando ou argumentos dinamicos pode introduzir Command Injection (CWE-78)."
+    metadata:
+      cwe: "CWE-78"
+      owasp: "A03:2021 - Injection"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: SECURITY_HOTSPOT
+      confidence: HIGH
+    pattern-either:
+      - pattern: Process.Start("cmd.exe", $ARGS)
+      - pattern: Process.Start("/bin/sh", $ARGS)
+
+  - id: winhood.csharp.security.binary-formatter-deserialize
+    languages: [csharp]
+    severity: ERROR
+    message: "BinaryFormatter.Deserialize() e obsoleto e vulneravel a RCE em dados nao confiaveis (CWE-502)."
+    metadata:
+      cwe: "CWE-502"
+      owasp: "A08:2021 - Software and Data Integrity Failures"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern: (BinaryFormatter $BF).Deserialize($STREAM)
+
+  - id: winhood.csharp.security.xmldocument-xxe
+    languages: [csharp]
+    severity: WARNING
+    message: "XmlDocument requer XmlResolver = null explicito para prevenir ataques XXE (CWE-611)."
+    metadata:
+      cwe: "CWE-611"
+      owasp: "A05:2021 - Security Misconfiguration"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: SECURITY_HOTSPOT
+      confidence: HIGH
+    pattern: new XmlDocument()
+
+  - id: winhood.csharp.security.tls-cert-validation-bypass
+    languages: [csharp]
+    severity: ERROR
+    message: "ServerCertificateCustomValidationCallback retornando true desabilita verificacao TLS (CWE-295)."
+    metadata:
+      cwe: "CWE-295"
+      owasp: "A02:2021 - Cryptographic Failures"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern-either:
+      - pattern: $HANDLER.ServerCertificateCustomValidationCallback = ($A, $B, $C, $D) => true
+      - pattern: ServicePointManager.ServerCertificateValidationCallback = ($A, $B, $C, $D) => true
+
+  - id: winhood.csharp.security.weak-hash-md5-sha1
+    languages: [csharp]
+    severity: WARNING
+    message: "MD5.Create()/SHA1.Create() sao algoritmos fracos; utilize SHA256 ou SHA512 (CWE-328)."
+    metadata:
+      cwe: "CWE-328"
+      owasp: "A02:2021 - Cryptographic Failures"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern-either:
+      - pattern: MD5.Create()
+      - pattern: SHA1.Create()
+
+  - id: winhood.csharp.security.html-raw-xss
+    languages: [csharp]
+    severity: WARNING
+    message: "Html.Raw() renderiza HTML sem encoding e pode introduzir XSS se o conteudo nao for sanitizado (CWE-79)."
+    metadata:
+      cwe: "CWE-79"
+      owasp: "A03:2021 - Injection"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: SECURITY_HOTSPOT
+      confidence: HIGH
+    pattern: Html.Raw($VAL)
+
+  - id: winhood.csharp.security.cors-allow-any-origin-credentials
+    languages: [csharp]
+    severity: ERROR
+    message: "Politica CORS com AllowAnyOrigin() e AllowCredentials() expoe endpoints autenticados (CWE-942)."
+    metadata:
+      cwe: "CWE-942"
+      owasp: "A05:2021 - Security Misconfiguration"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern-either:
+      - pattern: $BUILDER.AllowAnyOrigin().AllowCredentials()
+      - pattern: $BUILDER.AllowCredentials().AllowAnyOrigin()
+
+  - id: winhood.csharp.security.ef-from-sql-raw-interpolated
+    languages: [csharp]
+    severity: ERROR
+    message: "FromSqlRaw() com string interpolada ou concatenada introduz SQL Injection no EF Core (CWE-89)."
+    metadata:
+      cwe: "CWE-89"
+      owasp: "A03:2021 - Injection"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern-either:
+      - pattern: $SET.FromSqlRaw($"...{$INPUT}...")
+      - pattern: $SET.FromSqlRaw("..." + $INPUT)
+
+  - id: winhood.csharp.security.insecure-random-guid-token
+    languages: [csharp]
+    severity: WARNING
+    message: "System.Random nao e seguro para geracao de tokens ou segredos; use RandomNumberGenerator (CWE-338)."
+    metadata:
+      cwe: "CWE-338"
+      owasp: "A02:2021 - Cryptographic Failures"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: SECURITY_HOTSPOT
+      confidence: MEDIUM
+    pattern: new Random()

@@ -1,0 +1,147 @@
+rules:
+  - id: winhood.ccpp.security.banned-gets
+    languages: [c, cpp]
+    severity: ERROR
+    message: "gets() nao limita o tamanho do buffer e provoca buffer overflow garantido; use fgets() (CWE-120)."
+    metadata:
+      cwe: "CWE-120"
+      owasp: "A06:2021 - Vulnerable and Outdated Components"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern: gets($BUF)
+
+  - id: winhood.ccpp.security.unbounded-strcpy
+    languages: [c, cpp]
+    severity: ERROR
+    message: "strcpy() nao verifica o limite do buffer de destino; prefira strncpy/strlcpy ou std::string (CWE-120)."
+    metadata:
+      cwe: "CWE-120"
+      owasp: "A04:2021 - Insecure Design"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern: strcpy($DST, $SRC)
+
+  - id: winhood.ccpp.security.unbounded-strcat
+    languages: [c, cpp]
+    severity: ERROR
+    message: "strcat() concatena sem checagem de limite do buffer de destino; use strncat/snprintf (CWE-120)."
+    metadata:
+      cwe: "CWE-120"
+      owasp: "A04:2021 - Insecure Design"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern: strcat($DST, $SRC)
+
+  - id: winhood.ccpp.security.unbounded-sprintf
+    languages: [c, cpp]
+    severity: ERROR
+    message: "sprintf()/vsprintf() escrevem sem limite de tamanho; substitua por snprintf()/vsnprintf() (CWE-120)."
+    metadata:
+      cwe: "CWE-120"
+      owasp: "A04:2021 - Insecure Design"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern-either:
+      - pattern: sprintf($DST, ...)
+      - pattern: vsprintf($DST, ...)
+
+  - id: winhood.ccpp.security.command-injection-system
+    languages: [c, cpp]
+    severity: ERROR
+    message: "system() ou popen() com argumento dinamico invocam /bin/sh e criam risco de Command Injection (CWE-78)."
+    metadata:
+      cwe: "CWE-78"
+      owasp: "A03:2021 - Injection"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern-either:
+      - pattern: system($CMD)
+      - pattern: popen($CMD, $MODE)
+
+  - id: winhood.ccpp.security.format-string-printf
+    languages: [c, cpp]
+    severity: ERROR
+    message: "Passagem direta de variavel como string de formato em printf/fprintf habilita Format String Attack (CWE-134)."
+    metadata:
+      cwe: "CWE-134"
+      owasp: "A03:2021 - Injection"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    patterns:
+      - pattern-either:
+          - pattern: printf($VAR)
+          - pattern: fprintf($STREAM, $VAR)
+          - pattern: syslog($PRIO, $VAR)
+      - pattern-not: printf("...")
+      - pattern-not: fprintf($STREAM, "...")
+      - pattern-not: syslog($PRIO, "...")
+
+  - id: winhood.ccpp.security.insecure-rand-crypto
+    languages: [c, cpp]
+    severity: WARNING
+    message: "rand()/srand() produzem sequencia previsivel; utilize getrandom()/CSPRNG do SO em seguranca (CWE-338)."
+    metadata:
+      cwe: "CWE-338"
+      owasp: "A02:2021 - Cryptographic Failures"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: SECURITY_HOTSPOT
+      confidence: MEDIUM
+    pattern-either:
+      - pattern: rand()
+      - pattern: srand($SEED)
+
+  - id: winhood.ccpp.security.memcpy-unchecked-size
+    languages: [c, cpp]
+    severity: WARNING
+    message: "Chamada a memcpy() exige garantia estrita de limite para evitar corrupcao de memoria (CWE-787)."
+    metadata:
+      cwe: "CWE-787"
+      owasp: "A04:2021 - Insecure Design"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: SECURITY_HOTSPOT
+      confidence: MEDIUM
+    pattern: memcpy($DST, $SRC, $LEN)
+
+  - id: winhood.ccpp.security.insecure-mktemp
+    languages: [c, cpp]
+    severity: ERROR
+    message: "mktemp()/tmpnam() criam condicao de corrida TOCTOU; utilize mkstemp() com permissoes 0600 (CWE-377)."
+    metadata:
+      cwe: "CWE-377"
+      owasp: "A04:2021 - Insecure Design"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern-either:
+      - pattern: mktemp($TMPL)
+      - pattern: tmpnam($BUF)
+
+  - id: winhood.ccpp.security.unbounded-scanf-string
+    languages: [c, cpp]
+    severity: ERROR
+    message: "scanf()/sscanf() com especificador '%s' sem largura maxima permite overflow de pilha (CWE-120)."
+    metadata:
+      cwe: "CWE-120"
+      owasp: "A04:2021 - Insecure Design"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern-either:
+      - pattern: scanf("%s", $BUF)
+      - pattern: sscanf($IN, "%s", $BUF)

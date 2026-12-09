@@ -1,0 +1,221 @@
+rules:
+  - id: winhood.go.security.exec-command-bash
+    languages: [go]
+    severity: ERROR
+    message: "exec.Command invocando bash/cmd com argumento dinamico cria risco de OS Command Injection (CWE-78)."
+    metadata:
+      cwe: "CWE-78"
+      owasp: "A03:2021 - Injection"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern-either:
+      - pattern: exec.Command("bash", "-c", $CMD)
+      - pattern: exec.Command("/bin/sh", "-c", $CMD)
+      - pattern: exec.Command("cmd", "/C", $CMD)
+
+  - id: winhood.go.security.sqli-fmt-sprintf-query
+    languages: [go]
+    severity: ERROR
+    message: "SQL Injection via fmt.Sprintf() em db.Query/db.Exec; utilize placeholders parametrizados (CWE-89)."
+    metadata:
+      cwe: "CWE-89"
+      owasp: "A03:2021 - Injection"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern-either:
+      - pattern: $DB.Query(fmt.Sprintf($FMT, ...))
+      - pattern: $DB.QueryRow(fmt.Sprintf($FMT, ...))
+      - pattern: $DB.Exec(fmt.Sprintf($FMT, ...))
+
+  - id: winhood.go.security.sqli-string-concat
+    languages: [go]
+    severity: ERROR
+    message: "SQL Injection via concatenacao de strings em db.Query/db.Exec (CWE-89)."
+    metadata:
+      cwe: "CWE-89"
+      owasp: "A03:2021 - Injection"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern-either:
+      - pattern: $DB.Query("..." + $INPUT)
+      - pattern: $DB.Exec("..." + $INPUT)
+
+  - id: winhood.go.security.tls-insecure-skip-verify
+    languages: [go]
+    severity: ERROR
+    message: "tls.Config com InsecureSkipVerify: true desabilita validacao de certificado TLS (CWE-295)."
+    metadata:
+      cwe: "CWE-295"
+      owasp: "A02:2021 - Cryptographic Failures"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern: 'tls.Config{..., InsecureSkipVerify: true, ...}'
+
+  - id: winhood.go.security.http-listen-and-serve-no-timeouts
+    languages: [go]
+    severity: WARNING
+    message: "http.ListenAndServe nao define ReadHeaderTimeout/ReadTimeout/WriteTimeout (risco Slowloris / CWE-400)."
+    metadata:
+      cwe: "CWE-400"
+      owasp: "A05:2021 - Security Misconfiguration"
+      category: security
+      cleanCodeAttribute: COMPLETE
+      issueKind: SECURITY_HOTSPOT
+      confidence: HIGH
+    pattern: http.ListenAndServe($ADDR, $HANDLER)
+
+  - id: winhood.go.security.weak-hash-md5
+    languages: [go]
+    severity: WARNING
+    message: "Uso de crypto/md5 e inadequado para integridade criptografica ou senhas (CWE-328)."
+    metadata:
+      cwe: "CWE-328"
+      owasp: "A02:2021 - Cryptographic Failures"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern-either:
+      - pattern: md5.New()
+      - pattern: md5.Sum($DATA)
+
+  - id: winhood.go.security.weak-hash-sha1
+    languages: [go]
+    severity: WARNING
+    message: "Uso de crypto/sha1 e vulneravel a colisoes; prefira crypto/sha256 ou superior (CWE-328)."
+    metadata:
+      cwe: "CWE-328"
+      owasp: "A02:2021 - Cryptographic Failures"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern-either:
+      - pattern: sha1.New()
+      - pattern: sha1.Sum($DATA)
+
+  - id: winhood.go.security.math-rand-security-context
+    languages: [go]
+    severity: WARNING
+    message: "math/rand nao e criptograficamente seguro; utilize crypto/rand para chaves, nonces e tokens (CWE-338)."
+    metadata:
+      cwe: "CWE-338"
+      owasp: "A02:2021 - Cryptographic Failures"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: SECURITY_HOTSPOT
+      confidence: MEDIUM
+    pattern-either:
+      - pattern: rand.Intn($N)
+      - pattern: rand.Read($BUF)
+
+  - id: winhood.go.security.path-traversal-filepath-join
+    languages: [go]
+    severity: WARNING
+    message: "Leitura de arquivo usando filepath.Join() com entrada externa exige validacao de prefixo (CWE-22)."
+    metadata:
+      cwe: "CWE-22"
+      owasp: "A01:2021 - Broken Access Control"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: SECURITY_HOTSPOT
+      confidence: MEDIUM
+    pattern-either:
+      - pattern: os.ReadFile(filepath.Join($BASE, $INPUT))
+      - pattern: os.Open(filepath.Join($BASE, $INPUT))
+
+  - id: winhood.go.security.template-html-unescaped
+    languages: [go]
+    severity: WARNING
+    message: "Conversao para template.HTML() desativa o autoescape de html/template e pode introduzir XSS (CWE-79)."
+    metadata:
+      cwe: "CWE-79"
+      owasp: "A03:2021 - Injection"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: SECURITY_HOTSPOT
+      confidence: HIGH
+    pattern: template.HTML($VAL)
+
+  - id: winhood.go.reliability.ignored-critical-io-error
+    languages: [go]
+    severity: WARNING
+    message: "Erro descartado via '_' em operacao critica de escrita/chaves/fechamento de arquivo (CWE-252)."
+    metadata:
+      cwe: "CWE-252"
+      owasp: "A09:2021 - Security Logging and Monitoring Failures"
+      category: correctness
+      cleanCodeAttribute: COMPLETE
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern-either:
+      - pattern: _ = os.WriteFile(...)
+      - pattern: _ = os.Remove(...)
+      - pattern: _ = os.Chmod(...)
+
+  - id: winhood.go.security.ssrf-http-get-dynamic
+    languages: [go]
+    severity: WARNING
+    message: "http.Get() com URL proveniente de requisicao HTTP cria risco de SSRF (CWE-918)."
+    metadata:
+      cwe: "CWE-918"
+      owasp: "A10:2021 - Server-Side Request Forgery"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern-either:
+      - pattern: http.Get($REQ.URL.Query().Get($KEY))
+      - pattern: http.Get($REQ.FormValue($KEY))
+
+  - id: winhood.go.security.world-writable-file-chmod
+    languages: [go]
+    severity: ERROR
+    message: "Permissao de arquivo 0777 ou 0666 concede acesso irrestrito de escrita a todos os usuarios (CWE-732)."
+    metadata:
+      cwe: "CWE-732"
+      owasp: "A01:2021 - Broken Access Control"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern-either:
+      - pattern: os.Chmod($PATH, 0777)
+      - pattern: os.WriteFile($PATH, $DATA, 0777)
+      - pattern: os.MkdirAll($PATH, 0777)
+
+  - id: winhood.go.security.tls-min-version-legacy
+    languages: [go]
+    severity: ERROR
+    message: "Configuracao TLS com versao minima obsoleta (TLS 1.0/1.1); exija tls.VersionTLS12 ou TLS13 (CWE-327)."
+    metadata:
+      cwe: "CWE-327"
+      owasp: "A02:2021 - Cryptographic Failures"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern-either:
+      - pattern: 'tls.Config{..., MinVersion: tls.VersionTLS10, ...}'
+      - pattern: 'tls.Config{..., MinVersion: tls.VersionTLS11, ...}'
+
+  - id: winhood.go.security.unsafe-pointer-usage
+    languages: [go]
+    severity: WARNING
+    message: "Uso de unsafe.Pointer contorna garantias de seguranca de memoria do runtime Go (CWE-119)."
+    metadata:
+      cwe: "CWE-119"
+      owasp: "A04:2021 - Insecure Design"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: SECURITY_HOTSPOT
+      confidence: HIGH
+    pattern: unsafe.Pointer($PTR)

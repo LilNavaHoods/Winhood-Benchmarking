@@ -8,6 +8,7 @@ import type { NormalizedFinding, SeverityLevel } from '../types/benchmark';
 import { FindingNormalizer } from './FindingNormalizer';
 import { ParserRegistry } from './ParserRegistry';
 import { AnalyzerPluginManager } from './plugins/AnalyzerPluginSystem';
+import { evaluateModularRulePacksOnFiles } from './rulepacks';
 import { RULE_ENGINE_VERSION, RuleRegistry } from './RuleRegistry';
 import { SarifCodec } from './SarifCodec';
 import { TaintAnalyzer } from './TaintAnalyzer';
@@ -236,10 +237,11 @@ export class AnalyzerRegistry {
       ParserRegistry.parseFile(filePath, content)
     );
     const taintCandidates = TaintAnalyzer.analyzeFlows(parseResults, sortedFilesMap);
+    const fileList = filesEntries.map(([filePath, content]) => ({ filePath, content }));
 
     const pluginExecution = AnalyzerPluginManager.executePlugins(
       {
-        files: filesEntries.map(([filePath, content]) => ({ filePath, content })),
+        files: fileList,
         parseResults,
         scope,
         slaBudgetMs: options?.slaBudgetMsPerPlugin ?? 5000,
@@ -248,16 +250,19 @@ export class AnalyzerRegistry {
       options?.enablePluginIds
     );
 
+    const modularRulePackCandidates = evaluateModularRulePacksOnFiles(fileList, parseResults);
+
     const rawCandidates: AstIssueCandidate[] = [
       ...parseResults.flatMap((p) => p.issues),
       ...taintCandidates,
       ...pluginExecution.candidates,
+      ...modularRulePackCandidates,
     ];
 
-    // Deterministic deduplication preferring TAINT_ANALYSIS when identical location + rule/CWE
+    // Deterministic deduplication by (filePath, lineNumber, ruleId), preferring TAINT_ANALYSIS
     const dedupMap = new Map<string, AstIssueCandidate>();
     for (const cand of rawCandidates) {
-      const key = `${cand.ruleId}|${cand.filePath}|${cand.lineNumber}`;
+      const key = `${cand.filePath}|${cand.lineNumber}|${cand.ruleId}`;
       const existing = dedupMap.get(key);
       if (!existing || (cand.detectionMethod === 'TAINT_ANALYSIS' && existing.detectionMethod !== 'TAINT_ANALYSIS')) {
         dedupMap.set(key, cand);

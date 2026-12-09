@@ -1,0 +1,286 @@
+rules:
+  - id: winhood.python.security.os-system-call
+    languages: [python]
+    severity: ERROR
+    message: "os.system() invoca subshell do sistema operacional e expoe o aplicativo a Command Injection (CWE-78)."
+    metadata:
+      cwe: "CWE-78"
+      owasp: "A03:2021 - Injection"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern: os.system($CMD)
+
+  - id: winhood.python.security.os-popen-call
+    languages: [python]
+    severity: ERROR
+    message: "os.popen() executa comando via shell e deve ser substituido por subprocess sem shell=True (CWE-78)."
+    metadata:
+      cwe: "CWE-78"
+      owasp: "A03:2021 - Injection"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern: os.popen($CMD, ...)
+
+  - id: winhood.python.security.subprocess-check-output-shell
+    languages: [python]
+    severity: ERROR
+    message: "subprocess.check_output/check_call com shell=True habilita Command Injection (CWE-78)."
+    metadata:
+      cwe: "CWE-78"
+      owasp: "A03:2021 - Injection"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern-either:
+      - pattern: subprocess.check_output(..., shell=True, ...)
+      - pattern: subprocess.check_call(..., shell=True, ...)
+
+  - id: winhood.python.security.yaml-unsafe-load
+    languages: [python]
+    severity: ERROR
+    message: "yaml.load() sem SafeLoader permite execucao arbitraria de codigo via tags YAML (CWE-502)."
+    metadata:
+      cwe: "CWE-502"
+      owasp: "A08:2021 - Software and Data Integrity Failures"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    patterns:
+      - pattern: yaml.load($DATA, ...)
+      - pattern-not: yaml.load($DATA, Loader=yaml.SafeLoader)
+      - pattern-not: yaml.load($DATA, Loader=yaml.CSafeLoader)
+
+  - id: winhood.python.security.marshal-loads-untrusted
+    languages: [python]
+    severity: ERROR
+    message: "marshal.loads() nao e seguro para dados nao confiaveis e pode causar crash ou execucao arbitraria (CWE-502)."
+    metadata:
+      cwe: "CWE-502"
+      owasp: "A08:2021 - Software and Data Integrity Failures"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern-either:
+      - pattern: marshal.loads($DATA)
+      - pattern: marshal.load($FH)
+
+  - id: winhood.python.security.sqli-cursor-format
+    languages: [python]
+    severity: ERROR
+    message: "SQL Injection via formatacao de string (.format ou %) em cursor.execute() (CWE-89)."
+    metadata:
+      cwe: "CWE-89"
+      owasp: "A03:2021 - Injection"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern-either:
+      - pattern: $CURSOR.execute("...".format(...))
+      - pattern: $CURSOR.execute("..." % $ARGS)
+
+  - id: winhood.python.security.sqli-cursor-fstring
+    languages: [python]
+    severity: ERROR
+    message: "SQL Injection via f-string ou concatenacao direta em cursor.execute() (CWE-89)."
+    metadata:
+      cwe: "CWE-89"
+      owasp: "A03:2021 - Injection"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern-either:
+      - pattern: $CURSOR.execute(f"...{$VAR}...")
+      - pattern: $CURSOR.execute("..." + $VAR)
+
+  - id: winhood.python.security.jinja2-autoescape-false
+    languages: [python]
+    severity: ERROR
+    message: "Ambiente Jinja2 configurado com autoescape=False expoe templates a XSS (CWE-79)."
+    metadata:
+      cwe: "CWE-79"
+      owasp: "A03:2021 - Injection"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern: jinja2.Environment(..., autoescape=False, ...)
+
+  - id: winhood.python.security.flask-debug-true
+    languages: [python]
+    severity: ERROR
+    message: "Flask com debug=True expoe o debugger Werkzeug e execucao interativa de codigo (CWE-489)."
+    metadata:
+      cwe: "CWE-489"
+      owasp: "A05:2021 - Security Misconfiguration"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern: $APP.run(..., debug=True, ...)
+
+  - id: winhood.python.security.requests-verify-false
+    languages: [python]
+    severity: ERROR
+    message: "Chamada HTTP requests com verify=False desativa verificacao de certificado TLS (CWE-295)."
+    metadata:
+      cwe: "CWE-295"
+      owasp: "A02:2021 - Cryptographic Failures"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern-either:
+      - pattern: requests.get(..., verify=False, ...)
+      - pattern: requests.post(..., verify=False, ...)
+      - pattern: requests.request(..., verify=False, ...)
+
+  - id: winhood.python.security.tempfile-mktemp
+    languages: [python]
+    severity: WARNING
+    message: "tempfile.mktemp() sofre condicao de corrida TOCTOU; utilize NamedTemporaryFile ou mkstemp (CWE-377)."
+    metadata:
+      cwe: "CWE-377"
+      owasp: "A04:2021 - Insecure Design"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern: tempfile.mktemp(...)
+
+  - id: winhood.python.security.builtin-eval
+    languages: [python]
+    severity: ERROR
+    message: "Uso de eval() em Python permite execucao arbitraria de expressoes; prefira ast.literal_eval (CWE-95)."
+    metadata:
+      cwe: "CWE-95"
+      owasp: "A03:2021 - Injection"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern: eval($EXPR, ...)
+
+  - id: winhood.python.security.builtin-exec
+    languages: [python]
+    severity: ERROR
+    message: "Uso de exec() em Python executa codigo dinamico e cria risco critico de Code Injection (CWE-95)."
+    metadata:
+      cwe: "CWE-95"
+      owasp: "A03:2021 - Injection"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern: exec($CODE, ...)
+
+  - id: winhood.python.security.ssrf-requests-request-arg
+    languages: [python]
+    severity: ERROR
+    message: "Requisicao HTTP com URL oriunda de entrada de usuario sem allowlist cria risco de SSRF (CWE-918)."
+    metadata:
+      cwe: "CWE-918"
+      owasp: "A10:2021 - Server-Side Request Forgery"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern-either:
+      - pattern: requests.get(request.args.get($KEY), ...)
+      - pattern: requests.get(request.form.get($KEY), ...)
+      - pattern: urllib.request.urlopen(request.args.get($KEY))
+
+  - id: winhood.python.security.xml-elementtree-xxe
+    languages: [python]
+    severity: WARNING
+    message: "xml.etree.ElementTree nao protege contra ataques XML entity expansion; prefira defusedxml (CWE-611)."
+    metadata:
+      cwe: "CWE-611"
+      owasp: "A05:2021 - Security Misconfiguration"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: SECURITY_HOTSPOT
+      confidence: HIGH
+    pattern-either:
+      - pattern: xml.etree.ElementTree.fromstring($DATA)
+      - pattern: xml.etree.ElementTree.parse($SRC)
+
+  - id: winhood.python.security.django-mark-safe
+    languages: [python]
+    severity: WARNING
+    message: "django.utils.safestring.mark_safe() desabilita autoescape HTML e exige sanitizacao previa (CWE-79)."
+    metadata:
+      cwe: "CWE-79"
+      owasp: "A03:2021 - Injection"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: SECURITY_HOTSPOT
+      confidence: HIGH
+    pattern: mark_safe($VAL)
+
+  - id: winhood.python.security.django-raw-sql
+    languages: [python]
+    severity: ERROR
+    message: "Uso de .raw() ou RawSQL() com interpolacao dinamica no Django ORM cria risco de SQLi (CWE-89)."
+    metadata:
+      cwe: "CWE-89"
+      owasp: "A03:2021 - Injection"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern-either:
+      - pattern: $MODEL.objects.raw(f"...{$X}...")
+      - pattern: $MODEL.objects.raw("..." % $X)
+      - pattern: RawSQL(f"...{$X}...", ...)
+
+  - id: winhood.python.security.tarfile-extractall-zipslip
+    languages: [python]
+    severity: WARNING
+    message: "tarfile.extractall() sem filtro de caminho pode permitir sobrescrita arbitraria (Zip Slip / CWE-22)."
+    metadata:
+      cwe: "CWE-22"
+      owasp: "A01:2021 - Broken Access Control"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: SECURITY_HOTSPOT
+      confidence: HIGH
+    patterns:
+      - pattern: $TAR.extractall(...)
+      - pattern-not: $TAR.extractall(..., filter="data", ...)
+
+  - id: winhood.python.security.ssl-unverified-context
+    languages: [python]
+    severity: ERROR
+    message: "ssl._create_unverified_context() desabilita completamente a validacao de certificados TLS (CWE-295)."
+    metadata:
+      cwe: "CWE-295"
+      owasp: "A02:2021 - Cryptographic Failures"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: ISSUE
+      confidence: HIGH
+    pattern: ssl._create_unverified_context(...)
+
+  - id: winhood.python.security.insecure-random-secret
+    languages: [python]
+    severity: WARNING
+    message: "Modulo random padrao nao e CSPRNG; utilize o modulo secrets para tokens e chaves (CWE-338)."
+    metadata:
+      cwe: "CWE-338"
+      owasp: "A02:2021 - Cryptographic Failures"
+      category: security
+      cleanCodeAttribute: TRUSTWORTHY
+      issueKind: SECURITY_HOTSPOT
+      confidence: MEDIUM
+    pattern-either:
+      - pattern: random.randint(...)
+      - pattern: random.choice(...)

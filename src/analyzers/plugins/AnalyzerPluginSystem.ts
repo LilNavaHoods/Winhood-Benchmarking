@@ -5,6 +5,19 @@ import type {
   AstIssueCandidate,
 } from '../types';
 import { SecretScanner } from '../SecretsCatalog';
+import {
+  AnsibleAndCloudFormationPlugin,
+  GitLabCiAnalyzerPlugin,
+  HtmlAndCssSecurityPlugin,
+  ShellAndPowerShellSecurityPlugin,
+} from './ExtendedSecurityPlugins';
+
+export {
+  AnsibleAndCloudFormationPlugin,
+  GitLabCiAnalyzerPlugin,
+  HtmlAndCssSecurityPlugin,
+  ShellAndPowerShellSecurityPlugin,
+};
 
 const K8S_KIND_REGEX =
   /\bkind:\s*(Deployment|Pod|DaemonSet|StatefulSet|Job|CronJob|Service|Ingress|Role|ClusterRole)\b/;
@@ -384,7 +397,11 @@ export const SecretsCatalogPlugin: AnalyzerPlugin = {
   version: '1.2.0',
   supportedLanguages: [
     'TypeScript', 'JavaScript', 'Python', 'Java', 'C#', 'Go', 'Rust',
-    'Terraform', 'Kubernetes', 'Dockerfile', 'GitHubActions', 'Other',
+    'PHP', 'C', 'C++', 'Kotlin', 'Ruby', 'Swift', 'Dart', 'SQL',
+    'Shell', 'PowerShell', 'HTML', 'CSS',
+    'Terraform', 'Kubernetes', 'Helm', 'Dockerfile',
+    'GitHubActions', 'GitLabCI', 'Ansible', 'CloudFormation',
+    'YAML', 'JSON', 'Other',
   ],
   supportedExtensions: ['*'],
   capabilities: ['SECRETS'],
@@ -420,7 +437,15 @@ export class AnalyzerPluginManager {
   }
 
   public static listPlugins(): AnalyzerPlugin[] {
-    return [IacAnalyzerPlugin, SecretsCatalogPlugin, ...Array.from(AnalyzerPluginManager.customPlugins.values())];
+    return [
+      IacAnalyzerPlugin,
+      GitLabCiAnalyzerPlugin,
+      AnsibleAndCloudFormationPlugin,
+      ShellAndPowerShellSecurityPlugin,
+      HtmlAndCssSecurityPlugin,
+      SecretsCatalogPlugin,
+      ...Array.from(AnalyzerPluginManager.customPlugins.values()),
+    ];
   }
 
   public static executePlugins(

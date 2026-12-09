@@ -11,6 +11,14 @@ import type {
   SoftwareScoreCard,
 } from '../types/benchmark';
 
+import { ComplianceMapper } from '../evidence/ComplianceMapper';
+import type {
+  QualityGateHistoryRecord,
+  QualityGateHistoryStatus,
+  QualityGateNcdMode,
+  SqliteDatabaseAdapter,
+} from '../storage/SqliteDatabaseAdapter';
+
 export type GateOperator = 'EQ' | 'LTE' | 'GTE' | 'LT' | 'GT';
 
 export type GateMetricKey =
@@ -23,7 +31,13 @@ export type GateMetricKey =
   | 'scope_coverage_percent'
   | 'test_coverage_percent'
   | 'evidence_confidence_score'
-  | 'overall_score';
+  | 'overall_score'
+  | 'unreviewed_hotspots'
+  | 'owasp_llm_high_findings'
+  | 'duplicated_lines_percent'
+  | 'security_rating_grade'
+  | 'reliability_rating_grade'
+  | 'maintainability_rating_grade';
 
 export type GateConditionRequirementTier = 'REQUIRED' | 'OPTIONAL' | 'INFORMATIVE';
 
@@ -82,6 +96,14 @@ export interface QualityGateEvaluationResult {
   conditions: EvaluatedGateCondition[];
   reservations?: string[];
   testCoveragePercent?: number | null;
+  duplicationPercent?: number | null;
+  ncdMode?: QualityGateNcdMode;
+  newCodeStatus?: QualityGateHistoryStatus;
+  newIssuesCount?: number;
+  securityReviewRating?: 'A' | 'B' | 'C' | 'D' | 'E';
+  aiCodeDetected?: boolean;
+  aiCodeAssuranceCertified?: boolean;
+  aiCodeIndicators?: string[];
   summary: string;
 }
 
@@ -165,6 +187,32 @@ export const BUILTIN_QUALITY_GATES: QualityGateDefinition[] = [
       createRequiredGateCondition('rel-min-coverage', 'scope_coverage_percent', 'Cobertura de Escopo (%)', 'GTE', 60, 'RESERVATION'),
     ],
   },
+  {
+    id: 'winhood-ai-assurance-v1',
+    name: 'WinHood AI Code Assurance Gate',
+    version: '1.0.0',
+    description:
+      'Gate oficial para código assistido por IA: exige Security=A, Reliability=A, Maintainability=A, 100% dos Security Hotspots revisados, 0 achados OWASP_LLM_2025_2026 High/Critical/Blocker, cobertura >= 80% (quando LCOV fornecido) e duplicação <= 3%.',
+    requireVerifiedEvidence: false,
+    createdAt: '2026-12-09T00:00:00Z',
+    conditions: [
+      createRequiredGateCondition('ai-sec-rating-a', 'security_rating_grade', 'Security Rating (1=A)', 'EQ', 1),
+      createRequiredGateCondition('ai-rel-rating-a', 'reliability_rating_grade', 'Reliability Rating (1=A)', 'EQ', 1),
+      createRequiredGateCondition('ai-maint-rating-a', 'maintainability_rating_grade', 'Maintainability Rating (1=A)', 'EQ', 1),
+      createRequiredGateCondition('ai-hotspots-reviewed', 'unreviewed_hotspots', 'Security Hotspots Não Revisados', 'EQ', 0),
+      createRequiredGateCondition('ai-zero-llm-high', 'owasp_llm_high_findings', 'Achados OWASP LLM 2025/2026 (High/Critical/Blocker)', 'EQ', 0),
+      {
+        id: 'ai-min-test-coverage',
+        metricKey: 'test_coverage_percent',
+        label: 'Cobertura de Testes em Código Novo (%)',
+        operator: 'GTE',
+        threshold: 80,
+        severityOnFail: 'BLOCKER',
+        requirementTier: 'OPTIONAL',
+      },
+      createRequiredGateCondition('ai-max-duplication', 'duplicated_lines_percent', 'Densidade de Duplicação (%)', 'LTE', 3),
+    ],
+  },
 ];
 
 function evaluateOperator(actual: number, op: GateOperator, threshold: number): boolean {
@@ -190,6 +238,111 @@ function confidenceToNumeric(conf?: 'HIGH' | 'MEDIUM' | 'LOW'): number | null {
   if (conf === 'LOW') return 1;
   return null;
 }
+
+function ratingGradeToNumeric(grade?: 'A' | 'B' | 'C' | 'D' | 'E' | null): number {
+  if (grade === 'A' || !grade) return 1;
+  if (grade === 'B') return 2;
+  if (grade === 'C') return 3;
+  if (grade === 'D') return 4;
+  return 5;
+}
+
+function computeSecurityReviewRatingGrade(
+  totalHotspots: number,
+  unreviewedHotspots: number
+): 'A' | 'B' | 'C' | 'D' | 'E' {
+  if (totalHotspots <= 0 || unreviewedHotspots <= 0) return 'A';
+  const reviewedRatio = ((totalHotspots - unreviewedHotspots) / totalHotspots) * 100;
+  if (reviewedRatio >= 80) return 'B';
+  if (reviewedRatio >= 50) return 'C';
+  if (reviewedRatio >= 30) return 'D';
+  return 'E';
+}
+
+function deriveSecurityGrade(issuesOnly: NormalizedFinding[]): 'A' | 'B' | 'C' | 'D' | 'E' {
+  const secCategories = new Set(['SAST', 'SECRETS', 'SCA', 'IAC']);
+  const secFindings = issuesOnly.filter((f) => secCategories.has(f.category));
+  const highSeverities = new Set(['BLOCKER', 'CRITICAL', 'HIGH']);
+  if (secFindings.some((f) => highSeverities.has(f.severity))) return 'E';
+  return secFindings.length > 0 ? 'B' : 'A';
+}
+
+function deriveReliabilityGrade(issuesOnly: NormalizedFinding[]): 'A' | 'B' | 'C' | 'D' | 'E' {
+  const relCwes = new Set(['CWE-390', 'CWE-703', 'CWE-754', 'CWE-755']);
+  const relFindings = issuesOnly.filter(
+    (f) =>
+      relCwes.has(f.cwe || '') ||
+      Boolean(f.mqrImpacts?.some((m) => m.softwareQuality === 'RELIABILITY'))
+  );
+  if (relFindings.some((f) => f.severity === 'BLOCKER' || f.severity === 'CRITICAL')) return 'E';
+  return relFindings.length > 0 ? 'B' : 'A';
+}
+
+function deriveMaintainabilityGrade(issuesOnly: NormalizedFinding[]): 'A' | 'B' | 'C' | 'D' | 'E' {
+  const count = issuesOnly.filter((f) => f.category === 'CODE_QUALITY').length;
+  if (count > 10) return 'C';
+  return count > 3 ? 'B' : 'A';
+}
+
+function deriveRatingsFromFindings(
+  activeFindings: NormalizedFinding[],
+  scoreCard?: SoftwareScoreCard | null,
+  explicitRatings?: {
+    security?: 'A' | 'B' | 'C' | 'D' | 'E';
+    reliability?: 'A' | 'B' | 'C' | 'D' | 'E';
+    maintainability?: 'A' | 'B' | 'C' | 'D' | 'E';
+  }
+): {
+  security: 'A' | 'B' | 'C' | 'D' | 'E';
+  reliability: 'A' | 'B' | 'C' | 'D' | 'E';
+  maintainability: 'A' | 'B' | 'C' | 'D' | 'E';
+} {
+  const issuesOnly = activeFindings.filter((f) => f.issueKind !== 'SECURITY_HOTSPOT');
+  return {
+    security: explicitRatings?.security || scoreCard?.ratings?.security || deriveSecurityGrade(issuesOnly),
+    reliability:
+      explicitRatings?.reliability || scoreCard?.ratings?.reliability || deriveReliabilityGrade(issuesOnly),
+    maintainability:
+      explicitRatings?.maintainability ||
+      scoreCard?.ratings?.maintainability ||
+      deriveMaintainabilityGrade(issuesOnly),
+  };
+}
+
+function countOwaspLlmHighFindings(activeFindings: NormalizedFinding[]): number {
+  const matrix = ComplianceMapper.buildTraceabilityMatrix({
+    runId: 'gate-llm-check',
+    findings: activeFindings,
+  });
+  const llmMatchedIds = new Set<string>();
+  for (const ctrl of matrix.byFramework.OWASP_LLM_2025_2026) {
+    for (const id of ctrl.evidenceFindingIds) {
+      llmMatchedIds.add(id);
+    }
+  }
+  return activeFindings.filter(
+    (f) =>
+      (llmMatchedIds.has(f.id) ||
+        f.originalRuleId.toUpperCase().startsWith('WH-AI-') ||
+        f.originalRuleId.toUpperCase().startsWith('WH-LLM-')) &&
+      (f.severity === 'BLOCKER' || f.severity === 'CRITICAL' || f.severity === 'HIGH')
+  ).length;
+}
+
+const AI_CONFIG_FILE_PATTERNS = [
+  /(?:^|\/)\.cursorrules$/i,
+  /(?:^|\/)\.cursor\/rules\//i,
+  /(?:^|\/)CLAUDE\.md$/i,
+  /(?:^|\/)\.github\/copilot-instructions\.md$/i,
+  /(?:^|\/)\.windsurfrules$/i,
+  /(?:^|\/)\.aider/i,
+];
+
+const AI_HEADER_OR_COMMIT_PATTERNS = [
+  /Co-Authored-By:\s*[^\n]*(?:GitHub Copilot|Claude|Cursor|Gemini|Codeium|ChatGPT|aider)/i,
+  /@generated\s+by\s+(?:ai|copilot|claude|cursor|chatgpt|llm)/i,
+  /generated\s+with\s+(?:claude\s+code|github\s+copilot|cursor\s+ai)/i,
+];
 
 export class QualityGateEngine {
   private static readonly customGates = new Map<string, QualityGateDefinition>();
@@ -549,32 +702,91 @@ export class QualityGateEngine {
     return 'APPROVED';
   }
 
-  public static evaluate(params: {
-    gate?: QualityGateDefinition;
-    gateId?: string;
+  public static detectAiAssistedCode(params: {
+    filesMap?: Record<string, string>;
+    commitMessages?: string[];
+    explicitFlag?: boolean;
+  }): { aiCodeDetected: boolean; indicators: string[] } {
+    const indicators: string[] = [];
+    if (params.explicitFlag) {
+      indicators.push('Explicit user flag (aiCodeAssuranceRequested=true)');
+    }
+    for (const msg of params.commitMessages || []) {
+      if (AI_HEADER_OR_COMMIT_PATTERNS.some((rx) => rx.test(msg))) {
+        indicators.push('Commit co-author or AI generation marker');
+        break;
+      }
+    }
+    for (const [filePath, content] of Object.entries(params.filesMap || {})) {
+      if (AI_CONFIG_FILE_PATTERNS.some((rx) => rx.test(filePath))) {
+        indicators.push(`AI assistant configuration file (${filePath})`);
+      } else if (
+        typeof content === 'string' &&
+        AI_HEADER_OR_COMMIT_PATTERNS.some((rx) => rx.test(content.slice(0, 1200)))
+      ) {
+        indicators.push(`AI generation header in ${filePath}`);
+      }
+    }
+    return {
+      aiCodeDetected: indicators.length > 0,
+      indicators,
+    };
+  }
+
+  private static resolveNewCodeHistoryStatus(
+    decision: CanonicalGateDecision,
+    hasPriorBaseline?: boolean
+  ): QualityGateHistoryStatus {
+    if (hasPriorBaseline === false) {
+      return 'NOT_COMPUTED';
+    }
+    if (decision === 'APPROVED') return 'PASSED';
+    if (decision === 'APPROVED_WITH_RESERVATIONS') return 'APPROVED_WITH_RESERVATIONS';
+    return 'BLOCKED';
+  }
+
+  private static buildEvaluationMetricsSnapshot(params: {
     findings: NormalizedFinding[];
+    activeFindings: NormalizedFinding[];
     scoreCard?: SoftwareScoreCard | null;
     scopeCoveragePercent?: number | null;
     testCoveragePercent?: number | null;
+    duplicatedLinesPercent?: number | null;
+    ratings?: {
+      security?: 'A' | 'B' | 'C' | 'D' | 'E';
+      reliability?: 'A' | 'B' | 'C' | 'D' | 'E';
+      maintainability?: 'A' | 'B' | 'C' | 'D' | 'E';
+    };
     evidenceConfidence?: 'HIGH' | 'MEDIUM' | 'LOW';
-    evidenceVerified?: boolean;
-    deterministicTimestamp?: string;
-  }): QualityGateEvaluationResult {
-    const gate = params.gate || QualityGateEngine.getGateById(params.gateId);
-    const gateHash = QualityGateEngine.computeGateHash(gate);
-    const evaluatedAt = params.deterministicTimestamp || new Date().toISOString();
-    const activeFindings = QualityGateEngine.filterActiveGateFindings(params.findings);
+  }) {
+    const issueFindings = params.activeFindings.filter((f) => f.issueKind !== 'SECURITY_HOTSPOT');
+    const hotspotFindings = params.findings.filter((f) => f.issueKind === 'SECURITY_HOTSPOT');
+    const unreviewedHotspotsCount = hotspotFindings.filter(
+      (f) => !f.hotspotReviewStatus || f.hotspotReviewStatus === 'TO_REVIEW'
+    ).length;
+    const securityReviewRating = computeSecurityReviewRatingGrade(
+      hotspotFindings.length,
+      unreviewedHotspotsCount
+    );
 
-    const blockerCount = activeFindings.filter((f) => f.severity === 'BLOCKER').length;
-    const criticalCount = activeFindings.filter((f) => f.severity === 'CRITICAL').length;
-    const highCount = activeFindings.filter((f) => f.severity === 'HIGH').length;
-    const secretsCount = activeFindings.filter((f) => f.category === 'SECRETS').length;
-    const iacCriticalCount = activeFindings.filter(
-      (f) => f.category === 'IAC' && (f.severity === 'BLOCKER' || f.severity === 'CRITICAL')
+    const isCritOrBlocker = (f: NormalizedFinding) =>
+      f.severity === 'BLOCKER' || f.severity === 'CRITICAL';
+    const blockerCount = issueFindings.filter((f) => f.severity === 'BLOCKER').length;
+    const criticalCount = issueFindings.filter((f) => f.severity === 'CRITICAL').length;
+    const highCount = issueFindings.filter((f) => f.severity === 'HIGH').length;
+    const secretsCount = issueFindings.filter((f) => f.category === 'SECRETS').length;
+    const iacCriticalCount = issueFindings.filter(
+      (f) => f.category === 'IAC' && isCritOrBlocker(f)
     ).length;
-    const scaCriticalCount = activeFindings.filter(
-      (f) => f.category === 'SCA' && (f.severity === 'BLOCKER' || f.severity === 'CRITICAL')
+    const scaCriticalCount = issueFindings.filter(
+      (f) => f.category === 'SCA' && isCritOrBlocker(f)
     ).length;
+    const owaspLlmHighCount = countOwaspLlmHighFindings(issueFindings);
+    const effectiveRatings = deriveRatingsFromFindings(
+      params.activeFindings,
+      params.scoreCard,
+      params.ratings
+    );
 
     const coverageVal =
       params.scopeCoveragePercent ??
@@ -584,6 +796,10 @@ export class QualityGateEngine {
       params.testCoveragePercent ??
       params.scoreCard?.staticMetrics?.testCoveragePercent ??
       null;
+    const duplicationVal =
+      params.duplicatedLinesPercent ??
+      params.scoreCard?.staticMetrics?.duplicatedLinesPercent ??
+      0;
     const confScore = confidenceToNumeric(
       params.evidenceConfidence ?? params.scoreCard?.separatedIndicators?.evidenceConfidence
     );
@@ -600,11 +816,59 @@ export class QualityGateEngine {
       test_coverage_percent: testCoverageVal,
       evidence_confidence_score: confScore,
       overall_score: overallScore,
+      unreviewed_hotspots: unreviewedHotspotsCount,
+      owasp_llm_high_findings: owaspLlmHighCount,
+      duplicated_lines_percent: duplicationVal,
+      security_rating_grade: ratingGradeToNumeric(effectiveRatings.security),
+      reliability_rating_grade: ratingGradeToNumeric(effectiveRatings.reliability),
+      maintainability_rating_grade: ratingGradeToNumeric(effectiveRatings.maintainability),
     };
+
+    return {
+      metricsMap,
+      blockerCount,
+      criticalCount,
+      issueCount: issueFindings.length,
+      securityReviewRating,
+      testCoverageVal,
+      duplicationVal,
+    };
+  }
+
+  public static evaluate(params: {
+    gate?: QualityGateDefinition;
+    gateId?: string;
+    findings: NormalizedFinding[];
+    scoreCard?: SoftwareScoreCard | null;
+    scopeCoveragePercent?: number | null;
+    testCoveragePercent?: number | null;
+    duplicatedLinesPercent?: number | null;
+    ratings?: {
+      security?: 'A' | 'B' | 'C' | 'D' | 'E';
+      reliability?: 'A' | 'B' | 'C' | 'D' | 'E';
+      maintainability?: 'A' | 'B' | 'C' | 'D' | 'E';
+    };
+    ncdMode?: QualityGateNcdMode;
+    hasPriorBaseline?: boolean;
+    aiCodeDetected?: boolean;
+    aiCodeIndicators?: string[];
+    evidenceConfidence?: 'HIGH' | 'MEDIUM' | 'LOW';
+    evidenceVerified?: boolean;
+    deterministicTimestamp?: string;
+  }): QualityGateEvaluationResult {
+    const gate = params.gate || QualityGateEngine.getGateById(params.gateId);
+    const gateHash = QualityGateEngine.computeGateHash(gate);
+    const evaluatedAt = params.deterministicTimestamp || new Date().toISOString();
+    const activeFindings = QualityGateEngine.filterActiveGateFindings(params.findings);
+
+    const snap = QualityGateEngine.buildEvaluationMetricsSnapshot({
+      ...params,
+      activeFindings,
+    });
 
     const reservations: string[] = [];
     const evaluatedConditions = gate.conditions.map((cond) =>
-      QualityGateEngine.evaluateGateCondition(cond, metricsMap, reservations)
+      QualityGateEngine.evaluateGateCondition(cond, snap.metricsMap, reservations)
     );
 
     const conditionsMet = evaluatedConditions.filter((c) => c.passed).length;
@@ -628,14 +892,22 @@ export class QualityGateEngine {
       requireVerifiedEvidence: Boolean(gate.requireVerifiedEvidence),
       evidenceVerified: params.evidenceVerified,
       hasBlockerFailure,
-      blockerCount,
-      criticalCount,
+      blockerCount: snap.blockerCount,
+      criticalCount: snap.criticalCount,
       conditionsInconclusive,
       hasReservationFailure,
     });
 
     const cliExitCode = QualityGateEngine.exitCodeForDecision(decision);
     const exitCodeNormalized: 0 | 1 | 2 = cliExitCode === 3 ? 2 : cliExitCode;
+    const newCodeStatus = QualityGateEngine.resolveNewCodeHistoryStatus(
+      decision,
+      params.hasPriorBaseline
+    );
+    const aiAssuranceCertified =
+      gate.id === 'winhood-ai-assurance-v1' &&
+      (decision === 'APPROVED' || decision === 'APPROVED_WITH_RESERVATIONS') &&
+      !hasBlockerFailure;
 
     return {
       gateId: gate.id,
@@ -650,9 +922,94 @@ export class QualityGateEngine {
       conditionsInconclusive,
       conditions: evaluatedConditions,
       reservations,
-      testCoveragePercent: testCoverageVal,
-      summary: `Gate "${gate.name}" v${gate.version} => ${decision} (exit=${exitCodeNormalized}; ${conditionsMet}/${evaluatedConditions.length} condições atendidas).`,
+      testCoveragePercent: snap.testCoverageVal,
+      duplicationPercent: snap.duplicationVal,
+      ncdMode: params.ncdMode || 'PREVIOUS_VERSION',
+      newCodeStatus,
+      newIssuesCount: snap.issueCount,
+      securityReviewRating: snap.securityReviewRating,
+      aiCodeDetected: Boolean(params.aiCodeDetected),
+      aiCodeAssuranceCertified: aiAssuranceCertified,
+      aiCodeIndicators: params.aiCodeIndicators || [],
+      summary: `Gate "${gate.name}" v${gate.version} => ${decision} (newCode=${newCodeStatus}; exit=${exitCodeNormalized}; ${conditionsMet}/${evaluatedConditions.length} condições atendidas).`,
     };
+  }
+
+  public static evaluateAndRecordHistory(params: {
+    adapter: SqliteDatabaseAdapter;
+    projectId: string;
+    runId: string;
+    projectVersion: string;
+    ncdMode?: QualityGateNcdMode;
+    gateId?: string;
+    findings: NormalizedFinding[];
+    scoreCard?: SoftwareScoreCard | null;
+    scopeCoveragePercent?: number | null;
+    testCoveragePercent?: number | null;
+    duplicatedLinesPercent?: number | null;
+    ratings?: {
+      security?: 'A' | 'B' | 'C' | 'D' | 'E';
+      reliability?: 'A' | 'B' | 'C' | 'D' | 'E';
+      maintainability?: 'A' | 'B' | 'C' | 'D' | 'E';
+    };
+    filesMap?: Record<string, string>;
+    commitMessages?: string[];
+    aiCodeAssuranceRequested?: boolean;
+    evidenceConfidence?: 'HIGH' | 'MEDIUM' | 'LOW';
+    evidenceVerified?: boolean;
+    deterministicTimestamp?: string;
+  }): {
+    evaluation: QualityGateEvaluationResult;
+    historyRecord: QualityGateHistoryRecord;
+    priorBaseline: QualityGateHistoryRecord | null;
+  } {
+    const priorBaseline = params.adapter.getLatestQualityGateHistoryForProject(
+      params.projectId,
+      params.runId
+    );
+    const hasPriorBaseline = priorBaseline !== null;
+    const aiDetection = QualityGateEngine.detectAiAssistedCode({
+      filesMap: params.filesMap,
+      commitMessages: params.commitMessages,
+      explicitFlag: params.aiCodeAssuranceRequested,
+    });
+    const effectiveGateId =
+      params.gateId ||
+      (aiDetection.aiCodeDetected ? 'winhood-ai-assurance-v1' : 'winhood-standard-v2');
+
+    const evaluation = QualityGateEngine.evaluate({
+      gateId: effectiveGateId,
+      findings: params.findings,
+      scoreCard: params.scoreCard,
+      scopeCoveragePercent: params.scopeCoveragePercent,
+      testCoveragePercent: params.testCoveragePercent,
+      duplicatedLinesPercent: params.duplicatedLinesPercent,
+      ratings: params.ratings,
+      ncdMode: params.ncdMode || 'PREVIOUS_VERSION',
+      hasPriorBaseline,
+      aiCodeDetected: aiDetection.aiCodeDetected,
+      aiCodeIndicators: aiDetection.indicators,
+      evidenceConfidence: params.evidenceConfidence,
+      evidenceVerified: params.evidenceVerified,
+      deterministicTimestamp: params.deterministicTimestamp,
+    });
+
+    const historyRecord = params.adapter.recordQualityGateHistory({
+      projectId: params.projectId,
+      runId: params.runId,
+      projectVersion: params.projectVersion,
+      ncdMode: params.ncdMode || 'PREVIOUS_VERSION',
+      gateId: evaluation.gateId,
+      status: evaluation.newCodeStatus || 'NOT_COMPUTED',
+      newIssuesCount: evaluation.newIssuesCount ?? 0,
+      securityReviewRating: evaluation.securityReviewRating || 'A',
+      coveragePercent: evaluation.testCoveragePercent ?? null,
+      duplicationPercent: evaluation.duplicationPercent ?? null,
+      aiCodeDetected: Boolean(evaluation.aiCodeDetected),
+      evaluatedAt: evaluation.evaluatedAt,
+    });
+
+    return { evaluation, historyRecord, priorBaseline };
   }
 
   public static evaluateFromRun(
