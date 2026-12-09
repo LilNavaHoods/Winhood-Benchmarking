@@ -1,14 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import express from 'express';
 import http from 'node:http';
 import {
+  ALLOWED_OLLAMA_MODELS,
   OLLAMA_NON_NORMATIVE_BADGE,
   buildForensicTranslatorPromptPayload,
   encapsulateUntrustedCodeSnippet,
   queryOllamaStatus,
   registerOllamaTranslatorRoutes,
   validateOllamaBaseUrl,
+  validateOllamaModelName,
 } from './routes/ollamaTranslatorRoutes.ts';
 import type { WinHoodServerContext } from './serverContext.ts';
 import type { BenchmarkRun } from '../types/benchmark.ts';
@@ -223,4 +227,143 @@ test('GET /api/ollama/status and POST /api/ollama/chat enforce SSRF guard and st
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
+});
+
+test('M8: docker-compose.yml starts ollama automatically on winhood_public with loopback port while keeping scanner worker air-gapped', () => {
+  const composePath = path.join(process.cwd(), 'docker-compose.yml');
+  const raw = fs.readFileSync(composePath, 'utf8');
+
+  const extractServiceBlock = (serviceName: string): string => {
+    const lines = raw.split(/\r?\n/);
+    const startIdx = lines.findIndex((l) => l === `  ${serviceName}:`);
+    assert.ok(startIdx >= 0, `Service "${serviceName}" must exist in docker-compose.yml`);
+    const collected: string[] = [];
+    for (let i = startIdx + 1; i < lines.length; i += 1) {
+      const line = lines[i]!;
+      if (/^\S/.test(line) || /^ {2}[a-zA-Z0-9_-]+:/.test(line)) break;
+      collected.push(line);
+    }
+    return collected.join('\n');
+  };
+
+  const ollamaBlock = extractServiceBlock('ollama');
+  const workerBlock = extractServiceBlock('winhood-scanner-worker');
+  const winhoodBlock = extractServiceBlock('winhood');
+
+  assert.equal(ollamaBlock.includes('profiles:'), false, 'ollama service must not require profiles: ["ai"]');
+  assert.ok(ollamaBlock.includes('winhood_public'), 'ollama must be connected to winhood_public for model downloads');
+  assert.equal(ollamaBlock.includes('winhood_scanner_internal'), false, 'ollama must not depend on internal air-gapped network');
+  assert.ok(ollamaBlock.includes('127.0.0.1:11434:11434'), 'ollama host port must bind strictly to 127.0.0.1');
+  assert.equal(ollamaBlock.includes('0.0.0.0:11434'), false, 'ollama must never expose 0.0.0.0:11434');
+  assert.ok(ollamaBlock.includes('ollama_models:/root/.ollama'), 'ollama must keep persistent ollama_models volume');
+  assert.ok(ollamaBlock.includes('healthcheck:'), 'ollama must define a lightweight healthcheck');
+
+  assert.ok(workerBlock.includes('winhood_scanner_internal'), 'scanner worker must stay on winhood_scanner_internal');
+  assert.equal(workerBlock.includes('winhood_public'), false, 'scanner worker must never connect to winhood_public');
+  assert.ok(raw.includes('internal: true'), 'winhood_scanner_internal must enforce internal: true');
+
+  assert.ok(
+    winhoodBlock.includes('WINHOOD_OLLAMA_URL: "${WINHOOD_OLLAMA_URL:-http://ollama:11434}"'),
+    'winhood must default WINHOOD_OLLAMA_URL to http://ollama:11434'
+  );
+  assert.ok(
+    winhoodBlock.includes('condition: service_started'),
+    'winhood must use fail-open depends_on condition: service_started for ollama'
+  );
+});
+
+test('M8: POST /api/ollama/models/pull rejects invalid/malicious model names with 400 and streams SSE progress for qwen2.5-coder:7b', async () => {
+  const invalidNames = ['../evil', 'model; rm -rf /', 'http://evil.com/x', 'bad/name:1', ''];
+  for (const bad of invalidNames) {
+    assert.equal(validateOllamaModelName(bad).valid, false, `Expected "${bad}" to be rejected`);
+  }
+  assert.equal(validateOllamaModelName('qwen2.5-coder:7b').valid, true);
+
+  const app = express();
+  app.use(express.json());
+
+  const stubCtx = {
+    db: { projects: [], softwares: [], profiles: [], runs: [], auditLogs: [] },
+    dbManager: { getForensicDissectionByRunId: () => ({ primary: null, bySoftware: {} }) },
+    storeFile: ':memory:',
+  } as unknown as WinHoodServerContext;
+
+  registerOllamaTranslatorRoutes(app, stubCtx, {
+    fetchFn: (async (input: RequestInfo | URL) => {
+      const urlStr = String(input);
+      if (urlStr.endsWith('/api/pull')) {
+        const ndjson =
+          [
+            JSON.stringify({ status: 'pulling manifest' }),
+            JSON.stringify({ status: 'downloading', completed: 250_000_000, total: 500_000_000 }),
+            JSON.stringify({ status: 'verifying sha256 digest' }),
+            JSON.stringify({ status: 'success' }),
+          ].join('\n') + '\n';
+        return new Response(ndjson, {
+          status: 200,
+          headers: { 'Content-Type': 'application/x-ndjson' },
+        });
+      }
+      return new Response(JSON.stringify({ models: [] }), { status: 200 });
+    }) as typeof fetch,
+  });
+
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address();
+  const port = typeof address === 'object' && address ? address.port : 0;
+  const base = `http://127.0.0.1:${port}`;
+
+  try {
+    for (const malicious of ['../evil', 'model; rm -rf /', 'http://evil.com/x']) {
+      const res = await fetch(`${base}/api/ollama/models/pull`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: malicious }),
+      });
+      assert.equal(res.status, 400, `Expected HTTP 400 for malicious model "${malicious}"`);
+      const errBody = (await res.json()) as { error: string };
+      assert.equal(errBody.error, 'INVALID_OLLAMA_MODEL');
+    }
+
+    const ssrfPull = await fetch(`${base}/api/ollama/models/pull`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: 'qwen2.5-coder:7b', baseUrl: 'http://169.254.169.254' }),
+    });
+    assert.equal(ssrfPull.status, 400);
+
+    const validPull = await fetch(`${base}/api/ollama/models/pull`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: 'qwen2.5-coder:7b' }),
+    });
+    assert.equal(validPull.status, 200);
+    const sse = await validPull.text();
+    assert.ok(sse.includes('"type":"meta"'));
+    assert.ok(sse.includes('"status":"pulling manifest"'));
+    assert.ok(sse.includes('"percent":50'));
+    assert.ok(sse.includes('"type":"done"'));
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test('M8: GET /api/ollama/status returns recommendedModels even when installed models array is empty', async () => {
+  const status = await queryOllamaStatus('http://127.0.0.1:11434', {
+    fetchFn: (async () =>
+      new Response(JSON.stringify({ models: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })) as typeof fetch,
+  });
+
+  assert.equal(status.reachable, true);
+  assert.deepEqual(status.models, []);
+  assert.equal(status.recommendedModels.length, ALLOWED_OLLAMA_MODELS.length);
+  const recNames = status.recommendedModels.map((m) => m.name);
+  assert.ok(recNames.includes('qwen2.5-coder:3b'));
+  assert.ok(recNames.includes('qwen2.5-coder:7b'));
+  assert.ok(recNames.includes('qwen2.5-coder:14b'));
+  assert.ok(recNames.includes('deepseek-coder-v2:16b'));
 });

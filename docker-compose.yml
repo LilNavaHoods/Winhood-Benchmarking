@@ -26,6 +26,8 @@ services:
     depends_on:
       winhood-scanner-worker:
         condition: service_healthy
+      ollama:
+        condition: service_started
     env_file:
       - path: .env.docker
         required: false
@@ -40,7 +42,7 @@ services:
       WINHOOD_TEMP_WORKSPACE_DIR: /tmp/winhood-workspaces
       WINHOOD_PORT: "${WINHOOD_PORT:-3000}"
       WINHOOD_SCANNER_WORKER_URL: "http://winhood-scanner-worker:4100"
-      WINHOOD_OLLAMA_URL: "${WINHOOD_OLLAMA_URL:-http://host.docker.internal:11434}"
+      WINHOOD_OLLAMA_URL: "${WINHOOD_OLLAMA_URL:-http://ollama:11434}"
       WINHOOD_OLLAMA_DEFAULT_MODEL: "${WINHOOD_OLLAMA_DEFAULT_MODEL:-qwen2.5-coder:7b}"
     cap_drop:
       - ALL
@@ -93,20 +95,26 @@ services:
     cpus: "2.0"
 
   ollama:
-    profiles:
-      - ai
     image: "${WINHOOD_OLLAMA_DOCKER_IMAGE:-ollama/ollama:0.5.7}"
     container_name: winhood-ollama
     restart: unless-stopped
     init: true
+    ports:
+      - "127.0.0.1:11434:11434"
     networks:
-      - winhood_scanner_internal
+      - winhood_public
     volumes:
       - ollama_models:/root/.ollama
     security_opt:
       - no-new-privileges:true
     pids_limit: 256
     mem_limit: 6144m
+    healthcheck:
+      test: ["CMD-SHELL", "ollama list >/dev/null 2>&1"]
+      interval: 30s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
 
   sonar-local:
     profiles:

@@ -27,14 +27,29 @@ export interface OllamaBaseUrlValidationResult {
   reason?: string;
 }
 
+export interface OllamaRecommendedModel {
+  name: string;
+  tier: 'Leve' | 'Recomendado' | 'Avançado';
+  estimatedSizeGb: number;
+  ramRecommendation: string;
+  description: string;
+}
+
 export interface OllamaStatusResponse {
   reachable: boolean;
   baseUrl: string;
   models: string[];
+  recommendedModels: OllamaRecommendedModel[];
   defaultModel: string;
   readOnlyEnforced: true;
   nonNormativeBadge: string;
   reason?: string;
+}
+
+export interface OllamaModelPullRequestPayload {
+  model?: string;
+  name?: string;
+  baseUrl?: string;
 }
 
 export interface OllamaChatRequestPayload {
@@ -57,6 +72,68 @@ export interface OllamaFetchDeps {
 
 export const OLLAMA_NON_NORMATIVE_BADGE =
   'Sugestão Assistida por IA Local (não normativa)';
+
+export const ALLOWED_OLLAMA_MODELS: ReadonlyArray<OllamaRecommendedModel> = [
+  {
+    name: 'qwen2.5-coder:3b',
+    tier: 'Leve',
+    estimatedSizeGb: 2.0,
+    ramRecommendation: '8 GB RAM',
+    description: 'Leve (~2 GB) — ideal para PCs com 8 GB de RAM e respostas rápidas.',
+  },
+  {
+    name: 'qwen2.5-coder:7b',
+    tier: 'Recomendado',
+    estimatedSizeGb: 4.7,
+    ramRecommendation: '16 GB RAM',
+    description: 'Recomendado (~4.7 GB) — melhor equilíbrio entre precisão de código e RAM.',
+  },
+  {
+    name: 'qwen2.5-coder:14b',
+    tier: 'Avançado',
+    estimatedSizeGb: 9.0,
+    ramRecommendation: '24+ GB RAM/VRAM',
+    description: 'Avançado (~9 GB) — análise profunda para estações com 24+ GB RAM/VRAM.',
+  },
+  {
+    name: 'deepseek-coder-v2:16b',
+    tier: 'Avançado',
+    estimatedSizeGb: 8.9,
+    ramRecommendation: '24+ GB RAM/VRAM',
+    description: 'Avançado (~8.9 GB) — forte em refatoração, análise de código e testes TP/TN.',
+  },
+];
+
+const STRICT_OLLAMA_MODEL_NAME_REGEX = /^[a-z0-9][a-z0-9._-]{1,60}(:[a-z0-9._-]{1,32})?$/i;
+
+export function validateOllamaModelName(rawModel?: string): {
+  valid: boolean;
+  normalizedModel: string;
+  reason?: string;
+} {
+  const normalized = String(rawModel || '').trim();
+  if (!normalized) {
+    return {
+      valid: false,
+      normalizedModel: '',
+      reason: 'EMPTY_MODEL_NAME: Informe o nome do modelo Ollama a ser baixado.',
+    };
+  }
+  if (
+    normalized.includes('..') ||
+    normalized.includes('/') ||
+    normalized.includes('\\') ||
+    normalized.includes('://') ||
+    !STRICT_OLLAMA_MODEL_NAME_REGEX.test(normalized)
+  ) {
+    return {
+      valid: false,
+      normalizedModel: '',
+      reason: `INVALID_MODEL_NAME: Nome de modelo "${normalized.slice(0, 64)}" rejeitado pela validação estrita.`,
+    };
+  }
+  return { valid: true, normalizedModel: normalized };
+}
 
 const ALLOWED_OLLAMA_HOSTS = new Set<string>([
   '127.0.0.1',
@@ -347,6 +424,7 @@ export async function queryOllamaStatus(
   deps?: OllamaFetchDeps
 ): Promise<OllamaStatusResponse> {
   const defaultModel = process.env.WINHOOD_OLLAMA_DEFAULT_MODEL || 'qwen2.5-coder:7b';
+  const recommendedModels = [...ALLOWED_OLLAMA_MODELS];
   const validation = validateOllamaBaseUrl(rawUrl);
 
   if (!validation.valid) {
@@ -354,6 +432,7 @@ export async function queryOllamaStatus(
       reachable: false,
       baseUrl: rawUrl || '',
       models: [],
+      recommendedModels,
       defaultModel,
       readOnlyEnforced: true,
       nonNormativeBadge: OLLAMA_NON_NORMATIVE_BADGE,
@@ -374,6 +453,7 @@ export async function queryOllamaStatus(
         reachable: false,
         baseUrl: validation.normalizedBaseUrl,
         models: [],
+        recommendedModels,
         defaultModel,
         readOnlyEnforced: true,
         nonNormativeBadge: OLLAMA_NON_NORMATIVE_BADGE,
@@ -394,6 +474,7 @@ export async function queryOllamaStatus(
       reachable: true,
       baseUrl: validation.normalizedBaseUrl,
       models,
+      recommendedModels,
       defaultModel: models.includes(defaultModel) ? defaultModel : models[0] || defaultModel,
       readOnlyEnforced: true,
       nonNormativeBadge: OLLAMA_NON_NORMATIVE_BADGE,
@@ -407,6 +488,7 @@ export async function queryOllamaStatus(
       reachable: false,
       baseUrl: validation.normalizedBaseUrl,
       models: [],
+      recommendedModels,
       defaultModel,
       readOnlyEnforced: true,
       nonNormativeBadge: OLLAMA_NON_NORMATIVE_BADGE,
@@ -453,6 +535,116 @@ async function pipeNdjsonReaderToSse(
   }
 }
 
+function parsePullProgressLine(
+  trimmedLine: string,
+  modelName: string
+): Record<string, unknown> | null {
+  try {
+    const parsed = JSON.parse(trimmedLine) as {
+      status?: string;
+      digest?: string;
+      total?: number;
+      completed?: number;
+      error?: string;
+    };
+    if (parsed.error) {
+      return { type: 'error', model: modelName, reason: parsed.error };
+    }
+    const total = typeof parsed.total === 'number' && parsed.total > 0 ? parsed.total : 0;
+    const completed = typeof parsed.completed === 'number' && parsed.completed >= 0 ? parsed.completed : 0;
+    const percent =
+      total > 0
+        ? Math.min(100, Math.round((completed / total) * 100))
+        : parsed.status === 'success'
+          ? 100
+          : 0;
+    return {
+      type: 'progress',
+      model: modelName,
+      status: String(parsed.status || 'downloading'),
+      digest: parsed.digest || null,
+      completed,
+      total,
+      percent,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function pipeOllamaPullNdjsonToSse(
+  body: ReadableStream<Uint8Array>,
+  modelName: string,
+  writeSse: (payload: Record<string, unknown>) => void
+): Promise<boolean> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let hadError = false;
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split('\n');
+    buffer = lines.pop() || '';
+
+    for (const rawLine of lines) {
+      const trimmed = rawLine.trim();
+      if (!trimmed) continue;
+      const evt = parsePullProgressLine(trimmed, modelName);
+      if (!evt) continue;
+      if (evt.type === 'error') hadError = true;
+      writeSse(evt);
+    }
+  }
+  return hadError;
+}
+
+async function streamOllamaPullUpstream(params: {
+  normalizedBaseUrl: string;
+  modelName: string;
+  signal: AbortSignal;
+  fetchImpl: typeof fetch;
+  writeSse: (payload: Record<string, unknown>) => void;
+}): Promise<void> {
+  const { normalizedBaseUrl, modelName, signal, fetchImpl, writeSse } = params;
+  try {
+    const upstream = await fetchImpl(`${normalizedBaseUrl}/api/pull`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: modelName, stream: true }),
+      signal,
+    });
+
+    if (!upstream.ok || !upstream.body) {
+      writeSse({
+        type: 'error',
+        model: modelName,
+        reason: `OLLAMA_PULL_HTTP_${upstream.status}: Não foi possível baixar o modelo "${modelName}".`,
+      });
+      return;
+    }
+
+    const hadError = await pipeOllamaPullNdjsonToSse(upstream.body, modelName, writeSse);
+    if (!hadError) {
+      writeSse({
+        type: 'done',
+        model: modelName,
+        status: 'success',
+        percent: 100,
+      });
+    }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Download interrompido ou Ollama offline';
+    writeSse({
+      type: 'error',
+      model: modelName,
+      reason: `OLLAMA_PULL_FAILED: ${msg}`,
+    });
+  }
+}
+
 async function streamOllamaUpstreamResponse(params: {
   normalizedBaseUrl: string;
   model: string;
@@ -496,7 +688,7 @@ async function streamOllamaUpstreamResponse(params: {
         reachable: false,
         nonNormativeBadge: OLLAMA_NON_NORMATIVE_BADGE,
         reason: `OLLAMA_UPSTREAM_HTTP_${upstream.status}`,
-        fallbackMessage: `[${OLLAMA_NON_NORMATIVE_BADGE}]\nO serviço local Ollama (${normalizedBaseUrl}) não pôde processar a requisição (HTTP ${upstream.status}). Verifique se o modelo "${model}" foi baixado com \`ollama pull ${model}\`.`,
+        fallbackMessage: `[${OLLAMA_NON_NORMATIVE_BADGE}]\nO serviço local Ollama (${normalizedBaseUrl}) não pôde processar a requisição (HTTP ${upstream.status}). Clique em "Gerenciar Modelos" ou "Baixar Modelo Agora" para instalar "${model}".`,
       });
       return;
     }
@@ -516,7 +708,7 @@ async function streamOllamaUpstreamResponse(params: {
       readOnlyEnforced: true,
       nonNormativeBadge: OLLAMA_NON_NORMATIVE_BADGE,
       reason: `OLLAMA_OFFLINE: ${msg}`,
-      fallbackMessage: `[${OLLAMA_NON_NORMATIVE_BADGE}]\nOllama local está OFFLINE em ${normalizedBaseUrl}. O motor determinístico do WinHood permanece 100% operacional. Para ativar o tradutor IA local, execute \`ollama serve\` ou \`docker compose --profile ai up -d ollama\`.`,
+      fallbackMessage: `[${OLLAMA_NON_NORMATIVE_BADGE}]\nOllama local está OFFLINE em ${normalizedBaseUrl}. O motor determinístico do WinHood permanece 100% operacional. Inicie a stack com \`docker compose up -d\` ou \`ollama serve\`.`,
     });
   }
 }
@@ -539,6 +731,7 @@ export function registerOllamaTranslatorRoutes(
           reachable: false,
           baseUrl: clientUrl,
           models: [],
+          recommendedModels: [...ALLOWED_OLLAMA_MODELS],
           defaultModel: process.env.WINHOOD_OLLAMA_DEFAULT_MODEL || 'qwen2.5-coder:7b',
           readOnlyEnforced: true,
           nonNormativeBadge: OLLAMA_NON_NORMATIVE_BADGE,
@@ -550,6 +743,65 @@ export function registerOllamaTranslatorRoutes(
 
     const status = await queryOllamaStatus(clientUrl, deps);
     return res.status(200).json(status);
+  });
+
+  app.post('/api/ollama/models/pull', async (req, res) => {
+    const body = (req.body || {}) as OllamaModelPullRequestPayload;
+    const urlCheck = validateOllamaBaseUrl(body.baseUrl);
+    if (!urlCheck.valid) {
+      return res.status(400).json({
+        error: 'SSRF_GUARD_REJECTED',
+        reason: urlCheck.reason,
+        readOnlyEnforced: true,
+      });
+    }
+
+    const modelCheck = validateOllamaModelName(body.model || body.name);
+    if (!modelCheck.valid) {
+      return res.status(400).json({
+        error: 'INVALID_OLLAMA_MODEL',
+        reason: modelCheck.reason,
+        allowedRecommendedModels: ALLOWED_OLLAMA_MODELS.map((m) => m.name),
+      });
+    }
+
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-WinHood-Ollama-ReadOnly', 'true');
+
+    const abortController = new AbortController();
+    const timeoutHandle = setTimeout(() => abortController.abort(), 1_800_000);
+    req.on('close', () => {
+      clearTimeout(timeoutHandle);
+      abortController.abort();
+    });
+
+    const writeSse = (payload: Record<string, unknown>) => {
+      if (!res.writableEnded) {
+        res.write(`data: ${JSON.stringify(payload)}\n\n`);
+      }
+    };
+
+    writeSse({
+      type: 'meta',
+      model: modelCheck.normalizedModel,
+      status: 'starting',
+      percent: 0,
+    });
+
+    await streamOllamaPullUpstream({
+      normalizedBaseUrl: urlCheck.normalizedBaseUrl,
+      modelName: modelCheck.normalizedModel,
+      signal: abortController.signal,
+      fetchImpl: deps?.fetchFn || fetch,
+      writeSse,
+    });
+
+    clearTimeout(timeoutHandle);
+    if (!res.writableEnded) {
+      res.end();
+    }
   });
 
   app.post('/api/ollama/chat', async (req, res) => {

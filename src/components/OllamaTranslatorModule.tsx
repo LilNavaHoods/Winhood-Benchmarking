@@ -2,10 +2,12 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
   Bot,
+  CheckCircle2,
   Copy,
   Download,
   FileCode2,
   GitBranch,
+  HardDriveDownload,
   Layers,
   RefreshCw,
   Send,
@@ -14,6 +16,7 @@ import {
   Sparkles,
   Square,
   Terminal,
+  X,
 } from 'lucide-react';
 import type { BenchmarkRun, NormalizedFinding } from '../types/benchmark';
 import type {
@@ -45,15 +48,65 @@ interface OllamaModelTag {
   modifiedAt?: string;
 }
 
+interface OllamaRecommendedModel {
+  name: string;
+  tier: 'Leve' | 'Recomendado' | 'Avançado';
+  estimatedSizeGb: number;
+  ramRecommendation: string;
+  description: string;
+}
+
+interface OllamaPullProgressState {
+  active: boolean;
+  modelName: string;
+  statusText: string;
+  completedBytes: number;
+  totalBytes: number;
+  percent: number;
+  error: string | null;
+}
+
 interface OllamaStatusPayload {
   reachable: boolean;
   baseUrl: string;
   models: Array<string | OllamaModelTag>;
+  recommendedModels?: OllamaRecommendedModel[];
   defaultModel: string;
   readOnlyEnforced: true;
   nonNormativeBadge: string;
   reason?: string;
 }
+
+const FALLBACK_RECOMMENDED_MODELS: ReadonlyArray<OllamaRecommendedModel> = [
+  {
+    name: 'qwen2.5-coder:3b',
+    tier: 'Leve',
+    estimatedSizeGb: 2.0,
+    ramRecommendation: '8 GB RAM',
+    description: 'Leve (~2 GB) — ideal para PCs com 8 GB de RAM.',
+  },
+  {
+    name: 'qwen2.5-coder:7b',
+    tier: 'Recomendado',
+    estimatedSizeGb: 4.7,
+    ramRecommendation: '16 GB RAM',
+    description: 'Recomendado (~4.7 GB) — equilíbrio entre precisão e RAM.',
+  },
+  {
+    name: 'qwen2.5-coder:14b',
+    tier: 'Avançado',
+    estimatedSizeGb: 9.0,
+    ramRecommendation: '24+ GB RAM/VRAM',
+    description: 'Avançado (~9 GB) — ideal para 24+ GB RAM/VRAM.',
+  },
+  {
+    name: 'deepseek-coder-v2:16b',
+    tier: 'Avançado',
+    estimatedSizeGb: 8.9,
+    ramRecommendation: '24+ GB RAM/VRAM',
+    description: 'Avançado (~8.9 GB) — forte em análise de código.',
+  },
+];
 
 interface ChatMessageItem {
   id: string;
@@ -207,6 +260,170 @@ function buildDeterministicAgentScriptMarkdown(params: {
   ].join('\n');
 }
 
+function formatBytesLabel(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 MB';
+  if (bytes >= 1024 * 1024 * 1024) {
+    return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  }
+  return `${Math.round(bytes / (1024 * 1024))} MB`;
+}
+
+const OllamaModelDownloadPanel: React.FC<{
+  mode: 'onboarding' | 'manager';
+  recommendedModels: ReadonlyArray<OllamaRecommendedModel>;
+  installedModels: string[];
+  selectedPullModel: string;
+  pullState: OllamaPullProgressState;
+  onSelectPullModel: (model: string) => void;
+  onStartPull: (model: string) => void;
+  onCancelPull: () => void;
+  onCloseManager?: () => void;
+}> = ({
+  mode,
+  recommendedModels,
+  installedModels,
+  selectedPullModel,
+  pullState,
+  onSelectPullModel,
+  onStartPull,
+  onCancelPull,
+  onCloseManager,
+}) => {
+  const isOnboarding = mode === 'onboarding';
+  const installedSet = useMemo(() => new Set(installedModels), [installedModels]);
+
+  return (
+    <div className="rounded-xl border border-[#31d6c4]/40 bg-[#31d6c4]/5 dark:bg-[#0b151c] p-4 space-y-3">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="flex items-start gap-2.5">
+          <div className="w-8 h-8 rounded-lg bg-[#31d6c4]/15 border border-[#31d6c4]/40 flex items-center justify-center text-[#0e9f8e] dark:text-[#31d6c4] shrink-0">
+            <HardDriveDownload className="w-4 h-4" />
+          </div>
+          <div>
+            <h2 className="text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100">
+              {isOnboarding
+                ? 'Ollama local conectado, mas nenhum modelo de código está instalado ainda.'
+                : 'Gerenciar Modelos Locais do Ollama'}
+            </h2>
+            <p className="text-[11px] text-slate-600 dark:text-slate-400">
+              Escolha um modelo recomendado abaixo e clique para baixar direto pela interface — sem precisar usar o terminal.
+            </p>
+          </div>
+        </div>
+
+        {!isOnboarding && onCloseManager && (
+          <button
+            type="button"
+            onClick={onCloseManager}
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-[#31d6c4] cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+            <span>Fechar</span>
+          </button>
+        )}
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+        {recommendedModels.map((item) => {
+          const isInstalled = installedSet.has(item.name);
+          const isSelected = selectedPullModel === item.name;
+          return (
+            <button
+              key={item.name}
+              type="button"
+              disabled={pullState.active}
+              onClick={() => onSelectPullModel(item.name)}
+              className={`text-left rounded-lg border p-2.5 transition-colors cursor-pointer disabled:opacity-60 ${
+                isSelected
+                  ? 'border-[#31d6c4] bg-[#31d6c4]/15'
+                  : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0d121a] hover:border-[#31d6c4]/50'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-1 mb-1">
+                <span className="font-mono font-bold text-[11px] text-slate-900 dark:text-slate-100 truncate">
+                  {item.name}
+                </span>
+                {isInstalled ? (
+                  <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-mono font-bold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
+                    <CheckCircle2 className="w-2.5 h-2.5" />
+                    Instalado
+                  </span>
+                ) : (
+                  <span className="px-1.5 py-0.5 rounded text-[10px] font-mono font-bold bg-slate-200/80 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
+                    {item.tier}
+                  </span>
+                )}
+              </div>
+              <div className="text-[10px] font-mono text-[#0e9f8e] dark:text-[#31d6c4] font-semibold">
+                ~{item.estimatedSizeGb.toFixed(1)} GB · {item.ramRecommendation}
+              </div>
+              <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 line-clamp-2">
+                {item.description}
+              </p>
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+        <div className="text-[11px] font-mono text-slate-600 dark:text-slate-300">
+          Selecionado: <strong>{selectedPullModel}</strong>
+        </div>
+
+        <div className="flex items-center gap-2">
+          {pullState.active ? (
+            <button
+              type="button"
+              onClick={onCancelPull}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold border border-rose-500/50 bg-rose-500/15 text-rose-700 dark:text-rose-300 hover:bg-rose-500/25 cursor-pointer"
+            >
+              <Square className="w-3.5 h-3.5" />
+              <span>Cancelar</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => onStartPull(selectedPullModel)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold bg-[#31d6c4] text-slate-950 hover:bg-[#28bfb0] cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>{isOnboarding ? 'Baixar Modelo Agora' : 'Baixar Modelo'}</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {(pullState.active || pullState.error) && (
+        <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#090d13] p-3 space-y-2 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px]">
+            <span className="text-slate-700 dark:text-slate-200">
+              {pullState.error
+                ? `Erro: ${pullState.error}`
+                : `Baixando ${pullState.modelName} — ${pullState.statusText}`}
+            </span>
+            {!pullState.error && (
+              <span className="font-bold text-[#0e9f8e] dark:text-[#31d6c4]">
+                {pullState.percent}%
+                {pullState.totalBytes > 0
+                  ? ` (${formatBytesLabel(pullState.completedBytes)} / ${formatBytesLabel(pullState.totalBytes)})`
+                  : ''}
+              </span>
+            )}
+          </div>
+          {!pullState.error && (
+            <div className="w-full h-2 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+              <div
+                className="h-full bg-[#31d6c4] transition-all duration-200"
+                style={{ width: `${Math.max(3, pullState.percent)}%` }}
+              />
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};
+
 const OllamaHeaderBar: React.FC<{
   availableRuns: BenchmarkRun[];
   selectedRunId: string;
@@ -215,6 +432,8 @@ const OllamaHeaderBar: React.FC<{
   ollamaStatus: OllamaStatusPayload | null;
   selectedModel: string;
   isStreaming: boolean;
+  showModelManager: boolean;
+  onToggleModelManager: () => void;
   onSelectRun: (runId: string) => void;
   onSelectSoftware: (softwareId: string) => void;
   onSelectModel: (model: string) => void;
@@ -228,6 +447,8 @@ const OllamaHeaderBar: React.FC<{
   ollamaStatus,
   selectedModel,
   isStreaming,
+  showModelManager,
+  onToggleModelManager,
   onSelectRun,
   onSelectSoftware,
   onSelectModel,
@@ -288,6 +509,20 @@ const OllamaHeaderBar: React.FC<{
             />
             {ollamaStatus?.reachable ? 'OLLAMA ONLINE' : 'OLLAMA OFFLINE (FAIL-OPEN)'}
           </span>
+
+          <button
+            type="button"
+            onClick={onToggleModelManager}
+            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer ${
+              showModelManager
+                ? 'border-[#31d6c4] bg-[#31d6c4]/15 text-[#0e9f8e] dark:text-[#31d6c4]'
+                : 'border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-[#31d6c4]'
+            }`}
+            title="Baixar ou alternar entre modelos recomendados (3b, 7b, 14b, deepseek-coder-v2)"
+          >
+            <HardDriveDownload className="w-3.5 h-3.5 text-[#31d6c4]" />
+            <span>Gerenciar Modelos</span>
+          </button>
 
           <button
             type="button"
@@ -383,7 +618,7 @@ const OllamaHeaderBar: React.FC<{
             Contexto & Quality Gate
           </span>
           <div className="font-mono font-bold text-xs text-slate-800 dark:text-slate-200 truncate">
-            QG: {qualityGateStatus} · Base: {ollamaStatus?.baseUrl || 'http://127.0.0.1:11434'}
+            QG: {qualityGateStatus} · Base: {ollamaStatus?.baseUrl || 'http://ollama:11434'}
           </div>
         </div>
       </div>
@@ -398,7 +633,7 @@ const OllamaHeaderBar: React.FC<{
             </span>
           </div>
           <code className="text-[11px] font-mono bg-slate-950/30 px-2 py-0.5 rounded">
-            docker compose --profile ai up -d ollama
+            docker compose up -d
           </code>
         </div>
       )}
@@ -886,6 +1121,50 @@ async function consumeOllamaSseStream(
   return accumulated;
 }
 
+async function consumeOllamaPullSseStream(
+  body: ReadableStream<Uint8Array>,
+  onEvent: (evt: {
+    type: string;
+    status?: string;
+    completed?: number;
+    total?: number;
+    percent?: number;
+    reason?: string;
+  }) => void
+): Promise<{ success: boolean; error: string | null }> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let errorMsg: string | null = null;
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split('\n');
+    buffer = lines.pop() || '';
+
+    for (const line of lines) {
+      if (!line.startsWith('data:')) continue;
+      const rawJson = line.slice(5).trim();
+      if (!rawJson) continue;
+      const evt = JSON.parse(rawJson) as {
+        type: string;
+        status?: string;
+        completed?: number;
+        total?: number;
+        percent?: number;
+        reason?: string;
+      };
+      onEvent(evt);
+      if (evt.type === 'error') {
+        errorMsg = evt.reason || 'Falha durante download do modelo.';
+      }
+    }
+  }
+  return { success: errorMsg === null, error: errorMsg };
+}
+
 const OllamaChatColumn: React.FC<{
   softwareFindings: NormalizedFinding[];
   selectedFindingId: string;
@@ -1071,6 +1350,19 @@ export const OllamaTranslatorModule: React.FC<OllamaTranslatorModuleProps> = ({
   const [isStreaming, setIsStreaming] = useState<boolean>(false);
   const abortControllerRef = useRef<AbortController | null>(null);
 
+  const [showModelManager, setShowModelManager] = useState<boolean>(false);
+  const [selectedPullModel, setSelectedPullModel] = useState<string>('qwen2.5-coder:7b');
+  const [pullState, setPullState] = useState<OllamaPullProgressState>({
+    active: false,
+    modelName: '',
+    statusText: '',
+    completedBytes: 0,
+    totalBytes: 0,
+    percent: 0,
+    error: null,
+  });
+  const pullAbortRef = useRef<AbortController | null>(null);
+
   useEffect(() => {
     if (selectedRun && !selectedRun.scoreCards.some((e) => e.softwareId === selectedSoftwareId)) {
       setSelectedSoftwareId(selectedRun.scoreCards[0]?.softwareId || '');
@@ -1089,6 +1381,107 @@ export const OllamaTranslatorModule: React.FC<OllamaTranslatorModuleProps> = ({
     } catch {
       // Fail-open offline handling
     }
+  }, []);
+
+  const installedModels = useMemo(
+    () =>
+      (ollamaStatus?.models || [])
+        .map((m) => (typeof m === 'string' ? m : m.name))
+        .filter(Boolean),
+    [ollamaStatus]
+  );
+
+  const recommendedModels = useMemo(
+    () =>
+      ollamaStatus?.recommendedModels && ollamaStatus.recommendedModels.length > 0
+        ? ollamaStatus.recommendedModels
+        : FALLBACK_RECOMMENDED_MODELS,
+    [ollamaStatus]
+  );
+
+  const handleStartModelPull = useCallback(
+    async (modelName: string) => {
+      pullAbortRef.current?.abort();
+      const controller = new AbortController();
+      pullAbortRef.current = controller;
+
+      setPullState({
+        active: true,
+        modelName,
+        statusText: 'pulling manifest',
+        completedBytes: 0,
+        totalBytes: 0,
+        percent: 0,
+        error: null,
+      });
+
+      try {
+        const res = await fetch('/api/ollama/models/pull', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ model: modelName }),
+          signal: controller.signal,
+        });
+
+        if (!res.ok || !res.body) {
+          const errBody = (await res.json().catch(() => ({}))) as { reason?: string; error?: string };
+          const reason = errBody.reason || errBody.error || `HTTP ${res.status}`;
+          setPullState((prev) => ({ ...prev, active: false, error: reason }));
+          onNotify(`Erro ao iniciar download do modelo: ${reason}`, 'error');
+          return;
+        }
+
+        const outcome = await consumeOllamaPullSseStream(res.body, (evt) => {
+          if (evt.type === 'progress' || evt.type === 'done') {
+            setPullState((prev) => ({
+              ...prev,
+              statusText: evt.status || prev.statusText,
+              completedBytes: typeof evt.completed === 'number' ? evt.completed : prev.completedBytes,
+              totalBytes: typeof evt.total === 'number' ? evt.total : prev.totalBytes,
+              percent: typeof evt.percent === 'number' ? evt.percent : prev.percent,
+            }));
+          } else if (evt.type === 'error') {
+            setPullState((prev) => ({
+              ...prev,
+              active: false,
+              error: evt.reason || 'Erro durante o download.',
+            }));
+          }
+        });
+
+        if (outcome.success) {
+          setPullState({
+            active: false,
+            modelName,
+            statusText: 'success',
+            completedBytes: 0,
+            totalBytes: 0,
+            percent: 100,
+            error: null,
+          });
+          setSelectedModel(modelName);
+          setShowModelManager(false);
+          await loadOllamaStatus();
+          onNotify(`Modelo ${modelName} instalado e pronto para uso no Assistente Ollama!`, 'success');
+        } else {
+          onNotify(`Download interrompido: ${outcome.error || 'erro desconhecido'}`, 'error');
+        }
+      } catch (err) {
+        const aborted = controller.signal.aborted;
+        const msg = aborted
+          ? 'Download cancelado pelo usuário.'
+          : err instanceof Error
+            ? err.message
+            : 'Falha ao baixar modelo';
+        setPullState((prev) => ({ ...prev, active: false, error: aborted ? null : msg }));
+        onNotify(msg, aborted ? 'success' : 'error');
+      }
+    },
+    [loadOllamaStatus, onNotify]
+  );
+
+  const handleCancelModelPull = useCallback(() => {
+    pullAbortRef.current?.abort();
   }, []);
 
   const loadForensicDissection = useCallback(async (runId: string) => {
@@ -1278,6 +1671,8 @@ export const OllamaTranslatorModule: React.FC<OllamaTranslatorModuleProps> = ({
     onNotify('Arquivo .md do Script p/ Agente baixado.', 'success');
   }, [displayedAgentScript, selectedRun?.id, onNotify]);
 
+  const needsInitialModel = Boolean(ollamaStatus?.reachable && installedModels.length === 0);
+
   return (
     <div className="space-y-4">
       <OllamaHeaderBar
@@ -1288,12 +1683,28 @@ export const OllamaTranslatorModule: React.FC<OllamaTranslatorModuleProps> = ({
         ollamaStatus={ollamaStatus}
         selectedModel={selectedModel}
         isStreaming={isStreaming}
+        showModelManager={showModelManager}
+        onToggleModelManager={() => setShowModelManager((prev) => !prev)}
         onSelectRun={(id) => setSelectedRunId(id)}
         onSelectSoftware={(id) => setSelectedSoftwareId(id)}
         onSelectModel={(m) => setSelectedModel(m)}
         onRefreshStatus={() => void loadOllamaStatus()}
         onResetOrCancel={handleResetOrCancel}
       />
+
+      {(needsInitialModel || showModelManager) && (
+        <OllamaModelDownloadPanel
+          mode={needsInitialModel ? 'onboarding' : 'manager'}
+          recommendedModels={recommendedModels}
+          installedModels={installedModels}
+          selectedPullModel={selectedPullModel}
+          pullState={pullState}
+          onSelectPullModel={setSelectedPullModel}
+          onStartPull={(m) => void handleStartModelPull(m)}
+          onCancelPull={handleCancelModelPull}
+          onCloseManager={needsInitialModel ? undefined : () => setShowModelManager(false)}
+        />
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
         <OllamaChatColumn
@@ -1309,86 +1720,118 @@ export const OllamaTranslatorModule: React.FC<OllamaTranslatorModuleProps> = ({
           onSendPrompt={(text, mode) => void sendPromptToOllama(text, mode)}
         />
 
-        <section
-          aria-label="Visualizador Forense e Estúdio de Scripts"
-          className="lg:col-span-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0d121a] flex flex-col h-[640px] overflow-hidden"
-        >
-          <div className="p-3 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => setActiveRightTab('taint_svg')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer ${
-                activeRightTab === 'taint_svg'
-                  ? 'border-[#31d6c4] bg-[#31d6c4]/15 text-[#0e9f8e] dark:text-[#31d6c4]'
-                  : 'border-transparent text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-              }`}
-            >
-              <GitBranch className="w-3.5 h-3.5" />
-              <span>Fluxograma Taint</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveRightTab('risk_charts')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer ${
-                activeRightTab === 'risk_charts'
-                  ? 'border-[#31d6c4] bg-[#31d6c4]/15 text-[#0e9f8e] dark:text-[#31d6c4]'
-                  : 'border-transparent text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-              }`}
-            >
-              <Layers className="w-3.5 h-3.5" />
-              <span>Gráficos de Risco</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveRightTab('agent_script')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer ${
-                activeRightTab === 'agent_script'
-                  ? 'border-[#31d6c4] bg-[#31d6c4]/15 text-[#0e9f8e] dark:text-[#31d6c4]'
-                  : 'border-transparent text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-              }`}
-            >
-              <FileCode2 className="w-3.5 h-3.5" />
-              <span>Script p/ Agente</span>
-            </button>
-          </div>
-
-          <div className="flex-1 min-h-0 overflow-y-auto df-hover-scroll p-4">
-            {activeRightTab === 'taint_svg' && (
-              <OllamaTaintFlowSvgTab
-                flows={activeReport?.attackSurface.confirmedPaths || []}
-              />
-            )}
-
-            {activeRightTab === 'risk_charts' && (
-              <OllamaRiskChartsSvgTab
-                report={activeReport}
-                findings={softwareFindings}
-              />
-            )}
-
-            {activeRightTab === 'agent_script' && (
-              <OllamaAgentScriptTab
-                targetAgent={targetAgent}
-                scriptContent={displayedAgentScript}
-                onSelectAgent={(ag) => {
-                  setTargetAgent(ag);
-                  setCustomAgentScript(null);
-                }}
-                onCopyScript={() => void handleCopyScript()}
-                onDownloadMarkdown={handleDownloadMarkdown}
-                onAskOllamaToRefine={() =>
-                  void sendPromptToOllama(
-                    `Gere um Script de Alteração estruturado em Markdown otimizado para ${targetAgent}, cobrindo os achados mais críticos e endereços livres desta execução.`,
-                    'agent_script'
-                  )
-                }
-              />
-            )}
-          </div>
-        </section>
+        <OllamaRightVisualizerColumn
+          activeRightTab={activeRightTab}
+          activeReport={activeReport}
+          softwareFindings={softwareFindings}
+          targetAgent={targetAgent}
+          displayedAgentScript={displayedAgentScript}
+          onChangeTab={setActiveRightTab}
+          onSelectAgent={(ag) => {
+            setTargetAgent(ag);
+            setCustomAgentScript(null);
+          }}
+          onCopyScript={() => void handleCopyScript()}
+          onDownloadMarkdown={handleDownloadMarkdown}
+          onAskOllamaToRefine={() =>
+            void sendPromptToOllama(
+              `Gere um Script de Alteração estruturado em Markdown otimizado para ${targetAgent}, cobrindo os achados mais críticos e endereços livres desta execução.`,
+              'agent_script'
+            )
+          }
+        />
       </div>
     </div>
   );
 };
+
+const OllamaRightVisualizerColumn: React.FC<{
+  activeRightTab: VisualizerTab;
+  activeReport: ForensicDissectionReport | null;
+  softwareFindings: NormalizedFinding[];
+  targetAgent: TargetAgentPlatform;
+  displayedAgentScript: string;
+  onChangeTab: (tab: VisualizerTab) => void;
+  onSelectAgent: (ag: TargetAgentPlatform) => void;
+  onCopyScript: () => void;
+  onDownloadMarkdown: () => void;
+  onAskOllamaToRefine: () => void;
+}> = ({
+  activeRightTab,
+  activeReport,
+  softwareFindings,
+  targetAgent,
+  displayedAgentScript,
+  onChangeTab,
+  onSelectAgent,
+  onCopyScript,
+  onDownloadMarkdown,
+  onAskOllamaToRefine,
+}) => (
+  <section
+    aria-label="Visualizador Forense e Estúdio de Scripts"
+    className="lg:col-span-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0d121a] flex flex-col h-[640px] overflow-hidden"
+  >
+    <div className="p-3 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center gap-1.5 shrink-0">
+      <button
+        type="button"
+        onClick={() => onChangeTab('taint_svg')}
+        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer ${
+          activeRightTab === 'taint_svg'
+            ? 'border-[#31d6c4] bg-[#31d6c4]/15 text-[#0e9f8e] dark:text-[#31d6c4]'
+            : 'border-transparent text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+        }`}
+      >
+        <GitBranch className="w-3.5 h-3.5" />
+        <span>Fluxograma Taint</span>
+      </button>
+
+      <button
+        type="button"
+        onClick={() => onChangeTab('risk_charts')}
+        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer ${
+          activeRightTab === 'risk_charts'
+            ? 'border-[#31d6c4] bg-[#31d6c4]/15 text-[#0e9f8e] dark:text-[#31d6c4]'
+            : 'border-transparent text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+        }`}
+      >
+        <Layers className="w-3.5 h-3.5" />
+        <span>Gráficos de Risco</span>
+      </button>
+
+      <button
+        type="button"
+        onClick={() => onChangeTab('agent_script')}
+        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer ${
+          activeRightTab === 'agent_script'
+            ? 'border-[#31d6c4] bg-[#31d6c4]/15 text-[#0e9f8e] dark:text-[#31d6c4]'
+            : 'border-transparent text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+        }`}
+      >
+        <FileCode2 className="w-3.5 h-3.5" />
+        <span>Script p/ Agente</span>
+      </button>
+    </div>
+
+    <div className="flex-1 min-h-0 overflow-y-auto df-hover-scroll p-4">
+      {activeRightTab === 'taint_svg' && (
+        <OllamaTaintFlowSvgTab flows={activeReport?.attackSurface.confirmedPaths || []} />
+      )}
+
+      {activeRightTab === 'risk_charts' && (
+        <OllamaRiskChartsSvgTab report={activeReport} findings={softwareFindings} />
+      )}
+
+      {activeRightTab === 'agent_script' && (
+        <OllamaAgentScriptTab
+          targetAgent={targetAgent}
+          scriptContent={displayedAgentScript}
+          onSelectAgent={onSelectAgent}
+          onCopyScript={onCopyScript}
+          onDownloadMarkdown={onDownloadMarkdown}
+          onAskOllamaToRefine={onAskOllamaToRefine}
+        />
+      )}
+    </div>
+  </section>
+);

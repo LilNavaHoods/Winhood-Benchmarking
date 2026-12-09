@@ -2,7 +2,7 @@
 
 # WinHood Benchmarking
 
-**Plataforma independente, Local-First e Docker-First para auditoria estática de segurança e qualidade (Modo MQR), geração de SBOM assinado, Quality Gates versionados, trilha criptográfica de evidências e benchmarking comparativo A/B de software.**
+**Plataforma independente, Local-First e Docker-First para auditoria estática de segurança e qualidade (Modelo MQR Multidimensional), dissecação forense de projetos, detecção de sequestro de destinos na cadeia de suprimentos, geração de SBOM assinado, conformidade 2025/2026, Assistente Ollama local e benchmarking comparativo A/B de software.**
 
 [![Quality Gate Status](https://sonarcloud.io/api/project_badges/measure?project=LilNavaHoods_Winhood-Benchmarking&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=LilNavaHoods_Winhood-Benchmarking)
 [![Security Rating](https://sonarcloud.io/api/project_badges/measure?project=LilNavaHoods_Winhood-Benchmarking&metric=security_rating)](https://sonarcloud.io/summary/new_code?id=LilNavaHoods_Winhood-Benchmarking)
@@ -10,12 +10,13 @@
 [![Maintainability Rating](https://sonarcloud.io/api/project_badges/measure?project=LilNavaHoods_Winhood-Benchmarking&metric=sqale_rating)](https://sonarcloud.io/summary/new_code?id=LilNavaHoods_Winhood-Benchmarking)
 [![Duplicated Lines (%)](https://sonarcloud.io/api/project_badges/measure?project=LilNavaHoods_Winhood-Benchmarking&metric=duplicated_lines_density)](https://sonarcloud.io/summary/new_code?id=LilNavaHoods_Winhood-Benchmarking)
 
-![Versão](https://img.shields.io/badge/vers%C3%A3o-4.4.0-0ea5e9?style=for-the-badge)
+![Versão](https://img.shields.io/badge/vers%C3%A3o-5.0.0-0ea5e9?style=for-the-badge)
 ![Distribuição](https://img.shields.io/badge/Docker--First-Local--Web-2563eb?style=for-the-badge&logo=docker&logoColor=white)
 ![Node.js](https://img.shields.io/badge/Node.js-22.x%20LTS-16a34a?style=for-the-badge&logo=node.js&logoColor=white)
 ![Padrões Abertos](https://img.shields.io/badge/SARIF%202.1.0%20%7C%20CycloneDX%20%7C%20SPDX-4f46e5?style=for-the-badge)
 ![Licença](https://img.shields.io/badge/Licen%C3%A7a-MIT-334155?style=for-the-badge)
 
+[Capacidades v5.0](#visão-geral-das-capacidades-v50) ·
 [Início Rápido com Docker](#1-início-rápido-com-docker) ·
 [Guia de Instalação do Docker](#2-guia-de-instalação-do-docker-windows-linux-e-macos) ·
 [Arquitetura](#3-arquitetura-docker-first) ·
@@ -27,23 +28,25 @@
 
 ---
 
-> **Posicionamento Independente:** O WinHood Benchmarking é uma plataforma autônoma baseada em padrões abertos (**SARIF 2.1.0**, **CWE**, **OWASP Top 10**, **CVSS**, **CycloneDX 1.5/1.7**, **SPDX 2.3/3.0.1**). Ele não é afiliado nem representa resultados oficiais de fornecedores externos, embora suporte importação/exportação SARIF e integração opcional autorizada pelo usuário com instâncias compatíveis de SonarQube/SonarCloud ou GitHub.
+> **Posicionamento Independente:** O WinHood Benchmarking é uma plataforma autônoma baseada em padrões abertos (**SARIF 2.1.0**, **CWE**, **OWASP Top 10 2025**, **CVSS**, **CycloneDX 1.5/1.7**, **SPDX 2.3/3.0.1**). Ele não é afiliado nem representa resultados oficiais de fornecedores externos, embora suporte importação/exportação SARIF e integração opcional autorizada pelo usuário com instâncias compatíveis de SonarQube/SonarCloud ou GitHub.
 
 ---
 
-## Visão Geral
+## Visão Geral das Capacidades (v5.0)
 
-O WinHood Benchmarking executa integralmente na sua máquina por meio de **Docker**, acessível em **`http://localhost:3000`**, sem exigir instalação manual de Node.js, Python ou ferramentas de análise no sistema operacional hospedeiro — e **sem cadastro, conta em nuvem ou login obrigatório** (política **Local-First**).
+O WinHood Benchmarking v5.0 executa integralmente na sua máquina por meio de **Docker**, acessível em **`http://127.0.0.1:3000`** (`http://localhost:3000`), sem exigir instalação manual de Node.js, Python ou ferramentas de análise no sistema operacional hospedeiro — e **sem cadastro, conta em nuvem ou login obrigatório** (política **Local-First**).
 
-| Pilar | Capacidade Real Entregue Fora da Caixa |
+| Pilar v5.0 | Capacidade Real Entregue Fora da Caixa |
 | :--- | :--- |
-| **SAST & Taint Interprocedural** | Motor nativo em Modo MQR (`src/analyzers/`) com AST completa (`@babel/parser`) para JS/TS, rastreamento *Source → Sink → Sanitizer*, detecção de segredos com entropia de Shannon e regras IaC (Dockerfile, Terraform, Kubernetes, CI). |
-| **Scanners Isolados em Container** | Worker dedicado (`winhood-scanner-worker`) em rede interna **sem acesso à internet**, com **Ruff**, **Bandit**, **Semgrep** (regras offline), **Gitleaks**, **ESLint** (config offline), **Syft**, **Grype**\* e **OSV-Scanner**\* em versões fixadas com verificação SHA-256. |
-| **SBOM & SCA Determinísticos** | Geração assinada em **CycloneDX 1.5/1.7** e **SPDX 2.3/3.0.1** para npm, Yarn, pnpm, Bun, Python, Go, Rust, Maven e NuGet, com comparadores SemVer 2.0, PEP 440, Maven e NuGet e proveniência estrita de licenças. |
-| **Quality Gates Versionados** | Avaliação determinística (`APPROVED`, `APPROVED_WITH_RESERVATIONS`, `BLOCKED`, `INCONCLUSIVE`, `REJECTED`), digest `SHA-256` da política aplicada e códigos de saída padronizados para CI/CD. |
-| **Evidências Criptográficas & A/B** | Cadeia encadeada `SHA-256` + manifesto assinado (`HMAC-SHA256` / `Ed25519`), cofre de código cifrado em repouso (`AES-256-GCM`), comparação A/B lado a lado e exportação em **JSON**, **SARIF 2.1.0**, **HTML5** e **PDF**. |
+| **Catálogo de 389+ Regras Auditáveis** | **256+ regras nativas** (36 base + 220 em 7 Rule Packs modulares sob `src/analyzers/rulepacks/` validados com pares TP/TN + 2 regras de Supply Chain Takeover) + **133 regras Semgrep offline** particionadas por linguagem com manifesto `rules-manifest.sha256` + **ESLint**, **Ruff**, **Bandit**, **Gitleaks**, **Syft**, **Grype `0.122.1`**\* e **OSV-Scanner**\*. |
+| **24+ Linguagens e Formatos IaC em 3 Níveis Transparentes** | **Nível A (`FULL_AST` + Taint interprocedural):** TypeScript, JavaScript e Python. **Nível B (`TREE_SITTER_AST` / `STRUCTURAL_AST` + Semgrep offline):** Java, C#, Go, Rust, PHP, C, C++, Kotlin, Ruby, Swift, Dart e SQL. **Nível C (`IAC_STRUCTURAL` + Secrets):** Terraform, Dockerfile, Kubernetes, Helm, GitHub Actions, GitLab CI, Ansible, CloudFormation, Shell, PowerShell, HTML e CSS. |
+| **Modelo MQR Multidimensional & Governança** | **14 Atributos de Código** (Clean Code), impactos independentes por Qualidade de Software (*Security*, *Reliability*, *Maintainability*), separação formal entre **Issues** e **Security Hotspots** (`security_review_rating` A–E), **4 Perfis de Qualidade progressivos** (`winhood-core`, `winhood-extended`, `winhood-forensic`, `winhood-ai-code`), histórico temporal de Quality Gates (`Previous Version`) e gate **`winhood-ai-assurance-v1`** (AI Code Assurance). |
+| **Raio-X Forense (`ForensicDissector`)** | Dissecação estrutural automática do projeto com mapa de superfície de ataque (`Entrypoints → Sinks` + fluxos Taint confirmados), grafo de dependências e ciclos, motor de **clones calibrados por linguagem** + dívida **SQALE**, e classificação determinística de **Reachability de CVEs** (`DIRECT_REACHABLE`, `IMPORTED`, `TRANSITIVE_UNREACHED`) enriquecida com CISA KEV e EPSS. |
+| **Endereços Livres & Sequestro de Destinos (`SupplyChainTakeoverAnalyzer`)** | Extração estática 100% offline de imagens Docker sem digest `@sha256`, scripts remotos `curl\|sh` / `irm\|iex`, repositórios GitHub/GitLab, actions sem SHA e pacotes em READMEs, Dockerfiles, workflows e scripts — com verificação opt-in de destinos não registrados (DNS NXDOMAIN / HTTP 404), prevenindo backdoors por domínio livre, **RepoJacking**, **Image Takeover** e **Dependency Confusion**. |
+| **Conformidade 2025/2026 & Dossiê `.zip`** | Mapeamento normativo para **OWASP Top 10 2025**, **OWASP LLM Top 10 2025/2026**, **OWASP Mobile 2024**, **OWASP ASVS 5.0**, **CWE Top 25 2024**, **PCI DSS v4**, **NIST SSDF** e **DISA STIG v6**, com exportação de **Dossiê Regulatório `.zip`** assinado por `MANIFEST.sha256` + SBOM em **CycloneDX 1.5/1.7** e **SPDX 2.3/3.0.1**. |
+| **Assistente Ollama (Tradutor Forense Local)** | Sobe automaticamente no `docker compose up -d`, opera **100% local**, **somente leitura e não normativo** (nunca altera notas, Quality Gates ou código do projeto), permite **baixar modelos pela própria interface** com barra de progresso em tempo real (SSE) e entrega os **6 usos práticos** (AI CodeFix diff, explicação de Taint, triagem de Hotspots, geração de testes TP/TN, plano Esforço × Impacto e **Script p/ Agente** pronto para Google AI Studio, Cursor/Windsurf ou Claude Code/Codex) + fluxograma Taint SVG e gráficos interativos. |
 
-*\*Grype e OSV-Scanner vêm instalados no worker e requerem população prévia do cache offline (`winhood_scanner_cache`, montado em somente leitura `:ro`) via `scripts/docker-update-scanner-dbs.sh` / `.ps1` (com verificação de integridade SHA-256 e TTL via `manifest.json`). Sem base local íntegra e válida, retornam explicitamente `DATABASE_UNAVAILABLE` — nunca simulam "0 vulnerabilidades".*
+*\*Grype `0.122.1` e OSV-Scanner vêm instalados no worker e requerem população prévia do cache offline (`winhood_scanner_cache`, montado em somente leitura `:ro`) via `scripts/docker-update-scanner-dbs.sh` / `.ps1` (com verificação de integridade SHA-256 em streaming e TTL via `manifest.json`). Sem base local íntegra e válida, retornam explicitamente `DATABASE_UNAVAILABLE` — nunca simulam "0 vulnerabilidades".*
 
 ---
 
@@ -52,9 +55,9 @@ O WinHood Benchmarking executa integralmente na sua máquina por meio de **Docke
 ### Pré-requisitos
 - **Git** instalado.
 - **Docker Desktop** (Windows 10/11 ou macOS) ou **Docker Engine + Docker Compose v2** (Linux).
-- **Recursos recomendados:** 4 GB de RAM livres (6 GB+ se ativar o perfil opcional `--with-sonar`) e 4 GB de espaço em disco.
+- **Recursos recomendados:** 4 GB de RAM livres para o motor determinístico (8 GB+ de RAM recomendados ao baixar modelos locais como `qwen2.5-coder:3b` ou `qwen2.5-coder:7b` no Assistente Ollama; 6 GB+ extras se ativar o perfil opcional `--with-sonar`) e 6 GB de espaço em disco.
 
-> Não é necessário instalar Node.js, npm, Python, Ruff, Semgrep ou Gitleaks no seu computador.
+> Não é necessário instalar Node.js, npm, Python, Ruff, Semgrep, Gitleaks ou Ollama manualmente no seu computador.
 
 ### Passo 1 — Clonar o repositório
 
@@ -65,7 +68,12 @@ cd Winhood-Benchmarking
 
 ### Passo 2 — Subir toda a stack com um único comando
 
-Os scripts de inicialização verificam o Docker e o Compose v2, geram automaticamente o `.env.docker` com dois segredos criptográficos aleatórios de 32 bytes (substituindo placeholders sem sobrescrever customizações existentes), constroem as imagens fixadas, aguardam os healthchecks e validam a comunicação autenticada com o worker isolado.
+Um único comando `docker compose up -d --build` (ou os scripts automatizados abaixo) já inicia simultaneamente:
+1. **`winhood`** (`http://127.0.0.1:3000` — acesso local irrestrito sem login).
+2. **`winhood-scanner-worker`** (rede interna `internal: true`, 100% air-gapped com 8 scanners operacionais).
+3. **`ollama`** (`http://127.0.0.1:11434` — Assistente Ollama local com volume persistente `ollama_models` e download de modelos direto pela interface).
+
+Os scripts de inicialização verificam o Docker e o Compose v2, geram automaticamente o `.env.docker` a partir de [`.env.docker.example`](./.env.docker.example) com segredos criptográficos aleatórios de 32 bytes, constroem as imagens fixadas, aguardam os healthchecks e validam a comunicação autenticada com o worker isolado:
 
 **Windows (PowerShell):**
 ```powershell
@@ -77,17 +85,28 @@ powershell -ExecutionPolicy Bypass -File .\scripts\docker-up.ps1
 ./scripts/docker-up.sh
 ```
 
-> **Tempo esperado no primeiro build:** 2 a 6 minutos (instalação de Python + Ruff + Bandit + Semgrep + ESLint + binários fixados e verificados por SHA-256 de Gitleaks, Syft, Grype e OSV-Scanner no worker). Inicializações seguintes com cache levam poucos segundos.
+Ou diretamente via Docker Compose (após gerar/preencher `.env.docker`):
+```bash
+docker compose up -d --build
+```
 
-### Passo 3 — Acessar a plataforma
+> **Tempo esperado no primeiro build:** 2 a 6 minutos (instalação de Python + Ruff + Bandit + Semgrep + 133 regras offline + ESLint + binários fixados e verificados por SHA-256 de Gitleaks, Syft, Grype `0.122.1` e OSV-Scanner no worker). Inicializações seguintes com cache levam poucos segundos.
+
+### Passo 3 — Acessar a plataforma e baixar um modelo local (opcional)
 
 Abra no navegador:
 
 ```text
-http://localhost:3000
+http://127.0.0.1:3000
 ```
 
-A interface abre imediatamente em modo **Local-First** (sem login ou conta).
+- A interface abre imediatamente em modo **Local-First** (sem login ou conta).
+- Para ativar o **Tradutor Forense Local**, abra a aba **Assistente Ollama** no menu lateral e clique em **"Baixar Modelo Agora"** (ex.: `qwen2.5-coder:3b` ~2 GB ou `qwen2.5-coder:7b` ~4.7 GB) acompanhando a barra de progresso em tempo real — sem precisar digitar comandos no terminal.
+- **Usando Ollama nativo com GPU no Windows/macOS (opcional):** caso você prefira usar uma instalação nativa do Ollama no host para aproveitar aceleração GPU direta, basta definir no seu `.env.docker`:
+  ```env
+  WINHOOD_OLLAMA_URL=http://host.docker.internal:11434
+  ```
+  e reiniciar o serviço `winhood` (`docker compose up -d winhood`). O WinHood opera em modo **fail-open**: mesmo se o Ollama estiver desligado ou sem modelos baixados, todo o motor determinístico, o Raio-X Forense, o Fluxograma Taint SVG e o gerador determinístico de Script p/ Agente funcionam normalmente.
 
 ---
 
@@ -219,48 +238,55 @@ docker run --rm \
 
 ```mermaid
 flowchart LR
-    Browser["Navegador Local<br/>http://localhost:3000"]
+    Browser["Navegador Local<br/>http://127.0.0.1:3000"]
 
     subgraph HostLoopback["Host Local (somente loopback 127.0.0.1)"]
         Port3000["127.0.0.1:3000"]
-        Port9000["127.0.0.1:9000 (opcional)"]
+        Port11434["127.0.0.1:11434 (Ollama)"]
+        Port9000["127.0.0.1:9000 (Sonar opcional)"]
     end
 
     subgraph PublicNet["Rede: winhood_public (bridge)"]
-        WinHood["Container: winhood<br/>React 19 + Express API + Motor Nativo MQR<br/>uid 1001 · cap_drop ALL · no-new-privileges"]
+        WinHood["Container: winhood<br/>React 19 + Express API + Motor Nativo v5.0 (256+ regras)<br/>ForensicDissector · SupplyChainTakeover · Compliance 2025/2026<br/>uid 1001 · cap_drop ALL · no-new-privileges"]
+        Ollama["Container automático: ollama<br/>Assistente Forense Local (Somente Leitura · Não Normativo)<br/>Download de modelos via UI (SSE) · Fail-Open"]
         Sonar["Container opcional: sonar-local<br/>profile: sonar · imagem fixada"]
     end
 
     subgraph InternalNet["Rede: winhood_scanner_internal (internal: true · SEM INTERNET)"]
-        Worker["Container: winhood-scanner-worker<br/>Ruff · Bandit · Semgrep · Gitleaks · ESLint · Syft · Grype · OSV<br/>read_only · uid 1001 · cap_drop ALL"]
+        Worker["Container: winhood-scanner-worker<br/>Ruff · Bandit · Semgrep (133 regras offline) · Gitleaks · ESLint · Syft · Grype 0.122.1 · OSV<br/>read_only · uid 1001 · cap_drop ALL"]
     end
 
-    VolData[("Volume: winhood_data<br/>/data/winhood<br/>Cofre AES-256-GCM + DB + Evidências")]
+    VolData[("Volume: winhood_data<br/>/data/winhood<br/>Cofre AES-256-GCM + SQLite WAL + Evidências")]
+    VolOllama[("Volume: ollama_models<br/>/root/.ollama<br/>Modelos locais persistidos")]
     TmpApi[("tmpfs: /tmp/winhood-workspaces<br/>noexec · nosuid · efêmero")]
     TmpWorker[("tmpfs: /tmp + /tmp/winhood-workspaces + ~/.semgrep + ~/.cache<br/>noexec · nosuid · limpo por job")]
     VolCache[("Volume: winhood_scanner_cache (:ro)<br/>/data/scanner-cache<br/>Bases offline Grype + OSV (manifest.json SHA-256)")]
 
     Browser --> Port3000 --> WinHood
+    Port11434 --> Ollama
     Browser -. perfil sonar .-> Port9000 -.-> Sonar
     WinHood -->|HTTP interno + Bearer Token<br/>comparação em tempo constante| Worker
+    WinHood -->|HTTP local allowlist anti-SSRF<br/>Somente leitura · Fail-Open| Ollama
     WinHood --> VolData
     WinHood --> TmpApi
+    Ollama --> VolOllama
     Worker --> TmpWorker
     Worker --> VolCache
 ```
 
 ### Garantias de Isolamento e Hardening
-- **Imagens e versões pinadas:** `node:22.21.1-bookworm-slim` e versões explícitas de todos os binários com download HTTPS/TLS 1.2 + verificação `sha256sum -c` (zero tags `:latest`).
-- **Sem exposição em rede externa por padrão:** portas publicadas exclusivamente em `127.0.0.1`.
+- **Imagens e versões pinadas:** `node:22.21.1-bookworm-slim`, `ollama/ollama:0.5.7` e versões explícitas de todos os binários com download HTTPS/TLS 1.2 + verificação `sha256sum -c` (zero tags `:latest`).
+- **Sem exposição em rede externa por padrão:** todas as portas (`3000`, `11434` e `9000` opcional) são publicadas exclusivamente em `127.0.0.1`.
 - **Sem `docker.sock`:** nenhum container acessa o daemon Docker do host.
 - **Privilégio mínimo:** usuário não-root `winhood` (`1001:1001`), `cap_drop: [ALL]`, `no-new-privileges:true`, `init: true`, `stop_grace_period: 20s`, limites de CPU, memória e PIDs.
-- **Worker sem internet (`internal: true`):** `winhood-scanner-worker` opera com filesystem raiz somente leitura (`read_only: true`), cache offline montado em `:ro` (`winhood_scanner_cache`), e workspaces/cache efêmeros em `tmpfs` (`noexec,nosuid`, incluindo `/home/winhood/.semgrep` e `/home/winhood/.cache`).
+- **Worker estritamente sem internet (`internal: true`):** `winhood-scanner-worker` permanece conectado exclusivamente à `winhood_scanner_internal` com filesystem raiz somente leitura (`read_only: true`), cache offline montado em `:ro` (`winhood_scanner_cache`), e workspaces/cache efêmeros em `tmpfs` (`noexec,nosuid`).
+- **Assistente Ollama blindado:** rotas `/api/ollama/*` impõem allowlist estrita de hosts (`127.0.0.1`, `localhost`, `host.docker.internal`, `ollama`), validação estrita do nome de modelo em `/api/ollama/models/pull`, isolamento de snippets em `<UNTRUSTED_CODE_SNIPPET>` contra prompt injection e separação absoluta entre respostas consultivas da IA e pontuações determinísticas.
 
 ---
 
 ## 4. Relatórios, Padrões Abertos e Integrações CI/CD
 
-- **Exportação Multiformato:** `JSON`, `SARIF 2.1.0` (compatível com GitHub Code Scanning, GitLab e Azure DevOps), `HTML5` autocontido (zero chamadas externas), `PDF (%PDF-1.4)` com cabeçalhos `Report-SHA256` / `Report-HMAC-SHA256`, e SBOM em **CycloneDX 1.5/1.7** e **SPDX 2.3/3.0.1**. Exemplos em [`examples/reports/`](./examples/reports/).
+- **Exportação Multiformato & Dossiê Regulatório `.zip`:** `JSON`, `SARIF 2.1.0` (compatível com GitHub Code Scanning, GitLab e Azure DevOps), `HTML5` autocontido (zero chamadas externas), `PDF (%PDF-1.4)` com cabeçalhos `Report-SHA256` / `Report-HMAC-SHA256`, **Dossiê Regulatório `.zip`** com `MANIFEST.sha256` (matriz OWASP 2025, OWASP LLM 2025/2026, ASVS 5.0, CWE Top 25 2024, NIST SSDF e DISA STIG v6), e SBOM em **CycloneDX 1.5/1.7** e **SPDX 2.3/3.0.1**. Exemplos em [`examples/reports/`](./examples/reports/).
 - **CLI Determinística:** `cli/winhood-cli.ts` para análise em pipelines com Quality Gate versionado e exit codes padronizados (`0` aprovado, `1` bloqueado/rejeitado).
 - **Conectores CI/CD e IDE:**
   - GitHub Action: [`integrations/github-action/action.yml`](./integrations/github-action/action.yml)
@@ -273,7 +299,7 @@ flowchart LR
 
 ## 5. Segurança, Privacidade e Criptografia
 
-- **Zero telemetria ou conta obrigatória:** no modo padrão (`LOCAL_WEB`), nenhum arquivo ou metadado sai da máquina. Integrações externas (Git, SonarQube/SonarCloud, webhooks ou LLM opcional) exigem configuração explícita do usuário e passam por proteção anti-SSRF (`SsrfGuard`).
+- **Zero telemetria ou conta obrigatória:** no modo padrão (`LOCAL_WEB`), nenhum arquivo ou metadado sai da máquina. Integrações externas (Git, SonarQube/SonarCloud, verificação opt-in de endereços livres ou webhooks) exigem ação/configuração explícita do usuário e passam por proteção anti-SSRF (`SsrfGuard`).
 - **Criptografia em repouso (`AES-256-GCM` + `ZLIB`):** código-fonte ingerido (`vault_bundle.whenc`), payloads normalizados dos scanners (`scanner_jobs_payloads.whenc`) e segredos de integrações são cifrados com derivação a partir de `WINHOOD_KEYSTORE_MASTER_SECRET`.
 - **Proteção opcional local com TOTP 2FA:** desabilitada por padrão para manter a fluidez Local-First; pode ser ativada na barra superior para proteger ações administrativas locais.
 - **Variáveis de ambiente (`.env.docker`):** criadas automaticamente a partir de [`.env.docker.example`](./.env.docker.example) e protegidas no `.gitignore` e `.dockerignore`. Nunca faça commit de `.env.docker`.
@@ -294,7 +320,7 @@ Consulte [`SECURITY.md`](./SECURITY.md), [`SECURITY_ARCHITECTURE.md`](./SECURITY
 | [`docs/MIGRATION.md`](./docs/MIGRATION.md) | Guia de migração entre versões e engine SQLite WAL |
 | [`ARCHITECTURE.md`](./ARCHITECTURE.md) | Arquitetura de backend, analisadores, storage, worker e camada de validação |
 | [`API_REFERENCE.md`](./API_REFERENCE.md) | Contratos de endpoints REST |
-| [`MQR_METHODOLOGY.md`](./MQR_METHODOLOGY.md) | Metodologia de impacto, severidade e ratings |
+| [`MQR_METHODOLOGY.md`](./MQR_METHODOLOGY.md) | Metodologia MQR, 14 Atributos de Código, Hotspots e ratings |
 | [`RULE_CATALOG.md`](./RULE_CATALOG.md) | Catálogo versionado de regras estáticas |
 | [`GLOSSARY.md`](./GLOSSARY.md) | Glossário técnico (MQR, Veracidade, Quality Gates) |
 | [`docs/CI_INTEGRATION.md`](./docs/CI_INTEGRATION.md) | Pipelines GitHub Actions, GitLab CI e Jenkins |
@@ -314,7 +340,9 @@ npm run build && npm run build:server
 npm run benchmark:precision
 npm run verify:docker-audit
 npm run report:validation
+node scripts/verify-doc-links.mjs
 node scripts/verify-independent-positioning.mjs
+node scripts/ci-summary.mjs --self-test
 node scripts/verify-docker-local-web.mjs --self-hosted
 ./node_modules/.bin/tsx cli/winhood-cli.ts analyze --path ./src --name WinHoodSelfAudit
 ```
