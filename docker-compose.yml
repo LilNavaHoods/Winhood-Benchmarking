@@ -40,6 +40,8 @@ services:
       WINHOOD_TEMP_WORKSPACE_DIR: /tmp/winhood-workspaces
       WINHOOD_PORT: "${WINHOOD_PORT:-3000}"
       WINHOOD_SCANNER_WORKER_URL: "http://winhood-scanner-worker:4100"
+      WINHOOD_OLLAMA_URL: "${WINHOOD_OLLAMA_URL:-http://host.docker.internal:11434}"
+      WINHOOD_OLLAMA_DEFAULT_MODEL: "${WINHOOD_OLLAMA_DEFAULT_MODEL:-qwen2.5-coder:7b}"
     cap_drop:
       - ALL
     security_opt:
@@ -90,6 +92,22 @@ services:
     mem_limit: 1536m
     cpus: "2.0"
 
+  ollama:
+    profiles:
+      - ai
+    image: "${WINHOOD_OLLAMA_DOCKER_IMAGE:-ollama/ollama:0.5.7}"
+    container_name: winhood-ollama
+    restart: unless-stopped
+    init: true
+    networks:
+      - winhood_scanner_internal
+    volumes:
+      - ollama_models:/root/.ollama
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
+    mem_limit: 6144m
+
   sonar-local:
     profiles:
       - sonar
@@ -126,6 +144,7 @@ networks:
 volumes:
   winhood_data:
   winhood_scanner_cache:
+  ollama_models:
   sonarqube_data:
   sonarqube_extensions:
   sonarqube_logs:

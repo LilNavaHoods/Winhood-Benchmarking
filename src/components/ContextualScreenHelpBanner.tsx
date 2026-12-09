@@ -254,6 +254,35 @@ const SCREEN_HELP_CATALOG: Record<Exclude<AppNavSection, 'user_guide'>, ScreenGu
       },
     ],
   },
+  ollama_assistant: {
+    stepBadge: 'PASSO 4F — ASSISTENTE OLLAMA',
+    screenTitle: 'Como usar o Assistente Ollama (Tradutor Forense Local)',
+    plainSummary:
+      'Tradutor forense 100% local, somente leitura e não normativo que explica achados determinísticos do WinHood (Taint, Security Hotspots, CVEs alcançáveis, Endereços Livres / Takeover), gera patches unificados, testes TP/TN e Scripts p/ Agentes (Google AI Studio, Cursor/Windsurf, Claude Code/Codex) sem jamais alterar pontuações ou Quality Gates.',
+    howToSteps: [
+      '1. Selecione a execução (BenchmarkRun), o software e o modelo Ollama instalado localmente no cabeçalho (com fallback fail-open caso o Ollama esteja offline).',
+      '2. Use os 6 atalhos práticos no chat (AI CodeFix, Explicar Taint, Triagem Hotspots, Gerar Teste TP/TN, Plano & Resumo, Script p/ Agente) ou o atalho de Endereços Livres / Takeover.',
+      '3. Na coluna direita, navegue entre o Fluxograma Taint SVG interativo, os Gráficos de Risco (Esforço × Impacto e CVEs Alcançáveis) e o estúdio de Script p/ Agente para copiar ou baixar .md.',
+    ],
+    abInterpretationTip:
+      'O Assistente Ollama é estritamente não normativo: use-o para acelerar a triagem e gerar planos de correção auditáveis, mas lembre-se de que apenas a reexecução determinística da análise atualiza as notas e o Quality Gate.',
+    guideChapterId: 'gitar-security-guide',
+    guideChapterLabel: 'Assistente Ollama & Tradução Forense Local',
+    glossaryTerms: [
+      {
+        term: 'Não Normativo · Somente Leitura',
+        meaning: 'Garantia arquitetural de que o modelo local nunca altera notas, Quality Gates, hashes SHA-256 ou o banco SQLite.',
+      },
+      {
+        term: 'Fail-Open Offline',
+        meaning: 'Se o servidor Ollama local estiver desligado, toda a plataforma e os visualizadores SVG e gerador de Script p/ Agente continuam 100% operacionais.',
+      },
+      {
+        term: 'Isolamento Anti-Prompt-Injection',
+        meaning: 'Todo trecho de código do repositório auditado é encapsulado em tags <UNTRUSTED_CODE_SNIPPET> tratadas como dados não confiáveis.',
+      },
+    ],
+  },
   findings: {
     stepBadge: 'PASSO 4B DA JORNADA',
     screenTitle: 'Como auditar Achados de Código & DevSecOps',

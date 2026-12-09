@@ -205,6 +205,57 @@ export interface ForensicCustodyDigestSection {
   forensicReportSha256: string;
 }
 
+export type SupplyChainDestinationKind =
+  | 'CONTAINER_IMAGE'
+  | 'REMOTE_DOWNLOAD_EXEC'
+  | 'GIT_REPOSITORY_REF'
+  | 'PACKAGE_REGISTRY_REF';
+
+export type SupplyChainExecutionRisk =
+  | 'EXECUTES_CODE'
+  | 'PULLS_IMAGE'
+  | 'DOWNLOADS_ARTIFACT'
+  | 'REFERENCE_ONLY';
+
+export type SupplyChainRegistrationState =
+  | 'VERIFICATION_SKIPPED_OFFLINE'
+  | 'UNREGISTERED_FREE_FOR_TAKEOVER'
+  | 'REGISTERED_ACTIVE'
+  | 'VERIFICATION_INCONCLUSIVE';
+
+export interface SupplyChainDestinationReference {
+  id: string;
+  kind: SupplyChainDestinationKind;
+  rawReference: string;
+  normalizedTarget: string;
+  host: string;
+  namespace: string;
+  artifactName: string;
+  filePath: string;
+  lineNumber: number;
+  snippet: string;
+  hasIntegrityDigest: boolean;
+  executionRisk: SupplyChainExecutionRisk;
+  registrationState: SupplyChainRegistrationState;
+  verificationReason?: string;
+  remediation: string;
+  ruleIdTriggered?: 'winhood:SC-TAKEOVER-001' | 'winhood:SC-TAKEOVER-002' | null;
+}
+
+export interface ForensicSupplyChainDestinationsSection {
+  probeExecuted: boolean;
+  probeTimestamp?: string | null;
+  items: SupplyChainDestinationReference[];
+  summary: {
+    totalDestinations: number;
+    unregisteredFreeForTakeoverCount: number;
+    registeredActiveCount: number;
+    verificationSkippedOfflineCount: number;
+    verificationInconclusiveCount: number;
+    missingIntegrityDigestCount: number;
+  };
+}
+
 export interface ForensicDissectionReport {
   schemaVersion: '5.0.0-m5';
   runId: string;
@@ -215,6 +266,7 @@ export interface ForensicDissectionReport {
   duplicationAndDebt: ForensicDuplicationAndDebtSection;
   scaReachability: ForensicScaReachabilitySection;
   custodyDigest: ForensicCustodyDigestSection;
+  supplyChainDestinations?: ForensicSupplyChainDestinationsSection;
 }
 
 export interface ForensicDissectionSummary {
@@ -238,4 +290,6 @@ export interface ForensicDissectionSummary {
   scaImportedCount: number;
   scaTransitiveUnreachedCount: number;
   filesCount: number;
+  supplyChainDestinationsCount?: number;
+  supplyChainTakeoverRisksCount?: number;
 }

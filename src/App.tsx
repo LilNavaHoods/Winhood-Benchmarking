@@ -86,6 +86,11 @@ const ForensicDissectionModule = lazy(() =>
     default: m.ForensicDissectionModule,
   }))
 );
+const OllamaTranslatorModule = lazy(() =>
+  import('./components/OllamaTranslatorModule').then((m) => ({
+    default: m.OllamaTranslatorModule,
+  }))
+);
 const FindingsAndDevSecOpsModule = lazy(() =>
   import('./components/FindingsAndDevSecOpsModule').then((m) => ({
     default: m.FindingsAndDevSecOpsModule,
@@ -672,6 +677,12 @@ export default function App() {
           icon: Microscope,
         },
         {
+          id: 'ollama_assistant',
+          stepBadge: '4F',
+          label: 'Assistente Ollama',
+          icon: Sparkles,
+        },
+        {
           id: 'sonar_hub',
           stepBadge: '3A',
           label: 'Sonar Hub: Docker & Cloud',
@@ -1138,6 +1149,14 @@ export default function App() {
                 latestRun={dashboardData?.latestRun || null}
                 recentRuns={dashboardData?.recentRuns || []}
                 onRefreshWorkspace={fetchAllBackendState}
+                onNotify={notify}
+              />
+            )}
+
+            {activeNav === 'ollama_assistant' && (
+              <OllamaTranslatorModule
+                latestRun={dashboardData?.latestRun || null}
+                recentRuns={dashboardData?.recentRuns || []}
                 onNotify={notify}
               />
             )}

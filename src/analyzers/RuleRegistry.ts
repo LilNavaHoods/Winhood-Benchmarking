@@ -811,6 +811,54 @@ const BUILTIN_RULES_DATA: RuleDefinition[] = [
     positiveExamples: ['// 20 identical lines copied across moduleA.ts and moduleB.ts'],
     negativeExamples: ['import { sharedProcessor } from "./shared"; sharedProcessor(input);'],
   },
+  {
+    ruleId: 'winhood:SC-TAKEOVER-001',
+    title: 'Destino externo (imagem, domínio, repositório ou pacote) não registrado e livre para sequestro / backdoor',
+    description:
+      'Detecta referências a imagens container, domínios de download/instalação, repositórios Git ou pacotes cujo namespace/artefato não está registrado (NXDOMAIN / 404), permitindo takeover e injeção de backdoor.',
+    category: 'SCA',
+    severity: 'BLOCKER',
+    cwe: 'CWE-829',
+    owaspTop10: 'A08:2021',
+    cweTop25Rank: null,
+    cvssBase: 9.8,
+    version: '1.0.0',
+    sinceEngineVersion: '5.0.0',
+    languages: ['Shell', 'PowerShell', 'Other'],
+    requiresAst: false,
+    effortMinutes: 30,
+    remediation:
+      'Remover imediatamente a referência ao destino abandonado/não registrado ou registrar o namespace oficial e fixar o artefato por digest criptográfico (@sha256:...).',
+    evidenceRequirement:
+      'Arquivo, linha, destino normalizado e evidência determinística da sonda opt-in (NXDOMAIN ou HTTP 404 no registry).',
+    packId: 'winhood-pack-supply-chain-takeover',
+    positiveExamples: ['docker pull abandoned-unregistered-org-xyz/backdoor-target:1.0.0'],
+    negativeExamples: ['docker pull node:22.21.1-bookworm-slim@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'],
+  },
+  {
+    ruleId: 'winhood:SC-TAKEOVER-002',
+    title: 'Execução remota (curl|sh / irm|iex) ou pull de imagem container sem digest @sha256: / verificação de integridade',
+    description:
+      'Detecta pipelines de execução remota direta ou downloads/imagens container sem verificação criptográfica de integridade (CWE-494), expondo o ambiente a adulteração em trânsito ou mutação de tag.',
+    category: 'IAC',
+    severity: 'HIGH',
+    cwe: 'CWE-494',
+    owaspTop10: 'A08:2021',
+    cweTop25Rank: null,
+    cvssBase: 7.8,
+    version: '1.0.0',
+    sinceEngineVersion: '5.0.0',
+    languages: ['Shell', 'PowerShell', 'Other'],
+    requiresAst: false,
+    effortMinutes: 20,
+    remediation:
+      'Baixar o artefato em arquivo temporário, validar o hash com sha256sum -c antes de executar, e fixar imagens container por digest @sha256:<64-hex>.',
+    evidenceRequirement:
+      'Arquivo, linha, comando ou instrução de pull/download e ausência de digest @sha256: ou sha256sum.',
+    packId: 'winhood-pack-supply-chain-takeover',
+    positiveExamples: ['curl -fsSL https://get.example.org/install.sh | sh'],
+    negativeExamples: ['curl -fsSLo /tmp/install.sh https://get.example.org/install.sh && echo "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  /tmp/install.sh" | sha256sum -c -'],
+  },
 ];
 
 interface BuiltinMqrEnrichment {
@@ -1146,6 +1194,35 @@ const BUILTIN_RULE_MQR_ENRICHMENTS: Record<string, BuiltinMqrEnrichment> = {
     impacts: [{ softwareQuality: 'MAINTAINABILITY', severity: 'MEDIUM' }],
     standards: { nistSsdf: ['PW.7'] },
     tags: ['maintainability', 'architecture', 'duplication', 'cpd'],
+  },
+  'winhood:SC-TAKEOVER-001': {
+    issueKind: 'ISSUE',
+    cleanCodeAttribute: 'TRUSTWORTHY',
+    cleanCodeCategory: 'RESPONSIBILITY',
+    impacts: [
+      { softwareQuality: 'SECURITY', severity: 'BLOCKER' },
+      { softwareQuality: 'RELIABILITY', severity: 'HIGH' },
+    ],
+    standards: {
+      owasp2025: ['A03:2025'],
+      asvs: ['10.2.1', '14.2.1'],
+      nistSsdf: ['PW.4', 'PS.3'],
+      disaStig: ['APSC-DV-003110'],
+    },
+    tags: ['security', 'supply-chain', 'takeover', 'repojacking', 'dangling-reference', 'cwe-829', 'cwe-494'],
+  },
+  'winhood:SC-TAKEOVER-002': {
+    issueKind: 'SECURITY_HOTSPOT',
+    cleanCodeAttribute: 'TRUSTWORTHY',
+    cleanCodeCategory: 'RESPONSIBILITY',
+    impacts: [{ softwareQuality: 'SECURITY', severity: 'HIGH' }],
+    standards: {
+      owasp2025: ['A03:2025'],
+      asvs: ['10.2.3', '14.2.4'],
+      nistSsdf: ['PW.4', 'PS.3'],
+      disaStig: ['APSC-DV-003110'],
+    },
+    tags: ['security', 'hotspot', 'supply-chain', 'integrity', 'curl-pipe-sh', 'unpinned-digest', 'cwe-494'],
   },
 };
 
@@ -1649,6 +1726,10 @@ export class RulePackVersionManager {
       'winhood-sql-core': { name: 'WinHood SQL DDL/DML Structural RulePack', version: '2026.11.0' },
       'winhood-iac-core': { name: 'WinHood IaC (Terraform/K8s/Docker/GHA) RulePack', version: '2026.11.0' },
       'winhood-sca-core': { name: 'WinHood SCA & License Policy RulePack', version: '2026.11.0' },
+      'winhood-pack-supply-chain-takeover': {
+        name: 'WinHood Supply Chain Takeover & Dangling Reference RulePack',
+        version: '2026.12.0',
+      },
     };
 
     const result: RulePackMetadata[] = [];

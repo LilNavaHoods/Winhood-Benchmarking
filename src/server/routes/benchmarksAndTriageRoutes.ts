@@ -23,6 +23,7 @@ import type {
 } from '../../types/benchmark';
 import type { ForensicDissectionReport } from '../../types/forensic';
 import { ForensicDissector } from '../../engine/ForensicDissector';
+import { SupplyChainTakeoverAnalyzer } from '../../analyzers/SupplyChainTakeoverAnalyzer';
 import {
   ALL_BENCHMARK_CATEGORIES,
   DEFAULT_CATEGORY_WEIGHTS,
@@ -258,6 +259,13 @@ function resolveRunForensicDissection(
 
   const softwareId = selectPreferredForensicSoftwareId(run, reportsBySoftware, requestedSoftwareId);
   const report = softwareId ? reportsBySoftware[softwareId] || null : null;
+  if (report && !report.supplyChainDestinations) {
+    const sw = ctx.db.softwares.find((s) => s.id === report.softwareId);
+    report.supplyChainDestinations = SupplyChainTakeoverAnalyzer.analyzeOffline(
+      sw?.sourceFilesContent || {},
+      report.softwareId
+    ).destinationsSection;
+  }
 
   const availableSoftwares = Object.values(reportsBySoftware)
     .sort((a, b) => a.softwareName.localeCompare(b.softwareName))
@@ -3168,6 +3176,86 @@ export function registerBenchmarksAndTriageRoutes(
       availableSoftwares: resolved.availableSoftwares,
       summary: ForensicDissector.summarize(resolved.report),
       report: resolved.report,
+    });
+  });
+
+  const applyProbedDestinationsToRun = (
+    run: BenchmarkRun,
+    softwareId: string,
+    updatedReport: ForensicDissectionReport,
+    probedFindings: BenchmarkRun['findings']
+  ): number => {
+    run.forensicDissectionsBySoftware = run.forensicDissectionsBySoftware || {};
+    run.forensicDissectionsBySoftware[softwareId] = updatedReport;
+    if (!run.forensicDissection || run.forensicDissection.softwareId === softwareId) {
+      run.forensicDissection = updatedReport;
+    }
+    const existingFindingIds = new Set(run.findings.map((f) => f.id));
+    const newFindings = probedFindings.filter((f) => !existingFindingIds.has(f.id));
+    run.findings.push(...newFindings);
+    try {
+      ctx.dbManager.saveForensicDissection(
+        ctx.storeFile,
+        updatedReport,
+        run.completedAt || run.startedAt
+      );
+      ctx.saveDatabase(db);
+    } catch {
+      // Non-fatal in read-only test store
+    }
+    return newFindings.length;
+  };
+
+  app.post('/api/runs/:runId/verify-external-destinations', analysisRateLimiter, async (req, res) => {
+    const rawRunId = String(req.params.runId || '').trim();
+    if (!rawRunId || !SAFE_FORENSIC_ID_REGEX.test(rawRunId)) {
+      return res.status(400).json({ error: 'Parâmetro runId inválido.' });
+    }
+    const run = rawRunId === 'latest' ? db.runs[0] : db.runs.find((r) => r.id === rawRunId);
+    if (!run) {
+      return res.status(404).json({ error: `Execução de benchmark "${rawRunId}" não encontrada.` });
+    }
+
+    const bodyObj = (req.body || {}) as { softwareId?: string };
+    const candidateSwId =
+      typeof bodyObj.softwareId === 'string' ? bodyObj.softwareId : String(req.query.softwareId || '');
+    const requestedSoftwareId =
+      candidateSwId && SAFE_FORENSIC_ID_REGEX.test(candidateSwId) ? candidateSwId : undefined;
+
+    const resolved = resolveRunForensicDissection(ctx, run, requestedSoftwareId);
+    if (!resolved.report) {
+      return res.status(404).json({ error: 'Dissecação forense indisponível para a execução informada.' });
+    }
+
+    const targetSw = db.softwares.find((s) => s.id === resolved.softwareId);
+    const probeResult = await SupplyChainTakeoverAnalyzer.analyze(targetSw?.sourceFilesContent || {}, {
+      enableExternalDestinationProbe: true,
+      softwareId: resolved.softwareId,
+      softwareName: targetSw?.name || resolved.report.softwareName,
+    });
+
+    const updatedReport: ForensicDissectionReport = {
+      ...resolved.report,
+      supplyChainDestinations: probeResult.destinationsSection,
+    };
+
+    const findingsAdded = applyProbedDestinationsToRun(
+      run,
+      resolved.softwareId,
+      updatedReport,
+      probeResult.findings
+    );
+
+    return res.json({
+      runId: run.id,
+      projectId: run.projectId,
+      projectName: run.projectName,
+      softwareId: resolved.softwareId,
+      availableSoftwares: resolved.availableSoftwares,
+      findingsAdded,
+      supplyChainDestinations: probeResult.destinationsSection,
+      summary: ForensicDissector.summarize(updatedReport),
+      report: updatedReport,
     });
   });
 

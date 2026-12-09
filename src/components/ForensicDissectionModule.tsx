@@ -18,6 +18,8 @@ import type {
   ForensicDissectionSummary,
   ScaReachabilityClassification,
   SqaleRatingLetter,
+  SupplyChainDestinationReference,
+  SupplyChainRegistrationState,
 } from '../types/forensic';
 import type { HotspotReviewStatus } from '../analyzers/types';
 import { csrfFetch } from '../utils/csrfFetch';
@@ -27,6 +29,7 @@ type ForensicSubTab =
   | 'architecture'
   | 'duplication_debt'
   | 'sca_reachability'
+  | 'supply_chain_takeover'
   | 'hotspots';
 
 type ScaReachabilityFilter = 'ALL' | ScaReachabilityClassification;
@@ -131,6 +134,7 @@ const SUB_TABS: Array<{
   { id: 'architecture', label: 'Arquitetura & Ciclos', icon: GitBranch },
   { id: 'duplication_debt', label: 'Clones & Dívida SQALE', icon: Layers },
   { id: 'sca_reachability', label: 'Reachability SCA', icon: PackageSearch },
+  { id: 'supply_chain_takeover', label: 'Endereços Livres & Takeover', icon: ShieldCheck },
   { id: 'hotspots', label: 'Security Hotspots', icon: ShieldQuestion },
 ];
 
@@ -962,11 +966,176 @@ function SecurityHotspotsReviewPanel({
   );
 }
 
+const REGISTRATION_STATE_META: Record<
+  SupplyChainRegistrationState,
+  { label: string; badgeClass: string }
+> = {
+  UNREGISTERED_FREE_FOR_TAKEOVER: {
+    label: 'LIVRE / RISCO DE SEQUESTRO',
+    badgeClass:
+      'bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-500/40 font-semibold',
+  },
+  REGISTERED_ACTIVE: {
+    label: 'REGISTRADO',
+    badgeClass:
+      'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/40',
+  },
+  VERIFICATION_SKIPPED_OFFLINE: {
+    label: 'OFFLINE (NÃO VERIFICADO)',
+    badgeClass:
+      'bg-slate-500/15 text-slate-700 dark:text-slate-300 border border-slate-500/30',
+  },
+  VERIFICATION_INCONCLUSIVE: {
+    label: 'INCONCLUSIVO',
+    badgeClass:
+      'bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/40',
+  },
+};
+
+function SupplyChainDestinationsPanel({
+  report,
+  onVerifyExternalDestinations,
+  verifyingDestinations,
+}: {
+  report: ForensicDissectionReport;
+  onVerifyExternalDestinations: () => void;
+  verifyingDestinations: boolean;
+}) {
+  const section = report.supplyChainDestinations;
+  const items: SupplyChainDestinationReference[] = section?.items || [];
+  const summary = section?.summary || {
+    totalDestinations: 0,
+    unregisteredFreeForTakeoverCount: 0,
+    registeredActiveCount: 0,
+    verificationSkippedOfflineCount: 0,
+    verificationInconclusiveCount: 0,
+    missingIntegrityDigestCount: 0,
+  };
+
+  return (
+    <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0c1017] p-5 space-y-5">
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="space-y-1">
+          <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+            Detecção de Endereços Livres & Sequestro de Destinos (Dangling Reference / RepoJacking / Image Takeover)
+          </h3>
+          <p className="text-xs text-slate-600 dark:text-slate-400">
+            Camada 1 (100% offline) extrai imagens Docker, scripts remotos (curl|sh, irm|iex), repositórios Git e pacotes. A Camada 2 (Opt-In) verifica DNS/Registries em modo somente leitura com guarda anti-SSRF.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          disabled={verifyingDestinations}
+          onClick={onVerifyExternalDestinations}
+          className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-[#0e9f8e] hover:bg-[#0c8778] text-white text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50"
+        >
+          <RefreshCw className={`w-3.5 h-3.5 ${verifyingDestinations ? 'animate-spin' : ''}`} />
+          <span>
+            {verifyingDestinations
+              ? 'Sondando DNS & Registries...'
+              : 'Verificar Endereços Livres (DNS/Registros)'}
+          </span>
+        </button>
+      </div>
+
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs font-mono">
+        <div className="rounded-lg border border-slate-200 dark:border-slate-800 p-3">
+          <div className="text-slate-500">Destinos Extraídos</div>
+          <div className="mt-1 text-lg font-bold text-slate-900 dark:text-slate-100">
+            {summary.totalDestinations}
+          </div>
+        </div>
+        <div className="rounded-lg border border-rose-500/30 bg-rose-500/5 p-3">
+          <div className="text-rose-600 dark:text-rose-400">Livres p/ Sequestro (BLOCKER)</div>
+          <div className="mt-1 text-lg font-bold text-rose-700 dark:text-rose-300">
+            {summary.unregisteredFreeForTakeoverCount}
+          </div>
+        </div>
+        <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-3">
+          <div className="text-amber-600 dark:text-amber-400">Sem Digest @sha256 / Checksum</div>
+          <div className="mt-1 text-lg font-bold text-amber-700 dark:text-amber-300">
+            {summary.missingIntegrityDigestCount}
+          </div>
+        </div>
+        <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-3">
+          <div className="text-emerald-600 dark:text-emerald-400">Registrados Confirmados</div>
+          <div className="mt-1 text-lg font-bold text-emerald-700 dark:text-emerald-300">
+            {summary.registeredActiveCount}
+          </div>
+        </div>
+      </div>
+
+      {items.length === 0 ? (
+        <p className="text-xs text-slate-600 dark:text-slate-400 py-4">
+          Nenhuma referência externa de imagem container, download remoto, repositório Git ou pacote de instalação foi encontrada nos arquivos inspecionados.
+        </p>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse text-xs">
+            <thead>
+              <tr className="border-b border-slate-200 dark:border-slate-800 text-[11px] uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                <th className="py-2.5 pr-3">Status do Destino</th>
+                <th className="py-2.5 px-3">Categoria</th>
+                <th className="py-2.5 px-3">Alvo Normalizado</th>
+                <th className="py-2.5 px-3">Integridade</th>
+                <th className="py-2.5 px-3">Arquivo : Linha</th>
+                <th className="py-2.5 pl-3">Evidência & Remediação</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-200 dark:divide-slate-800 font-mono">
+              {items.map((item) => {
+                const meta = REGISTRATION_STATE_META[item.registrationState];
+                return (
+                  <tr key={item.id} className="align-top">
+                    <td className="py-3 pr-3">
+                      <span className={`inline-block px-2 py-0.5 rounded text-[11px] ${meta.badgeClass}`}>
+                        {meta.label}
+                      </span>
+                    </td>
+                    <td className="py-3 px-3 text-slate-700 dark:text-slate-300">{item.kind}</td>
+                    <td className="py-3 px-3 text-slate-900 dark:text-slate-100 break-all">
+                      <div>{item.normalizedTarget}</div>
+                      <div className="text-[11px] text-slate-500 mt-0.5">{item.snippet}</div>
+                    </td>
+                    <td className="py-3 px-3">
+                      {item.hasIntegrityDigest ? (
+                        <span className="text-emerald-600 dark:text-emerald-400">Fixado (SHA-256)</span>
+                      ) : (
+                        <span className="text-amber-600 dark:text-amber-400">Sem Digest (CWE-494)</span>
+                      )}
+                    </td>
+                    <td className="py-3 px-3 text-slate-700 dark:text-slate-300 whitespace-nowrap">
+                      {item.filePath}:{item.lineNumber}
+                    </td>
+                    <td className="py-3 pl-3 font-sans text-slate-600 dark:text-slate-300 space-y-1">
+                      {item.verificationReason && (
+                        <div className="text-[11px] font-medium text-slate-800 dark:text-slate-200">
+                          {item.verificationReason}
+                        </div>
+                      )}
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                        {item.remediation}
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}
+
 function ForensicReportBody({
   report,
   projectId,
   activeTab,
   onSelectTab,
+  onVerifyExternalDestinations,
+  verifyingDestinations,
   onRefreshWorkspace,
   onNotify,
 }: {
@@ -974,6 +1143,8 @@ function ForensicReportBody({
   projectId: string;
   activeTab: ForensicSubTab;
   onSelectTab: (tab: ForensicSubTab) => void;
+  onVerifyExternalDestinations: () => void;
+  verifyingDestinations: boolean;
   onRefreshWorkspace?: () => Promise<void> | void;
   onNotify?: (message: string, type?: 'success' | 'error') => void;
 }) {
@@ -1070,6 +1241,13 @@ function ForensicReportBody({
         {activeTab === 'architecture' && <ArchitecturePanel report={report} />}
         {activeTab === 'duplication_debt' && <DuplicationAndDebtPanel report={report} />}
         {activeTab === 'sca_reachability' && <ScaReachabilityPanel report={report} />}
+        {activeTab === 'supply_chain_takeover' && (
+          <SupplyChainDestinationsPanel
+            report={report}
+            onVerifyExternalDestinations={onVerifyExternalDestinations}
+            verifyingDestinations={verifyingDestinations}
+          />
+        )}
         {activeTab === 'hotspots' && (
           <SecurityHotspotsReviewPanel
             projectId={projectId}
@@ -1098,6 +1276,7 @@ export const ForensicDissectionModule: React.FC<ForensicDissectionModuleProps> =
   const [activeTab, setActiveTab] = useState<ForensicSubTab>('attack_surface');
   const [payload, setPayload] = useState<ForensicApiResponse | null>(null);
   const [loading, setLoading] = useState(false);
+  const [verifyingDestinations, setVerifyingDestinations] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copiedHash, setCopiedHash] = useState(false);
 
@@ -1136,6 +1315,43 @@ export const ForensicDissectionModule: React.FC<ForensicDissectionModuleProps> =
     },
     []
   );
+
+  const handleVerifyExternalDestinations = useCallback(async () => {
+    if (!selectedRunId) return;
+    setVerifyingDestinations(true);
+    setError(null);
+    try {
+      const res = await csrfFetch(
+        `/api/runs/${encodeURIComponent(selectedRunId)}/verify-external-destinations`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ softwareId: selectedSoftwareId || undefined }),
+        }
+      );
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(body.error || `HTTP ${res.status}`);
+      }
+      const data = (await res.json()) as ForensicApiResponse;
+      setPayload(data);
+      const freeCount =
+        data.report.supplyChainDestinations?.summary.unregisteredFreeForTakeoverCount ?? 0;
+      onNotify?.(
+        freeCount > 0
+          ? `Atenção: ${freeCount} endereço(s) livre(s) para sequestro detectado(s)!`
+          : 'Verificação de destinos concluída.',
+        freeCount > 0 ? 'error' : 'success'
+      );
+      await onRefreshWorkspace?.();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Falha ao sondar destinos externos.';
+      setError(msg);
+      onNotify?.(msg, 'error');
+    } finally {
+      setVerifyingDestinations(false);
+    }
+  }, [selectedRunId, selectedSoftwareId, onNotify, onRefreshWorkspace]);
 
   useEffect(() => {
     if (selectedRunId) {
@@ -1182,7 +1398,7 @@ export const ForensicDissectionModule: React.FC<ForensicDissectionModuleProps> =
               <span>Raio-X Forense</span>
             </h2>
             <p className="text-xs text-slate-600 dark:text-slate-400">
-              Dissecação determinística local-first: superfície de ataque, dependências circulares, clones calibrados, dívida SQALE, reachability de CVEs e fila de revisão de Security Hotspots.
+              Dissecação determinística local-first: superfície de ataque, dependências circulares, clones calibrados, dívida SQALE, reachability de CVEs, endereços livres para takeover e fila de revisão de Security Hotspots.
             </p>
           </div>
 
@@ -1280,6 +1496,10 @@ export const ForensicDissectionModule: React.FC<ForensicDissectionModuleProps> =
           projectId={payload?.projectId || ''}
           activeTab={activeTab}
           onSelectTab={setActiveTab}
+          onVerifyExternalDestinations={() => {
+            void handleVerifyExternalDestinations();
+          }}
+          verifyingDestinations={verifyingDestinations}
           onRefreshWorkspace={onRefreshWorkspace}
           onNotify={onNotify}
         />

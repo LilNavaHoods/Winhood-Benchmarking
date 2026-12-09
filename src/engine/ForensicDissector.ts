@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { ParserRegistry } from '../analyzers/ParserRegistry';
+import { SupplyChainTakeoverAnalyzer } from '../analyzers/SupplyChainTakeoverAnalyzer';
 import type { AstCallSite, AstIssueCandidate, AstParseResult } from '../analyzers/types';
 import type {
   CodeExecutionFlowStep,
@@ -31,6 +32,7 @@ import type {
   ForensicScaReachabilityItem,
   ForensicScaReachabilitySection,
   ForensicSinkKind,
+  ForensicSupplyChainDestinationsSection,
   ScaReachabilityClassification,
   SqaleRatingLetter,
 } from '../types/forensic';
@@ -1648,6 +1650,8 @@ export class ForensicDissector {
       input.scaFindings,
       input.kevCatalogPath
     );
+    const supplyChainDestinations: ForensicSupplyChainDestinationsSection =
+      SupplyChainTakeoverAnalyzer.analyzeOffline(filesMap, softwareId).destinationsSection;
 
     const custodyDigest = buildCustodyDigest(filesMap, {
       schemaVersion: '5.0.0-m5',
@@ -1670,6 +1674,7 @@ export class ForensicDissector {
       duplicationAndDebt,
       scaReachability,
       custodyDigest,
+      supplyChainDestinations,
     };
   }
 
@@ -1695,6 +1700,9 @@ export class ForensicDissector {
       scaImportedCount: report.scaReachability.summary.importedCount,
       scaTransitiveUnreachedCount: report.scaReachability.summary.transitiveUnreachedCount,
       filesCount: report.custodyDigest.filesCount,
+      supplyChainDestinationsCount: report.supplyChainDestinations?.summary.totalDestinations ?? 0,
+      supplyChainTakeoverRisksCount:
+        report.supplyChainDestinations?.summary.unregisteredFreeForTakeoverCount ?? 0,
     };
   }
 }

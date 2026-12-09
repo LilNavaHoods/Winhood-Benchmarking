@@ -689,6 +689,7 @@ export interface NormalizedFinding {
     | 'RUNTIME_REPRODUCED';
   category: 'CODE_QUALITY' | 'SAST' | 'SCA' | 'SECRETS' | 'SBOM' | 'ARCHITECTURE' | 'DATABASE' | 'DAST' | 'IAC' | 'OS_SANDBOX';
   originalRuleId: string;
+  ruleId?: string;
   title: string;
   description: string;
   severity: SeverityLevel;
@@ -703,6 +704,7 @@ export interface NormalizedFinding {
   columnEnd?: number;
   component: string;
   snippet: string;
+  codeSnippet?: string;
   contextBefore?: string[];
   contextAfter?: string[];
   whyItIsAnIssue: string;

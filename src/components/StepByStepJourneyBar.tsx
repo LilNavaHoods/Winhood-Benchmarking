@@ -24,6 +24,7 @@ export type AppNavSection =
   | 'tools_integrations'
   | 'security_suite'
   | 'forensic_xray'
+  | 'ollama_assistant'
   | 'findings'
   | 'arch_qa_perf'
   | 'hardware_benchmark'
@@ -58,6 +59,7 @@ interface JourneyStepDescriptor {
 const SECURITY_NAV_SECTIONS: ReadonlySet<AppNavSection> = new Set([
   'security_suite',
   'forensic_xray',
+  'ollama_assistant',
   'findings',
   'arch_qa_perf',
   'hardware_benchmark',
