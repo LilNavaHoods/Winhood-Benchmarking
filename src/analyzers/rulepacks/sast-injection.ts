@@ -13,6 +13,38 @@ import type { SeverityLevel } from '../../types/benchmark';
 const PACK_ID = 'winhood-pack-sast-injection';
 const JS_TS: SupportedAstLanguage[] = ['TypeScript', 'JavaScript'];
 
+function hasCSharpRawSqlInterpolation(line: string): boolean {
+  const m = /(?:FromSqlRaw|ExecuteSqlRaw|new\s+SqlCommand)\s*\(\s*/i.exec(line);
+  if (!m) return false;
+  const rest = line.slice(m.index + m[0].length);
+  if (rest.startsWith('$"')) {
+    const closeQuote = rest.indexOf('"', 2);
+    const inner = closeQuote > 2 ? rest.slice(2, closeQuote) : rest.slice(2);
+    const openBrace = inner.indexOf('{');
+    return openBrace >= 0 && inner.indexOf('}', openBrace + 1) > openBrace + 1;
+  }
+  if (rest.startsWith('"')) {
+    const closeQuote = rest.indexOf('"', 1);
+    if (closeQuote < 0) return false;
+    const inner = rest.slice(1, closeQuote);
+    const after = rest.slice(closeQuote + 1).trimStart();
+    return after.startsWith('+') && /\b(?:SELECT|INSERT|UPDATE|DELETE)\b/i.test(inner);
+  }
+  return false;
+}
+
+function hasDynamicPythonOsExec(line: string): boolean {
+  const m = /\bos\.(?:system|popen)\s*\(/.exec(line);
+  if (!m) return false;
+  const start = m.index + m[0].length;
+  const end = line.indexOf(')', start);
+  const args = (end >= 0 ? line.slice(start, end) : line.slice(start)).trim();
+  if (!args) return false;
+  if (args.includes('+') || args.includes('.format(') || args.includes('%')) return true;
+  if (/(?:^|[\s(,])f['"]/.test(args)) return true;
+  return end >= 0 && /[A-Za-z_]\w*$/.test(args);
+}
+
 interface InjRuleInput {
   id: string;
   title: string;
@@ -280,14 +312,7 @@ export const SAST_INJECTION_SPECS: ExecutableRuleSpec[] = [
     sampleFilePath: 'Services/UserRepository.cs',
     positiveExamples: ['var list = ctx.Users.FromSqlRaw($"SELECT * FROM Users WHERE Name = \'{name}\'").ToList();'],
     negativeExamples: ['var list = ctx.Users.FromSqlInterpolated($"SELECT Id FROM Users WHERE Name = {name}").ToList();'],
-    evaluate: (ctx) =>
-      scanLines(
-        ctx,
-        (t) =>
-          /(?:FromSqlRaw|ExecuteSqlRaw|new\s+SqlCommand)\s*\(\s*(?:\$"[^"]*\{[^}]+\}|"[^"]*\b(?:SELECT|INSERT|UPDATE|DELETE)\b[^"]*"\s*\+)/i.test(
-            t
-          )
-      ),
+    evaluate: (ctx) => scanLines(ctx, hasCSharpRawSqlInterpolation),
   }),
 
   // --- NoSQL Injection (3 rules) ---
@@ -422,8 +447,7 @@ export const SAST_INJECTION_SPECS: ExecutableRuleSpec[] = [
     sampleFilePath: 'scripts/ops.py',
     positiveExamples: ['os.system("rm -rf " + target_dir)'],
     negativeExamples: ['subprocess.run(["ls", "-la", safe_dir], shell=False, check=True)'],
-    evaluate: (ctx) =>
-      scanLines(ctx, (t) => /\bos\.(?:system|popen)\s*\([^)]*(?:\+|f['"]|\.format\(|%|[a-zA-Z_]\w*\s*\))/.test(t)),
+    evaluate: (ctx) => scanLines(ctx, hasDynamicPythonOsExec),
   }),
   injRule({
     id: 'INJ-015',

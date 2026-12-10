@@ -324,10 +324,25 @@ function buildPrioritiesReply(
   ].join('\n');
 }
 
+const LEADING_TOKEN_PUNCT = new Set(['`', "'", '"', '(', '[', '{']);
+const TRAILING_TOKEN_PUNCT = new Set(['`', "'", '"', '.', ',', ':', ';', '!', '?', ')', ']', '}']);
+
+function stripTokenEdgePunctuation(token: string): string {
+  let start = 0;
+  let end = token.length;
+  while (start < end && LEADING_TOKEN_PUNCT.has(token[start] || '')) {
+    start += 1;
+  }
+  while (end > start && TRAILING_TOKEN_PUNCT.has(token[end - 1] || '')) {
+    end -= 1;
+  }
+  return token.slice(start, end);
+}
+
 function extractRequestedFileToken(normalizedMsg: string): string | null {
   const tokens = normalizedMsg.split(/\s+/);
   for (const tok of tokens) {
-    const cleaned = tok.replace(/^[`'"([{]+|[`'".,:;!?)\]}]+$/g, '');
+    const cleaned = stripTokenEdgePunctuation(tok);
     if (
       cleaned.endsWith('.ts') ||
       cleaned.endsWith('.tsx') ||

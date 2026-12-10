@@ -691,7 +691,7 @@ function buildArchitectureSection(astResults: AstParseResult[]): ForensicArchite
       edges.push({
         from: ast.filePath,
         to: target,
-        importedSymbols: (imp.importedSymbols || []).map((s) => s.name).sort(),
+        importedSymbols: (imp.importedSymbols || []).map((s) => s.name).sort((a, b) => a.localeCompare(b)),
         lineNumber: imp.lineNumber,
       });
     }

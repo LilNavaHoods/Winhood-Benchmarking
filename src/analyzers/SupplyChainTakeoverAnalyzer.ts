@@ -274,6 +274,32 @@ function extractContainerReferencesFromLine(
   return results;
 }
 
+function stripTrailingChars(value: string, chars: string): string {
+  let end = value.length;
+  while (end > 0 && chars.includes(value[end - 1] || '')) {
+    end -= 1;
+  }
+  return value.slice(0, end);
+}
+
+function isPipedRemoteExecutionLine(line: string): boolean {
+  const pipeIdx = line.indexOf('|');
+  if (pipeIdx <= 0) return false;
+  const left = line.slice(0, pipeIdx);
+  const right = line.slice(pipeIdx + 1).trim();
+  if (!/https?:\/\/[^\s|'"`]+/i.test(left)) return false;
+  if (
+    /\b(?:curl|wget)\b/i.test(left) &&
+    /^(?:sudo[ \t]+)?(?:sh|bash|zsh|dash|python3?|node)\b/i.test(right)
+  ) {
+    return true;
+  }
+  return (
+    /\b(?:irm|iwr|Invoke-RestMethod|Invoke-WebRequest)\b/i.test(left) &&
+    /^(?:iex|Invoke-Expression)\b/i.test(right)
+  );
+}
+
 function parseUrlTargetDetails(rawUrl: string): {
   host: string;
   namespace: string;
@@ -281,7 +307,7 @@ function parseUrlTargetDetails(rawUrl: string): {
   isGitHubRepoUrl: boolean;
 } | null {
   try {
-    const cleaned = rawUrl.replace(/[)'"`,;]+$/g, '');
+    const cleaned = stripTrailingChars(rawUrl, ")'\"`,;");
     const parsed = new URL(cleaned);
     const host = parsed.hostname.toLowerCase();
     const segments = parsed.pathname.split('/').filter(Boolean);
@@ -340,15 +366,15 @@ function extractGhaOrGitCloneFromLine(
     });
   }
 
-  const isGitClone = /\bgit\s+clone\s+(?:--\S+\s+)*(https?:\/\/[^\s'"`)]+)/i.exec(line);
-  if (isGitClone?.[1]) {
-    const details = parseUrlTargetDetails(isGitClone[1]);
+  const cloneUrl = extractGitCloneUrl(line);
+  if (cloneUrl) {
+    const details = parseUrlTargetDetails(cloneUrl);
     if (details) {
       const normalizedTarget = `${details.host}/${details.namespace}/${details.artifactName}`;
       refs.push({
         id: computeReferenceId(filePath, lineNumber, 'GIT_REPOSITORY_REF', normalizedTarget),
         kind: 'GIT_REPOSITORY_REF',
-        rawReference: isGitClone[1],
+        rawReference: cloneUrl,
         normalizedTarget,
         host: details.host,
         namespace: details.namespace,
@@ -370,6 +396,18 @@ function extractGhaOrGitCloneFromLine(
   return { handledClone: false, refs };
 }
 
+function extractGitCloneUrl(line: string): string | null {
+  const gitCloneMatch = /\bgit\s+clone\s+/i.exec(line);
+  if (!gitCloneMatch) return null;
+  const restTokens = line.slice(gitCloneMatch.index + gitCloneMatch[0].length).split(/\s+/);
+  for (const token of restTokens) {
+    if (!token || token.startsWith('--')) continue;
+    const urlMatch = /^(https?:\/\/[^\s'"`)]+)/i.exec(token);
+    return urlMatch?.[1] ?? null;
+  }
+  return null;
+}
+
 function extractGitRepoLinkFromLine(
   filePath: string,
   line: string,
@@ -380,7 +418,7 @@ function extractGitRepoLinkFromLine(
   if (!ghLinkMatch?.[1] || !ghLinkMatch[2] || !ghLinkMatch[3]) return null;
   const host = ghLinkMatch[1].toLowerCase();
   const namespace = ghLinkMatch[2];
-  const artifactName = ghLinkMatch[3].replace(/\.git$/i, '').replace(/[)'"`,;.:]+$/g, '');
+  const artifactName = stripTrailingChars(ghLinkMatch[3].replace(/\.git$/i, ''), ")'\"`,;.:");
   if (namespace === 'orgs' || namespace === 'topics' || namespace === 'settings') return null;
   const normalizedTarget = `${host}/${namespace}/${artifactName}`;
   return {
@@ -421,21 +459,15 @@ function extractRemoteDownloadAndGitFromLine(
   );
   if (handledClone) return results;
 
-  const isPipedExec =
-    /\b(?:curl|wget)\b[^|\n]*https?:\/\/[^\s|'"`]+[^|\n]*\|\s*(?:sudo\s+)?(?:sh|bash|zsh|dash|python3?|node)\b/i.test(
-      line
-    ) ||
-    /\b(?:irm|iwr|Invoke-RestMethod|Invoke-WebRequest)\b[^|\n]*https?:\/\/[^\s|'"`]+[^|\n]*\|\s*(?:iex|Invoke-Expression)\b/i.test(
-      line
-    );
+  const isPipedExec = isPipedRemoteExecutionLine(line);
 
   const isDownloadCmd =
     isPipedExec ||
-    /\b(?:curl|wget|Invoke-WebRequest|iwr|irm)\b[^\n]*https?:\/\/[^\s'"`)]+/i.test(line);
+    (/\b(?:curl|wget|Invoke-WebRequest|iwr|irm)\b/i.test(line) && /https?:\/\/[^\s'"`)]+/i.test(line));
 
   if (isDownloadCmd) {
     const urlMatch = /(https?:\/\/[^\s'"`|)]+)/i.exec(line);
-    const rawUrl = urlMatch?.[1]?.replace(/[)'"`,;]+$/g, '');
+    const rawUrl = urlMatch?.[1] ? stripTrailingChars(urlMatch[1], ")'\"`,;") : undefined;
     const details = rawUrl ? parseUrlTargetDetails(rawUrl) : null;
     if (rawUrl && details) {
       const hasChecksum = !isPipedExec && hasNearbyChecksumVerification(lines, lineIndex);

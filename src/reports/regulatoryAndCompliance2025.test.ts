@@ -777,3 +777,45 @@ test('RegulatoryBundleExporter emits explicit SBOM_NOT_GENERATED marker when no 
   const sbomJson = JSON.parse(verification.entries.get('03-sbom-cyclonedx.json')!.toString('utf8'));
   assert.equal(sbomJson.status, 'SBOM_NOT_GENERATED');
 });
+
+test('ComplianceMapper maps findings via ruleIdPrefixes and falls back to title keywordHints when optional fields are empty', () => {
+  const prefixFinding = createFindingFixture({
+    id: 'f-prefix-only',
+    originalRuleId: 'WH-AI-001-CUSTOM',
+    cwe: undefined,
+    category: 'CODE_QUALITY',
+    title: 'Custom AI rule trigger',
+    description: 'Matched strictly by rule prefix',
+    whyItIsAnIssue: 'Ensures ruleIdPrefixes branch maps to LLM01',
+  });
+  // Force cwe undefined (createFindingFixture uses ??) and blank optional text fields for keyword fallback
+  prefixFinding.cwe = undefined;
+
+  const minimalKeywordFinding = createFindingFixture({
+    id: 'f-keyword-minimal',
+    originalRuleId: '',
+    category: 'CODE_QUALITY',
+    title: 'Prompt injection detected in custom wrapper',
+    description: '',
+    whyItIsAnIssue: '',
+  });
+  minimalKeywordFinding.cwe = undefined;
+  minimalKeywordFinding.originalRuleId = '';
+  minimalKeywordFinding.description = '';
+  minimalKeywordFinding.whyItIsAnIssue = '';
+
+  const matrix = ComplianceMapper.buildTraceabilityMatrix({
+    runId: 'run-prefix-keyword-check',
+    findings: [prefixFinding, minimalKeywordFinding],
+    deterministicTimestamp: '2026-12-10T00:00:00.000Z',
+  });
+
+  const llm01 = matrix.byFramework.OWASP_LLM_2025_2026.find((c) => c.controlId === 'LLM01:2025');
+  assert.ok(llm01, 'Expected LLM01:2025 control entry');
+  assert.ok(llm01.evidenceFindingIds.includes('f-prefix-only'), 'Expected ruleIdPrefixes finding mapped to LLM01:2025');
+  assert.ok(
+    llm01.evidenceFindingIds.includes('f-keyword-minimal'),
+    'Expected minimal keyword-hint finding mapped to LLM01:2025'
+  );
+});
+

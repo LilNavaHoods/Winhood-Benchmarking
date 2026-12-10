@@ -185,10 +185,10 @@ function computeCanonicalProfileChecksum(profile: QualityProfileDefinition): str
     includeSecurityHotspots: profile.includeSecurityHotspots,
     includeArchitecturalAudit: Boolean(profile.includeArchitecturalAudit),
     activateAllRules: Boolean(profile.activateAllRules),
-    requiredStandards: [...(profile.requiredStandards || [])].sort(),
-    requiredTags: [...(profile.requiredTags || [])].sort(),
-    includedRuleIds: [...(profile.includedRuleIds || [])].sort(),
-    excludedRuleIds: [...(profile.excludedRuleIds || [])].sort(),
+    requiredStandards: [...(profile.requiredStandards || [])].sort((a, b) => a.localeCompare(b)),
+    requiredTags: [...(profile.requiredTags || [])].sort((a, b) => a.localeCompare(b)),
+    includedRuleIds: [...(profile.includedRuleIds || [])].sort((a, b) => a.localeCompare(b)),
+    excludedRuleIds: [...(profile.excludedRuleIds || [])].sort((a, b) => a.localeCompare(b)),
   };
   return crypto.createHash('sha256').update(JSON.stringify(canonical), 'utf8').digest('hex');
 }

@@ -16,6 +16,65 @@ import type { SeverityLevel } from '../../types/benchmark';
 const PACK_ID = 'winhood-pack-reliability-bugs';
 const JS_TS: SupportedAstLanguage[] = ['TypeScript', 'JavaScript'];
 
+const VALID_TYPEOF_LITERALS = new Set([
+  'undefined',
+  'object',
+  'boolean',
+  'number',
+  'bigint',
+  'string',
+  'symbol',
+  'function',
+]);
+
+function isSimpleSwitchCaseLabel(line: string): boolean {
+  if (!(line.startsWith('case ') || line.startsWith('case\t')) || !line.endsWith(':')) return false;
+  const inner = line.slice(4, -1).trim();
+  return inner.length > 0 && !inner.includes(':');
+}
+
+function isLooseEqualityLine(line: string): boolean {
+  if (/\bnew\s+RegExp\s*\(/.test(line)) return false;
+  const firstSlash = line.indexOf('/');
+  const lastSlash = line.lastIndexOf('/');
+  if (firstSlash >= 0 && lastSlash > firstSlash) {
+    const regexBody = line.slice(firstSlash + 1, lastSlash);
+    if (regexBody.includes('==') || regexBody.includes('!=')) return false;
+  }
+  const hasContext = /\b(?:if|while|return|const|let|var)\b/.test(line) || /[=(]/.test(line);
+  if (!hasContext) return false;
+  return /(?<![=!<>'"`])(?:==|!=)(?![='"`,])\s+(?!null\b|undefined\b)/.test(line);
+}
+
+function hasInvalidTypeofComparison(line: string): boolean {
+  const typeofMatch = /\btypeof\s+/.exec(line);
+  if (!typeofMatch) return false;
+  const afterTypeof = line.slice(typeofMatch.index + typeofMatch[0].length);
+  const cmpMatch = /(?:===|!==|==|!=)\s*['"]([A-Za-z]+)['"]/.exec(afterTypeof);
+  if (!cmpMatch || !cmpMatch[1]) return false;
+  return !VALID_TYPEOF_LITERALS.has(cmpMatch[1]);
+}
+
+function hasParseIntWithoutRadix(line: string): boolean {
+  const re = /\bparseInt\s*\(/g;
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(line)) !== null) {
+    const start = match.index + match[0].length;
+    const end = line.indexOf(')', start);
+    if (end <= start) continue;
+    const args = line.slice(start, end).trim();
+    if (args.length > 0 && !args.includes(',')) return true;
+  }
+  return false;
+}
+
+function hasAwaitCompoundAssignment(line: string): boolean {
+  const op = /(?:\+=|-=|\*=)\s*await\b/.exec(line);
+  if (!op) return false;
+  const lhs = line.slice(0, op.index).trimEnd();
+  return /\.[A-Za-z_]\w*$/.test(lhs) && /[A-Za-z_]\w*\.[A-Za-z_]/.test(lhs);
+}
+
 interface BugRuleInput {
   id: string;
   title: string;
@@ -418,7 +477,7 @@ export const RELIABILITY_BUGS_SPECS: ExecutableRuleSpec[] = [
     sampleFilePath: 'src/parseSafe.ts',
     positiveExamples: ['try { parseConfig(raw); } catch (err) {}'],
     negativeExamples: ['try { parseConfig(raw); } catch (err) { logger.warn("Parse failed", err); }'],
-    evaluate: (ctx) => scanLines(ctx, (t) => /\bcatch\s*(?:\([^)]*\))?\s*\{\s*\}/.test(t)),
+    evaluate: (ctx) => scanLines(ctx, (t) => /\bcatch(?:\s*\([^)]*\))?\s*\{\s*\}/.test(t)),
   }),
   bugRule({
     id: 'BUG-018',
@@ -452,7 +511,7 @@ export const RELIABILITY_BUGS_SPECS: ExecutableRuleSpec[] = [
     positiveExamples: ['if (isAuthorized = checkFlag) { proceed(); }'],
     negativeExamples: ['if (isAuthorized === checkFlag) { proceed(); }'],
     evaluate: (ctx) =>
-      scanLines(ctx, (t) => /\bif\s*\(\s*[A-Za-z_$][\w$]*\s*=\s*(?!=)[^)]+\)/.test(t)),
+      scanLines(ctx, (t) => /\bif\s*\(\s*[A-Za-z_$][\w$]*\s*=\s*[^\s=)][^)]*\)/.test(t)),
   }),
   bugRule({
     id: 'BUG-020',
@@ -489,7 +548,9 @@ export const RELIABILITY_BUGS_SPECS: ExecutableRuleSpec[] = [
         ctx,
         (t) =>
           /[A-Za-z0-9_)\]]\s+(?:\/|%)\s+0(?:\.0+)?(?:\s*[;),]|$)/.test(t) &&
-          !/https?:\/\/|\d+\.\d+\.\d+\.\d+\/0/.test(t)
+          !t.includes('http://') &&
+          !t.includes('https://') &&
+          !/\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\/0\b/.test(t)
       ),
   }),
   bugRule({
@@ -530,7 +591,7 @@ export const RELIABILITY_BUGS_SPECS: ExecutableRuleSpec[] = [
         const body = (ctx.lines[i + 1] || '').trim();
         const next = (ctx.lines[i + 2] || '').trim();
         if (
-          /^case\s+[^:]+:$/.test(cur) &&
+          isSimpleSwitchCaseLabel(cur) &&
           body.length > 0 &&
           !/^(?:case\b|default\s*:|break\b|return\b|throw\b)/.test(body) &&
           /^(?:case\b|default\s*:)/.test(next)
@@ -556,14 +617,7 @@ export const RELIABILITY_BUGS_SPECS: ExecutableRuleSpec[] = [
     sampleFilePath: 'src/check.ts',
     positiveExamples: ['if (statusCode == "200") { return true; }'],
     negativeExamples: ['if (statusCode === 200) { return true; }'],
-    evaluate: (ctx) =>
-      scanLines(
-        ctx,
-        (t) =>
-          /\b(?:if|while|return|const|let|var)\b|[=(]\s*[^)]*\b\w+\s*(?:==|!=)/.test(t) &&
-          /(?<![=!<>'"`])(?:==|!=)(?![='"`,])(?:\s+)(?!null\b|undefined\b)/.test(t) &&
-          !/\bnew\s+RegExp\s*\(|\/[^/\n]*(?:==|!=)[^/\n]*\//.test(t)
-      ),
+    evaluate: (ctx) => scanLines(ctx, isLooseEqualityLine),
   }),
   bugRule({
     id: 'BUG-025',
@@ -633,13 +687,7 @@ export const RELIABILITY_BUGS_SPECS: ExecutableRuleSpec[] = [
     sampleFilePath: 'src/typeofGuard.ts',
     positiveExamples: ['if (typeof payload === "str") { return payload; }'],
     negativeExamples: ['if (typeof payload === "string") { return payload; }'],
-    evaluate: (ctx) =>
-      scanLines(ctx, (t) => {
-        const m = t.match(/\btypeof\s+[^=!]+(?:===|!==|==|!=)\s*['"]([A-Za-z]+)['"]/);
-        if (!m || !m[1]) return false;
-        const valid = new Set(['undefined', 'object', 'boolean', 'number', 'bigint', 'string', 'symbol', 'function']);
-        return !valid.has(m[1]);
-      }),
+    evaluate: (ctx) => scanLines(ctx, hasInvalidTypeofComparison),
   }),
   bugRule({
     id: 'BUG-028',
@@ -678,11 +726,7 @@ export const RELIABILITY_BUGS_SPECS: ExecutableRuleSpec[] = [
     sampleFilePath: 'src/numbers.ts',
     positiveExamples: ['const port = parseInt(rawPort);'],
     negativeExamples: ['const port = parseInt(rawPort, 10);'],
-    evaluate: (ctx) =>
-      scanLines(
-        ctx,
-        (t) => /\bparseInt\s*\(\s*[^,)]+\s*\)/.test(t) && !/\bparseInt\s*\([^;]*,\s*(?:10|16|8|2|radix)\s*\)/.test(t)
-      ),
+    evaluate: (ctx) => scanLines(ctx, hasParseIntWithoutRadix),
   }),
   bugRule({
     id: 'BUG-030',
@@ -717,8 +761,7 @@ export const RELIABILITY_BUGS_SPECS: ExecutableRuleSpec[] = [
     sampleFilePath: 'src/ledger.ts',
     positiveExamples: ['state.balance += await fetchDelta(userId);'],
     negativeExamples: ['const delta = await fetchDelta(userId); state.balance += delta;'],
-    evaluate: (ctx) =>
-      scanLines(ctx, (t) => /[A-Za-z_]\w*\.[A-Za-z_][\w.]*\s*(?:\+=|-=|\*=)\s*await\b/.test(t)),
+    evaluate: (ctx) => scanLines(ctx, hasAwaitCompoundAssignment),
   }),
   bugRule({
     id: 'BUG-032',

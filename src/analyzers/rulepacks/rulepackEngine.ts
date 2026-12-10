@@ -89,11 +89,28 @@ export function isSuppressedLine(rawLine: string): boolean {
 const METADATA_STRING_LINE_REGEX =
   /^(?:title|description|whyItIsAnIssue|rationale|remediation|evidenceRequirement|symbolName|beforeSnippet|afterSnippet|codeSnippet|compliantCodeExample|positiveExamples|negativeExamples|positiveTestFiles|negativeTestFiles|explanation|justification)\s*:\s*['"`[{]/;
 
+function isStandaloneQuotedStringLine(trimmed: string): boolean {
+  const quote = trimmed[0];
+  if (quote !== "'" && quote !== '"' && quote !== '`') return false;
+  let i = 1;
+  while (i < trimmed.length) {
+    const ch = trimmed[i];
+    if (ch === '\\') {
+      i += 2;
+      continue;
+    }
+    if (ch === quote) {
+      const rest = trimmed.slice(i + 1).trim();
+      return rest === '' || rest === ',';
+    }
+    i += 1;
+  }
+  return false;
+}
+
 export function isNonExecutableMetadataLine(trimmed: string): boolean {
   if (METADATA_STRING_LINE_REGEX.test(trimmed)) return true;
-  if (/^'(?:\\.|[^'\\])*'\s*,?\s*$/.test(trimmed)) return true;
-  if (/^"(?:\\.|[^"\\])*"\s*,?\s*$/.test(trimmed)) return true;
-  if (/^`(?:\\.|[^`\\])*`\s*,?\s*$/.test(trimmed)) return true;
+  if (isStandaloneQuotedStringLine(trimmed)) return true;
   if (/^(?:export\s+)?const\s+[A-Z0-9_]+_JSON\s*=\s*"/.test(trimmed)) return true;
   if (/^(?:evaluate|matcher)\s*:\s*\([^)]*\)\s*=>\s*(?:scanLines\s*\(|\/)/.test(trimmed)) return true;
   if (/^scanLines\s*\(\s*ctx\s*,\s*\(t\)\s*=>\s*\//.test(trimmed)) return true;
@@ -115,8 +132,10 @@ export function isCommentLine(trimmed: string, lang: SupportedAstLanguage): bool
 }
 
 export function isTestFilePath(filePath: string): boolean {
-  return /(?:^|\/)(?:__tests__|tests?|spec|fixtures?)\/|(?:\.test|\.spec|_test)\.[a-z0-9]+$/i.test(
-    filePath.replace(/\\/g, '/')
+  const normalized = filePath.replace(/\\/g, '/');
+  return (
+    /(?:^|\/)(?:__tests__|tests?|spec|fixtures?)\//i.test(normalized) ||
+    /(?:\.test|\.spec|_test)\.[a-z0-9]+$/i.test(normalized)
   );
 }
 

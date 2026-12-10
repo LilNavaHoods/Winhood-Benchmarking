@@ -637,8 +637,17 @@ function validateSemgrepManifestEntry(
   resolvedDir: string,
   realDir: string
 ): SemgrepRulesManifestValidationResult | null {
-  const match = line.match(/^([0-9a-f]{64})\s+\*?(.+)$/i);
-  if (!match) {
+  const trimmedLine = line.trim();
+  const hashPart = trimmedLine.slice(0, 64);
+  const sep = trimmedLine[64];
+  const restPart = trimmedLine.slice(65).trim();
+  const rawRelPath = restPart.startsWith('*') ? restPart.slice(1).trim() : restPart;
+  if (
+    trimmedLine.length < 66 ||
+    !/^[0-9a-f]{64}$/i.test(hashPart) ||
+    (sep !== ' ' && sep !== '\t') ||
+    !rawRelPath
+  ) {
     return {
       valid: false,
       manifestPresent: true,
@@ -647,8 +656,8 @@ function validateSemgrepManifestEntry(
       reason: 'Linha malformada em rules-manifest.sha256 das regras offline do Semgrep.',
     };
   }
-  const expectedSha = match[1].toLowerCase();
-  const relPath = match[2].trim().replaceAll('\\', '/').replace(/^\.\//, '');
+  const expectedSha = hashPart.toLowerCase();
+  const relPath = rawRelPath.replaceAll('\\', '/').replace(/^\.\//, '');
   if (!relPath || path.isAbsolute(relPath) || relPath.split('/').includes('..')) {
     return {
       valid: false,
@@ -783,8 +792,17 @@ function countYamlRuleIdsInFile(filePath: string): number {
     const st = fs.lstatSync(filePath);
     if (st.isSymbolicLink() || !st.isFile() || st.size > 4 * 1024 * 1024) return 0;
     const content = fs.readFileSync(filePath, 'utf8');
-    const matches = content.match(/^\s*-\s+id:\s+\S+/gm);
-    return matches ? matches.length : 0;
+    let count = 0;
+    for (const rawLine of content.split(/\r?\n/)) {
+      const trimmed = rawLine.trim();
+      if (trimmed.startsWith('-')) {
+        const afterDash = trimmed.slice(1).trimStart();
+        if (afterDash.startsWith('id:') && afterDash.slice(3).trim().length > 0) {
+          count += 1;
+        }
+      }
+    }
+    return count;
   } catch {
     return 0;
   }

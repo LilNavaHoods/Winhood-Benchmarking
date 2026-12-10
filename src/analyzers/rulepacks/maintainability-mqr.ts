@@ -33,6 +33,88 @@ function joinParts(...parts: string[]): string {
   return parts.join('');
 }
 
+const ALLOWED_MAGIC_NUMBERS = new Set([
+  '0',
+  '1',
+  '2',
+  '10',
+  '100',
+  '200',
+  '400',
+  '404',
+  '500',
+  '1000',
+  '1024',
+  '3600',
+  '10000',
+  '60000',
+  '100000',
+  '310000',
+  '600000',
+  '1000000',
+]);
+
+function hasNestedTernary(line: string): boolean {
+  let qCount = 0;
+  let cCount = 0;
+  let inQuote: string | null = null;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (inQuote) {
+      if (ch === '\\') {
+        i += 1;
+        continue;
+      }
+      if (ch === inQuote) inQuote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === '`') {
+      inQuote = ch;
+      continue;
+    }
+    if (ch === '?') {
+      const prev = line[i - 1] || '';
+      const next = line[i + 1] || '';
+      if (prev !== '?' && next !== '.' && next !== '?' && next !== ':' && next !== ')' && next !== ',') {
+        qCount += 1;
+      }
+    } else if (ch === ':' && qCount > 0) {
+      cCount += 1;
+    }
+  }
+  return qCount >= 2 && cCount >= 2;
+}
+
+function isRedundantIfElseBooleanReturn(line: string): boolean {
+  const ifIdx = line.search(/\bif\s*\(/);
+  if (ifIdx < 0) return false;
+  const openIdx = line.indexOf('(', ifIdx);
+  const closeIdx = line.indexOf(')', openIdx + 1);
+  if (closeIdx <= openIdx + 1) return false;
+  const tail = line
+    .slice(closeIdx + 1)
+    .replace(/[{};]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return tail === 'return true else return false';
+}
+
+function hasMagicNumberInIf(line: string): boolean {
+  const ifIdx = line.search(/\bif\s*\(/);
+  if (ifIdx < 0) return false;
+  const openIdx = line.indexOf('(', ifIdx);
+  const closeIdx = line.indexOf(')', openIdx + 1);
+  const cond = closeIdx > openIdx ? line.slice(openIdx + 1, closeIdx) : line.slice(openIdx + 1);
+  const cmpRegex = /[><=]+\s*(\d{4,})\b/g;
+  let match: RegExpExecArray | null;
+  while ((match = cmpRegex.exec(cond)) !== null) {
+    if (match[1] && !ALLOWED_MAGIC_NUMBERS.has(match[1])) {
+      return true;
+    }
+  }
+  return false;
+}
+
 interface MntRuleInput {
   id: string;
   title: string;
@@ -470,8 +552,7 @@ export const MAINTAINABILITY_MQR_SPECS: ExecutableRuleSpec[] = [
     sampleFilePath: 'src/ternary.ts',
     positiveExamples: ['const label = score > 8 ? "A" : score > 5 ? "B" : "C";'],
     negativeExamples: ['const label = score > 8 ? "A" : "B";'],
-    evaluate: (ctx) =>
-      scanLines(ctx, (t) => /\?[^?:\n]+\?[^:\n]+:[^:\n]+:/.test(t) || /\?[^:\n]+:[^?\n]+\?[^:\n]+:/.test(t)),
+    evaluate: (ctx) => scanLines(ctx, hasNestedTernary),
   }),
   mntRule({
     id: 'MNT-016',
@@ -505,8 +586,7 @@ export const MAINTAINABILITY_MQR_SPECS: ExecutableRuleSpec[] = [
     sampleFilePath: 'src/boolReturn.ts',
     positiveExamples: ['if (count > 0) { return true; } else { return false; }'],
     negativeExamples: ['return count > 0;'],
-    evaluate: (ctx) =>
-      scanLines(ctx, (t) => /\bif\s*\([^)]+\)\s*\{?\s*return\s+true\s*;?\s*\}?\s*else\s*\{?\s*return\s+false\s*;?\s*\}?/.test(t)),
+    evaluate: (ctx) => scanLines(ctx, isRedundantIfElseBooleanReturn),
   }),
   mntRule({
     id: 'MNT-018',
@@ -545,13 +625,14 @@ export const MAINTAINABILITY_MQR_SPECS: ExecutableRuleSpec[] = [
       for (let i = 0; i < ctx.lines.length; i++) {
         const t = (ctx.lines[i] || '').trim();
         if (/^switch\s*\(/.test(t)) seen.clear();
-        const m = t.match(/^case\s+([^:]+):$/);
-        if (m && m[1]) {
-          const label = m[1].trim();
-          if (seen.has(label)) {
-            return [{ lineNumber: i + 1, endLineNumber: i + 1, snippet: t }];
+        if ((t.startsWith('case ') || t.startsWith('case\t')) && t.endsWith(':')) {
+          const label = t.slice(4, -1).trim();
+          if (label && !label.includes(':')) {
+            if (seen.has(label)) {
+              return [{ lineNumber: i + 1, endLineNumber: i + 1, snippet: t }];
+            }
+            seen.add(label);
           }
-          seen.add(label);
         }
       }
       return [];
@@ -610,7 +691,7 @@ export const MAINTAINABILITY_MQR_SPECS: ExecutableRuleSpec[] = [
     evaluate: (ctx) =>
       scanLines(
         ctx,
-        (t) => /^\/\/\s*(?:const|let|var|return|export\s+function)\s+[A-Za-z_]\w*[^;]*;/.test(t),
+        (t) => t.includes(';') && /^\/\/\s*(?:const|let|var|return|export\s+function)\s+[A-Za-z_]\w*\b/.test(t),
         { includeComments: true }
       ),
   }),
@@ -768,14 +849,7 @@ export const MAINTAINABILITY_MQR_SPECS: ExecutableRuleSpec[] = [
     sampleFilePath: 'src/pricing.ts',
     positiveExamples: ['if (orderTotal > 86400 && retryCount > 47) { applyFee(); }'],
     negativeExamples: ['const MAX_WINDOW_SECONDS = 86400;\nif (orderTotal > MAX_WINDOW_SECONDS) { applyFee(); }'],
-    evaluate: (ctx) =>
-      scanLines(
-        ctx,
-        (t) =>
-          /\bif\s*\([^)]*[><=]+\s*(?!0\b|1\b|2\b|10\b|100\b|200\b|400\b|404\b|500\b|1000\b|1024\b|3600\b|10000\b|60000\b|100000\b|310000\b|600000\b|1000000\b)\d{4,}\b/.test(
-            t
-          )
-      ),
+    evaluate: (ctx) => scanLines(ctx, hasMagicNumberInIf),
   }),
   mntRule({
     id: 'MNT-031',
@@ -864,7 +938,7 @@ export const MAINTAINABILITY_MQR_SPECS: ExecutableRuleSpec[] = [
     sampleFilePath: 'src/nullAssert.ts',
     positiveExamples: ['const city = user!.profile!.address!.city;'],
     negativeExamples: ['const city = user?.profile?.address?.city ?? "Unknown";'],
-    evaluate: (ctx) => scanLines(ctx, (t) => /(?:[A-Za-z_]\w*!\.){2,}/.test(t)),
+    evaluate: (ctx) => scanLines(ctx, (t) => /[A-Za-z_]\w*!\.[A-Za-z_]\w*!\./.test(t)),
   }),
   mntRule({
     id: 'MNT-036',

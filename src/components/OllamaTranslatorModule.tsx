@@ -676,7 +676,7 @@ const OllamaHeaderBar: React.FC<{
             Contexto & Quality Gate
           </span>
           <div className="font-mono font-bold text-xs text-slate-800 dark:text-slate-200 truncate">
-            QG: {qualityGateStatus} · Base: {ollamaStatus?.baseUrl || 'http://ollama:11434'}
+            QG: {qualityGateStatus} · Base: {ollamaStatus?.baseUrl || 'ollama:11434 (local)'}
           </div>
         </div>
       </div>

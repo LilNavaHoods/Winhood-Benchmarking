@@ -12,19 +12,19 @@
   },
   "analyzedProject": {
     "name": "WinHood Benchmarking Precision Corpus + Production Manifests",
-    "scope": "12 vulnerability classes (29 curated cases) + 11 Docker security controls + self-hosted production runtime audit",
+    "scope": "29 evaluated cases (0 external OSS cases) + 11 Docker security controls + self-hosted production runtime audit",
     "filesAnalyzed": 29,
-    "ruleCatalogVersion": "4.4.1",
-    "ruleCatalogTotalRules": 36,
-    "ruleCatalogSha256": "bc6e218e73de281af04e58b937f7672981e7d7b3298679d01fb803455a9e063f"
+    "ruleCatalogVersion": "5.0.0-m3",
+    "ruleCatalogTotalRules": 258,
+    "ruleCatalogSha256": "488378cce511b8f468d8ca3c32f46ae31a5c856ee56c1b39ea0b83913d7e5a23"
   },
   "scanners": [
     {
       "id": "winhood-native-ast-taint",
       "name": "WinHood Native AST/Taint/Secrets/IaC",
-      "version": "4.4.1",
+      "version": "5.0.0-m3",
       "state": "EXECUTED",
-      "notes": "36 regras nativas auditadas (100% catálogo completo)."
+      "notes": "258 regras nativas auditadas (100% catálogo completo)."
     },
     {
       "id": "winhood-sca-correlator",
@@ -59,7 +59,7 @@
       "name": "Semgrep (External Worker)",
       "version": "1.109.0",
       "state": "NOT_EXECUTED",
-      "notes": "Disponível no container winhood-scanner-worker com regras offline."
+      "notes": "Disponível no container winhood-scanner-worker com 125+ regras offline."
     },
     {
       "id": "gitleaks",
@@ -78,7 +78,7 @@
     {
       "id": "syft-grype",
       "name": "Syft + Grype (External Worker)",
-      "version": "1.20.0 / 0.89.0",
+      "version": "1.20.0 / 0.122.1",
       "state": "NOT_EXECUTED",
       "notes": "Disponível no container winhood-scanner-worker."
     }
@@ -117,7 +117,7 @@
     "realExternalCasesCount": 0,
     "referenceAdaptedCasesCount": 12,
     "internalSyntheticCasesCount": 17,
-    "reportSha256": "f6fa802185218017b165ae2c5b487d3c6917df6e34e25534e73fb8d9ff2b5836"
+    "reportSha256": "d26ca90ec35a66d5cfbb5b71ac0f1181d2350ec29a795657ff86a4578b4a90ad"
   },
   "sonarCloudParitySummary": {
     "state": "NOT_EXECUTED",
@@ -126,7 +126,7 @@
     "matchedFindingsCount": 0,
     "notComparableFindingsCount": 0,
     "equivalenceClaimAllowed": false,
-    "reportSha256": "678f68fcc868b155310e5005b7b4c0024532016692aae50d09fed2d2598a6bd1"
+    "reportSha256": "09e89071f012a74f78863c2a26740960f27782d7c942b8ced3e8a7690e23a2b0"
   },
   "dockerProductionAuditSummary": {
     "staticSecurityState": "PASSED",
@@ -135,13 +135,13 @@
     "dockerDaemonState": "NOT_EXECUTED",
     "selfHostedRuntimeState": "PASSED",
     "failureRate": 0,
-    "reportSha256": "570666f829d6694eb1dd0ef80d7583615806a69be6212a64c3f6980acb5ca0db"
+    "reportSha256": "436893c60fabc9a243919ee1199e59db44b404a0936b0cd62206c6f10ecd70a9"
   },
   "evidenceHashes": {
-    "ruleCatalog": "bc6e218e73de281af04e58b937f7672981e7d7b3298679d01fb803455a9e063f",
-    "precisionBenchmarkReport": "f6fa802185218017b165ae2c5b487d3c6917df6e34e25534e73fb8d9ff2b5836",
-    "sonarParityReport": "678f68fcc868b155310e5005b7b4c0024532016692aae50d09fed2d2598a6bd1",
-    "dockerProductionAudit": "570666f829d6694eb1dd0ef80d7583615806a69be6212a64c3f6980acb5ca0db"
+    "ruleCatalog": "488378cce511b8f468d8ca3c32f46ae31a5c856ee56c1b39ea0b83913d7e5a23",
+    "precisionBenchmarkReport": "d26ca90ec35a66d5cfbb5b71ac0f1181d2350ec29a795657ff86a4578b4a90ad",
+    "sonarParityReport": "09e89071f012a74f78863c2a26740960f27782d7c942b8ced3e8a7690e23a2b0",
+    "dockerProductionAudit": "436893c60fabc9a243919ee1199e59db44b404a0936b0cd62206c6f10ecd70a9"
   },
   "knownLimitations": [
     "A precisão nativa medida sobre corpus de referência/sintético não substitui validação contra projetos open-source reais completos.",
@@ -182,7 +182,7 @@
     {
       "item": "Scanner externo Semgrep (External Worker)",
       "state": "NOT_EXECUTED",
-      "reason": "Disponível no container winhood-scanner-worker com regras offline."
+      "reason": "Disponível no container winhood-scanner-worker com 125+ regras offline."
     },
     {
       "item": "Scanner externo Gitleaks (External Worker)",
@@ -200,6 +200,6 @@
       "reason": "Disponível no container winhood-scanner-worker."
     }
   ],
-  "generatedAt": "2026-12-07T17:59:58.574Z",
-  "reportSha256": "6f75b2e2a6e9feb40dfbcf562d5713f2a93f3e1e55869e91c1a6247c604529d6"
+  "generatedAt": "2026-12-10T17:10:22.262Z",
+  "reportSha256": "ba4a53c71b0ba972ac7f189f0a85b92c3d032e15a86a3f883a6c3e629f5b41a1"
 }

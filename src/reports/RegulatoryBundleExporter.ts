@@ -475,9 +475,13 @@ export class RegulatoryBundleExporter {
         continue;
       }
       if (line.startsWith('#')) continue;
-      const match = line.match(/^([0-9a-f]{64})\s+(.+)$/i);
-      if (match?.[1] && match?.[2]) {
-        expectedFromLines.set(match[2].trim(), match[1].toLowerCase());
+      if (line.length > 65) {
+        const hashPart = line.slice(0, 64);
+        const sep = line[64];
+        const filePart = line.slice(65).trim();
+        if (/^[0-9a-f]{64}$/i.test(hashPart) && (sep === ' ' || sep === '\t') && filePart.length > 0) {
+          expectedFromLines.set(filePart, hashPart.toLowerCase());
+        }
       }
     }
 

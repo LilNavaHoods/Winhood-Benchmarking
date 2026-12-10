@@ -13,6 +13,59 @@ const PACK_ID = 'winhood-pack-auth-crypto-hotspots';
 const JS_TS: SupportedAstLanguage[] = ['TypeScript', 'JavaScript'];
 const MULTI_APP: SupportedAstLanguage[] = ['TypeScript', 'JavaScript', 'Python', 'Java', 'Go', 'C#', 'PHP'];
 
+function hasJwtNoneAlgorithm(line: string): boolean {
+  const callIdx = line.search(/jwt\.(?:verify|sign|decode)\s*\(/i);
+  if (callIdx < 0) return false;
+  const openIdx = line.indexOf('(', callIdx);
+  const closeIdx = line.indexOf(')', openIdx + 1);
+  const args = (closeIdx > openIdx ? line.slice(openIdx + 1, closeIdx) : line.slice(openIdx + 1)).toLowerCase();
+  const match = /\balgorithms?\s*[:=]\s*/.exec(args);
+  if (!match) return false;
+  const rest = args.slice(match.index + match[0].length);
+  if (rest.startsWith('[')) {
+    const endBracket = rest.indexOf(']');
+    const arrSlice = endBracket >= 0 ? rest.slice(0, endBracket) : rest;
+    return arrSlice.includes("'none'") || arrSlice.includes('"none"');
+  }
+  return rest.startsWith("'none'") || rest.startsWith('"none"');
+}
+
+function containsNestedQuantifier(pattern: string): boolean {
+  const stack: boolean[] = [];
+  for (let i = 0; i < pattern.length; i++) {
+    const ch = pattern[i];
+    if (ch === '\\') {
+      i += 1;
+      continue;
+    }
+    if (ch === '(') {
+      stack.push(false);
+    } else if ((ch === '+' || ch === '*') && stack.length > 0) {
+      stack[stack.length - 1] = true;
+    } else if (ch === ')' && stack.length > 0) {
+      const hadQuant = stack.pop() === true;
+      const next = pattern[i + 1] || '';
+      const repeated = next === '+' || next === '*' || (next === '{' && /^\{\d+,\s*\}/.test(pattern.slice(i + 1, i + 12)));
+      if (hadQuant && repeated) return true;
+      if (hadQuant && stack.length > 0) {
+        stack[stack.length - 1] = true;
+      }
+    }
+  }
+  return false;
+}
+
+function hasReDoSRegexPattern(line: string): boolean {
+  const regExpCall = /\bnew\s+RegExp\s*\(/.exec(line);
+  if (regExpCall) {
+    return containsNestedQuantifier(line.slice(regExpCall.index + regExpCall[0].length));
+  }
+  const firstSlash = line.indexOf('/');
+  const lastSlash = line.lastIndexOf('/');
+  if (firstSlash < 0 || lastSlash <= firstSlash) return false;
+  return containsNestedQuantifier(line.slice(firstSlash + 1, lastSlash));
+}
+
 interface CryptoRuleInput {
   id: string;
   title: string;
@@ -267,8 +320,7 @@ export const AUTH_CRYPTO_HOTSPOTS_SPECS: ExecutableRuleSpec[] = [
     sampleFilePath: 'src/jwtAuth.ts',
     positiveExamples: ['const claims = jwt.verify(token, secret, { algorithms: ["none", "HS256"] });'],
     negativeExamples: ['const claims = jwt.verify(token, secret, { algorithms: ["HS256"] });'],
-    evaluate: (ctx) =>
-      scanLines(ctx, (t) => /jwt\.(?:verify|sign|decode)\s*\([^)]*(?:algorithms?\s*[:=]\s*\[?[^\]]*['"]none['"])/i.test(t)),
+    evaluate: (ctx) => scanLines(ctx, hasJwtNoneAlgorithm),
   }),
   cryptoRule({
     id: 'CRY-010',
@@ -597,14 +649,7 @@ export const AUTH_CRYPTO_HOTSPOTS_SPECS: ExecutableRuleSpec[] = [
     sampleFilePath: 'src/validators.ts',
     positiveExamples: ['const emailCheck = /^([a-zA-Z0-9]+)+@example\\.com$/;'],
     negativeExamples: ['const emailCheck = /^[a-zA-Z0-9]+@example\\.com$/;'],
-    evaluate: (ctx) =>
-      scanLines(
-        ctx,
-        (t) =>
-          /(?:\/[^/\n]*\([^)\n]*[+*][^)\n]*\)(?:[+*]|\{\d+,\s*\})[^/\n]*\/|new\s+RegExp\s*\([^)]*\([^)]*[+*][^)]*\)(?:[+*]|\{\d+,\s*\}))/.test(
-            t
-          )
-      ),
+    evaluate: (ctx) => scanLines(ctx, hasReDoSRegexPattern),
   }),
   cryptoRule({
     id: 'CRY-025',

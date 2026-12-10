@@ -459,4 +459,7 @@ async function main() {
   );
 }
 
-main();
+main().catch((err) => {
+  console.error('[generate-validation-report] Fatal error:', err);
+  process.exitCode = 1;
+});

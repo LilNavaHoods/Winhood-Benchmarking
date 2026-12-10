@@ -11,6 +11,38 @@ import type { SeverityLevel } from '../../types/benchmark';
 
 const PACK_ID = 'winhood-pack-iac-cloud-ci';
 
+function hasHardcodedDockerEnvSecret(line: string): boolean {
+  const upper = line.toUpperCase();
+  const isEnvOrArg =
+    upper.startsWith('ENV ') || upper.startsWith('ENV\t') || upper.startsWith('ARG ') || upper.startsWith('ARG\t');
+  if (!isEnvOrArg) return false;
+  const rest = line.slice(3).trim();
+  const eqIdx = rest.indexOf('=');
+  const spIdx = rest.search(/[ \t]/);
+  let key: string;
+  let val: string;
+  if (eqIdx > 0 && (spIdx < 0 || eqIdx < spIdx)) {
+    key = rest.slice(0, eqIdx).trim();
+    val = rest.slice(eqIdx + 1).trim();
+  } else if (spIdx > 0) {
+    key = rest.slice(0, spIdx).trim();
+    val = rest.slice(spIdx + 1).trim();
+  } else {
+    return false;
+  }
+  if (!val || !/^[A-Za-z0-9_]+$/.test(key)) return false;
+  return /(?:SECRET|PASSWORD|PASSWD|API_KEY|ACCESS_KEY|PRIVATE_KEY|TOKEN)$/i.test(key);
+}
+
+function hasUnquotedAnsibleShellJinja(line: string): boolean {
+  if (!/(?:ansible\.builtin\.)?shell\s*:/i.test(line)) return false;
+  const openIdx = line.indexOf('{{');
+  if (openIdx < 0) return false;
+  const closeIdx = line.indexOf('}}', openIdx + 2);
+  if (closeIdx <= openIdx + 2) return false;
+  return !/\|\s*quote\b/.test(line);
+}
+
 interface IacRuleInput {
   id: string;
   title: string;
@@ -184,10 +216,7 @@ export const IAC_CLOUD_CI_SPECS: ExecutableRuleSpec[] = [
     evaluate: (ctx) =>
       scanLines(
         ctx,
-        (t) =>
-          /^(?:ENV|ARG)\s+[A-Z0-9_]*(?:SECRET|PASSWORD|PASSWD|API_KEY|ACCESS_KEY|PRIVATE_KEY|TOKEN)\s*[=\s]\s*\S+/i.test(
-            t
-          ) && !/replace-with-|placeholder|changeme|example/i.test(t),
+        (t) => hasHardcodedDockerEnvSecret(t) && !/replace-with-|placeholder|changeme|example/i.test(t),
         { redactSecrets: true }
       ),
   }),
@@ -530,12 +559,7 @@ export const IAC_CLOUD_CI_SPECS: ExecutableRuleSpec[] = [
     negativeExamples: ['- hosts: all\n  become: yes\n  tasks:\n    - name: Restart service\n      ansible.builtin.shell: systemctl restart {{ svc_name | quote }}'],
     evaluate: (ctx) => {
       if (!/\bbecome\s*:\s*(?:yes|true)\b/i.test(ctx.content)) return [];
-      return scanLines(
-        ctx,
-        (t) =>
-          /(?:ansible\.builtin\.)?shell\s*:\s*.*\{\{[^}]+\}\}/i.test(t) &&
-          !/\|\s*quote\b/.test(t)
-      );
+      return scanLines(ctx, hasUnquotedAnsibleShellJinja);
     },
   }),
   iacRule({

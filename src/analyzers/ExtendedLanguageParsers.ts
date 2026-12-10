@@ -52,6 +52,22 @@ function countCStyleCommentAndCodeLines(
   return { codeLines, commentLines };
 }
 
+function stripBracketSections(input: string): string {
+  let out = '';
+  let depth = 0;
+  for (let i = 0; i < input.length; i += 1) {
+    const ch = input[i];
+    if (ch === '[') {
+      depth += 1;
+    } else if (ch === ']' && depth > 0) {
+      depth -= 1;
+    } else if (depth === 0) {
+      out += ch;
+    }
+  }
+  return out;
+}
+
 function splitParamList(rawParams: string, mode: 'C_STYLE' | 'NAME_FIRST' | 'SIMPLE'): string[] {
   if (!rawParams.trim()) return [];
   const result: string[] = [];
@@ -63,8 +79,7 @@ function splitParamList(rawParams: string, mode: 'C_STYLE' | 'NAME_FIRST' | 'SIM
       const nameToken = withoutDefault.split(/[:\s]+/)[0]?.replace(/^\$/, '').trim();
       if (nameToken && /^[A-Za-z_]\w*$/.test(nameToken)) result.push(nameToken);
     } else if (mode === 'C_STYLE') {
-      const cleaned = withoutDefault
-        .replace(/\[[^\]]*\]/g, '')
+      const cleaned = stripBracketSections(withoutDefault)
         .replace(/[&*<>?]+/g, ' ')
         .trim();
       const tokens = cleaned.split(/\s+/).filter(Boolean);
@@ -112,6 +127,44 @@ function splitTopLevelArgs(rawArgs: string): string[] {
   return args;
 }
 
+function isCalleeIdentChar(ch: string): boolean {
+  const c = ch.charCodeAt(0);
+  return (
+    (c >= 65 && c <= 90) ||
+    (c >= 97 && c <= 122) ||
+    (c >= 48 && c <= 57) ||
+    ch === '_' ||
+    ch === '$'
+  );
+}
+
+function extractCalleeBeforeParen(line: string, openParenIdx: number): string {
+  let end = openParenIdx - 1;
+  while (end >= 0 && (line[end] === ' ' || line[end] === '\t')) {
+    end -= 1;
+  }
+  if (end < 0 || !isCalleeIdentChar(line[end]!)) return '';
+
+  let pos = end;
+  while (pos >= 0) {
+    while (pos >= 0 && isCalleeIdentChar(line[pos]!)) {
+      pos -= 1;
+    }
+    if (pos >= 0 && line[pos] === '.') {
+      pos -= 1;
+      continue;
+    }
+    if (pos >= 1 && ((line[pos - 1] === ':' && line[pos] === ':') || (line[pos - 1] === '-' && line[pos] === '>'))) {
+      pos -= 2;
+      continue;
+    }
+    break;
+  }
+  const candidate = line.slice(pos + 1, end + 1);
+  if (!/^[A-Za-z_$]/.test(candidate)) return '';
+  return candidate;
+}
+
 function extractCallSitesFromLine(
   line: string,
   lineNumber: number,
@@ -120,31 +173,31 @@ function extractCallSitesFromLine(
   excludedKeywords: Set<string>
 ): AstCallSite[] {
   const sites: AstCallSite[] = [];
-  const callRegex = /([A-Za-z_$][\w$]*(?:(?:\.|::|->)[A-Za-z_$][\w$]*)*)\s*\(/g;
-  let match: RegExpExecArray | null = callRegex.exec(line);
-  while (match) {
-    const callee = match[1] || '';
-    const calleeBase = callee.split(/[.:\->]+/).filter(Boolean).pop() || callee;
-    if (!excludedKeywords.has(calleeBase)) {
-      const openParenIdx = match.index + match[0].length - 1;
-      const rawArgs = extractBalancedArgs(line, openParenIdx);
-      const argsText = splitTopLevelArgs(rawArgs);
-      const argIdentifiers = argsText
-        .map((a) => a.replace(/^\$/, ''))
-        .filter((a) => /^[A-Za-z_][\w.]*$/.test(a));
-      sites.push({
-        callee,
-        calleeBase,
-        filePath,
-        lineNumber,
-        argsText,
-        argIdentifiers,
-        snippet: line.trim(),
-        enclosingFunction,
-        inTryBlock: false,
-      });
+  let openParenIdx = line.indexOf('(');
+  while (openParenIdx !== -1) {
+    const callee = extractCalleeBeforeParen(line, openParenIdx);
+    if (callee) {
+      const calleeBase = callee.split(/[.:\->]+/).filter(Boolean).pop() || callee;
+      if (!excludedKeywords.has(calleeBase)) {
+        const rawArgs = extractBalancedArgs(line, openParenIdx);
+        const argsText = splitTopLevelArgs(rawArgs);
+        const argIdentifiers = argsText
+          .map((a) => a.replace(/^\$/, ''))
+          .filter((a) => /^[A-Za-z_][\w.]*$/.test(a));
+        sites.push({
+          callee,
+          calleeBase,
+          filePath,
+          lineNumber,
+          argsText,
+          argIdentifiers,
+          snippet: line.trim(),
+          enclosingFunction,
+          inTryBlock: false,
+        });
+      }
     }
-    match = callRegex.exec(line);
+    openParenIdx = line.indexOf('(', openParenIdx + 1);
   }
   return sites;
 }
@@ -198,7 +251,9 @@ function detectCppFunctionHeader(trimmed: string): FnHeader | null {
   const closeParen = trimmed.indexOf(')', openParen + 1);
   if (openParen <= 0 || closeParen < openParen) return null;
 
-  const suffix = trimmed.slice(closeParen + 1).replace(/\{.*$/, '').trim();
+  const afterClose = trimmed.slice(closeParen + 1);
+  const openBraceIdx = afterClose.indexOf('{');
+  const suffix = (openBraceIdx >= 0 ? afterClose.slice(0, openBraceIdx) : afterClose).trim();
   if (suffix.length > 0) {
     const suffixTokens = suffix.split(/\s+/);
     if (suffixTokens.some((tok) => !CPP_TRAILING_QUALIFIERS.has(tok))) return null;
@@ -256,7 +311,7 @@ function extractCLikeImportSource(trimmed: string, language: ExtendedBraceLang):
   if (language === 'PHP') {
     return (
       trimmed.match(/^use\s+([A-Za-z0-9_\\]+)/)?.[1] ||
-      trimmed.match(/^(?:require|require_once|include|include_once)\s*\(?\s*['"]([^'"]+)['"]/)?.[1] ||
+      trimmed.match(/^(?:require|require_once|include|include_once)(?:[ \t]*\([ \t]*|[ \t]+)['"]([^'"]+)['"]/)?.[1] ||
       null
     );
   }
@@ -460,7 +515,7 @@ function processRubyCodeLine(
   filePath: string,
   state: BraceWalkState
 ): void {
-  const reqMatch = trimmed.match(/^require(?:_relative)?\s*\(?\s*['"]([^'"]+)['"]/);
+  const reqMatch = trimmed.match(/^require(?:_relative)?(?:[ \t]*\([ \t]*|[ \t]+)['"]([^'"]+)['"]/);
   if (reqMatch) {
     state.imports.push({
       sourcePath: reqMatch[1]!,
@@ -483,7 +538,7 @@ function processRubyCodeLine(
     return;
   }
 
-  if (/^(class|module|if|unless|while|until|for|case|begin)\b/.test(trimmed) || /\bdo\s*(\|[^|]*\|)?\s*$/.test(trimmed)) {
+  if (/^(class|module|if|unless|while|until|for|case|begin)\b/.test(trimmed) || /\bdo(?:[ \t]*\|[^|\n]*\|)?$/.test(trimmed)) {
     state.braceDepth += 1;
   }
 
@@ -562,10 +617,10 @@ function extractShellCommandSite(
   enclosingFunction: string
 ): AstCallSite | null {
   if (trimmed.includes('=')) return null;
-  const cmdMatch = trimmed.match(/^([A-Za-z_./][\w./-]*)(?:\s+(.*))?$/);
-  const cmd = cmdMatch?.[1];
-  if (!cmd || SHELL_CONTROL_WORDS.has(cmd)) return null;
-  const rawArgs = (cmdMatch?.[2] || '').trim();
+  const firstSpace = trimmed.search(/[ \t]/);
+  const cmd = firstSpace >= 0 ? trimmed.slice(0, firstSpace) : trimmed;
+  if (!cmd || !/^[A-Za-z_./][\w./-]*$/.test(cmd) || SHELL_CONTROL_WORDS.has(cmd)) return null;
+  const rawArgs = firstSpace >= 0 ? trimmed.slice(firstSpace + 1).trim() : '';
   return {
     callee: cmd,
     calleeBase: path.basename(cmd),
@@ -1014,6 +1069,28 @@ const PLUGIN_EXT_MAP: Record<string, SupportedAstLanguage> = {
   '.less': 'CSS',
 };
 
+function hasHelmTemplateBraces(content: string): boolean {
+  const openIdx = content.indexOf('{{');
+  return openIdx >= 0 && content.indexOf('}}', openIdx + 2) >= 0;
+}
+
+function hasAnsiblePlaybookKeys(content: string): boolean {
+  let hasHosts = false;
+  let hasTasks = false;
+  for (const rawLine of content.split(/\r?\n/)) {
+    const trimmed = rawLine.trim();
+    if (!hasHosts && trimmed.startsWith('-')) {
+      const afterDash = trimmed.slice(1).trimStart();
+      if (/^hosts[ \t]*:/.test(afterDash)) hasHosts = true;
+    }
+    if (!hasTasks && /^tasks[ \t]*:/.test(trimmed)) {
+      hasTasks = true;
+    }
+    if (hasHosts && hasTasks) return true;
+  }
+  return false;
+}
+
 function detectYamlOrJsonSubformat(
   lower: string,
   base: string,
@@ -1024,13 +1101,13 @@ function detectYamlOrJsonSubformat(
   if (ext === '.json') return 'JSON';
   if (base === '.gitlab-ci.yml' || base === '.gitlab-ci.yaml') return 'GitLabCI';
   if (lower.includes('.github/workflows/')) return 'GitHubActions';
-  if (base === 'chart.yaml' || base === 'chart.yml' || (lower.includes('/templates/') && /\{\{.*\}\}/.test(content))) {
+  if (base === 'chart.yaml' || base === 'chart.yml' || (lower.includes('/templates/') && hasHelmTemplateBraces(content))) {
     return 'Helm';
   }
   const isAnsiblePath =
     /(^|\/)playbook[^/]*\.ya?ml$/i.test(lower) ||
     /(^|\/)(tasks|handlers|roles\/[^/]+\/tasks)\/[^/]+\.ya?ml$/i.test(lower);
-  if (isAnsiblePath || (/^\s*-\s*hosts\s*:/m.test(content) && /^\s*tasks\s*:/m.test(content))) {
+  if (isAnsiblePath || hasAnsiblePlaybookKeys(content)) {
     return 'Ansible';
   }
   if (/^apiVersion:/m.test(content) && /^kind:/m.test(content)) return 'Kubernetes';

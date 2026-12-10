@@ -339,7 +339,7 @@ const AI_CONFIG_FILE_PATTERNS = [
 ];
 
 const AI_HEADER_OR_COMMIT_PATTERNS = [
-  /Co-Authored-By:\s*[^\n]*(?:GitHub Copilot|Claude|Cursor|Gemini|Codeium|ChatGPT|aider)/i,
+  /Co-Authored-By:[^\n]{0,200}(?:GitHub Copilot|Claude|Cursor|Gemini|Codeium|ChatGPT|aider)/i,
   /@generated\s+by\s+(?:ai|copilot|claude|cursor|chatgpt|llm)/i,
   /generated\s+with\s+(?:claude\s+code|github\s+copilot|cursor\s+ai)/i,
 ];

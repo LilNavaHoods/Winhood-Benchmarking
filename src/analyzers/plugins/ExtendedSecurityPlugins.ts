@@ -127,9 +127,12 @@ function evaluateGitLabLine(
   issues: AstIssueCandidate[]
 ): void {
   if (currentSection === 'image') {
-    const nameMatch = trimmed.match(/^name\s*:\s*(.+)$/);
-    if (nameMatch && isUnpinnedContainerImage(nameMatch[1]!)) {
-      issues.push(makeGitLabUnpinnedImageIssue(filePath, lineNumber, trimmed, currentTopKey));
+    const colonIdx = trimmed.indexOf(':');
+    if (colonIdx > 0 && trimmed.slice(0, colonIdx).trim() === 'name') {
+      const imageName = trimmed.slice(colonIdx + 1).trim();
+      if (imageName && isUnpinnedContainerImage(imageName)) {
+        issues.push(makeGitLabUnpinnedImageIssue(filePath, lineNumber, trimmed, currentTopKey));
+      }
     }
   }
 
@@ -287,7 +290,20 @@ function isAnsibleFile(filePath: string, content: string): boolean {
   if (!lower.endsWith('.yml') && !lower.endsWith('.yaml')) return false;
   if (/(^|\/)playbook[^/]*\.ya?ml$/i.test(lower)) return true;
   if (/(^|\/)(tasks|handlers|roles\/[^/]+\/tasks)\/[^/]+\.ya?ml$/i.test(lower)) return true;
-  return /^\s*-\s*hosts\s*:/m.test(content) && /^\s*tasks\s*:/m.test(content);
+  let hasHosts = false;
+  let hasTasks = false;
+  for (const rawLine of content.split(/\r?\n/)) {
+    const trimmed = rawLine.trim();
+    if (!hasHosts && trimmed.startsWith('-')) {
+      const afterDash = trimmed.slice(1).trimStart();
+      if (/^hosts[ \t]*:/.test(afterDash)) hasHosts = true;
+    }
+    if (!hasTasks && /^tasks[ \t]*:/.test(trimmed)) {
+      hasTasks = true;
+    }
+    if (hasHosts && hasTasks) return true;
+  }
+  return false;
 }
 
 function isCloudFormationFile(filePath: string, content: string): boolean {

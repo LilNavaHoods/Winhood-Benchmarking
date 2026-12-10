@@ -1,10 +1,10 @@
 # WinHood External Validation & Reproducibility Report (v4.4.0)
 
-- **Generated At:** 2026-12-07T17:59:58.574Z
+- **Generated At:** 2026-12-10T17:10:22.262Z
 - **Commit / Workspace SHA-256:** `f6870c2aaf7faeada5614edee52352b10f8d9c126c4f65c04cf95e2ff5729a75`
-- **Report SHA-256:** `6f75b2e2a6e9feb40dfbcf562d5713f2a93f3e1e55869e91c1a6247c604529d6`
+- **Report SHA-256:** `ba4a53c71b0ba972ac7f189f0a85b92c3d032e15a86a3f883a6c3e629f5b41a1`
 - **Environment:** linux 4.19.0-gvisor (x64) | Node v22.23.5 | 4 CPUs | 12288 MB RAM
-- **Project / Rule Catalog:** WinHood Benchmarking Precision Corpus + Production Manifests (29 files) | Catalog v4.4.1 (36 rules)
+- **Project / Rule Catalog:** WinHood Benchmarking Precision Corpus + Production Manifests (29 files) | Catalog v5.0.0-m3 (258 rules)
 
 ## 1. Precision Benchmark Summary
 
@@ -36,15 +36,15 @@
 
 | Scanner | Version | State | Notes |
 | --- | --- | --- | --- |
-| WinHood Native AST/Taint/Secrets/IaC | 4.4.1 | EXECUTED | 36 regras nativas auditadas (100% catálogo completo). |
+| WinHood Native AST/Taint/Secrets/IaC | 5.0.0-m3 | EXECUTED | 258 regras nativas auditadas (100% catálogo completo). |
 | WinHood Native SCA & SBOM Correlator | 4.4.0 | EXECUTED | Correlação offline determinística sobre package.json / lockfiles. |
 | ESLint (External Worker) | 10.15.0 | NOT_EXECUTED | Disponível no container winhood-scanner-worker (execução em container Docker não realizada neste host). |
 | Ruff (External Worker) | 0.9.6 | NOT_EXECUTED | Disponível no container winhood-scanner-worker. |
 | Bandit (External Worker) | 1.8.3 | NOT_EXECUTED | Disponível no container winhood-scanner-worker. |
-| Semgrep (External Worker) | 1.109.0 | NOT_EXECUTED | Disponível no container winhood-scanner-worker com regras offline. |
+| Semgrep (External Worker) | 1.109.0 | NOT_EXECUTED | Disponível no container winhood-scanner-worker com 125+ regras offline. |
 | Gitleaks (External Worker) | 8.24.0 | NOT_EXECUTED | Disponível no container winhood-scanner-worker. |
 | OSV-Scanner (External Worker) | 2.7.1 | NOT_EXECUTED | Disponível no container winhood-scanner-worker. |
-| Syft + Grype (External Worker) | 1.20.0 / 0.89.0 | NOT_EXECUTED | Disponível no container winhood-scanner-worker. |
+| Syft + Grype (External Worker) | 1.20.0 / 0.122.1 | NOT_EXECUTED | Disponível no container winhood-scanner-worker. |
 
 | Vulnerability DB | Version | State | Freshness / Limitations |
 | --- | --- | --- | --- |
@@ -60,7 +60,7 @@
 - **[NOT_EXECUTED] Scanner externo ESLint (External Worker):** Disponível no container winhood-scanner-worker (execução em container Docker não realizada neste host).
 - **[NOT_EXECUTED] Scanner externo Ruff (External Worker):** Disponível no container winhood-scanner-worker.
 - **[NOT_EXECUTED] Scanner externo Bandit (External Worker):** Disponível no container winhood-scanner-worker.
-- **[NOT_EXECUTED] Scanner externo Semgrep (External Worker):** Disponível no container winhood-scanner-worker com regras offline.
+- **[NOT_EXECUTED] Scanner externo Semgrep (External Worker):** Disponível no container winhood-scanner-worker com 125+ regras offline.
 - **[NOT_EXECUTED] Scanner externo Gitleaks (External Worker):** Disponível no container winhood-scanner-worker.
 - **[NOT_EXECUTED] Scanner externo OSV-Scanner (External Worker):** Disponível no container winhood-scanner-worker.
 - **[NOT_EXECUTED] Scanner externo Syft + Grype (External Worker):** Disponível no container winhood-scanner-worker.
@@ -73,8 +73,8 @@
 
 ## 7. SHA-256 Evidence Digests
 
-- `ruleCatalog`: `bc6e218e73de281af04e58b937f7672981e7d7b3298679d01fb803455a9e063f`
-- `precisionBenchmarkReport`: `f6fa802185218017b165ae2c5b487d3c6917df6e34e25534e73fb8d9ff2b5836`
-- `sonarParityReport`: `678f68fcc868b155310e5005b7b4c0024532016692aae50d09fed2d2598a6bd1`
-- `dockerProductionAudit`: `570666f829d6694eb1dd0ef80d7583615806a69be6212a64c3f6980acb5ca0db`
+- `ruleCatalog`: `488378cce511b8f468d8ca3c32f46ae31a5c856ee56c1b39ea0b83913d7e5a23`
+- `precisionBenchmarkReport`: `d26ca90ec35a66d5cfbb5b71ac0f1181d2350ec29a795657ff86a4578b4a90ad`
+- `sonarParityReport`: `09e89071f012a74f78863c2a26740960f27782d7c942b8ced3e8a7690e23a2b0`
+- `dockerProductionAudit`: `436893c60fabc9a243919ee1199e59db44b404a0936b0cd62206c6f10ecd70a9`
 
