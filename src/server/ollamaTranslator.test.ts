@@ -596,4 +596,300 @@ test('M9 Regression: POST /api/ollama/models/pull and POST /api/ollama/chat stre
   }
 });
 
+test('M10: POST /api/ollama/chatbot responds deterministically in 200 OK without calling upstream Ollama', async () => {
+  const sampleRun = {
+    id: 'run-m10-chat-01',
+    projectId: 'proj-m10',
+    projectName: 'WinHood M10 Project',
+    profileId: 'prof-01',
+    profileName: 'Strict MQR',
+    softwareIds: ['sw-api'],
+    startedAt: '2026-04-01T00:00:00.000Z',
+    completedAt: '2026-04-01T00:01:00.000Z',
+    status: 'COMPLETED',
+    evaluations: [],
+    scoreCards: [
+      {
+        softwareId: 'sw-api',
+        softwareName: 'WinHood API',
+        finalScore: 81.2,
+        qualityGate: { passed: false, status: 'FAILED', conditions: [] },
+      },
+    ],
+    findings: [
+      {
+        id: 'find-m10-crit',
+        softwareId: 'sw-api',
+        toolName: 'WinHood Native AST',
+        ruleId: 'winhood:INJ-001',
+        category: 'SAST',
+        severity: 'CRITICAL',
+        issueKind: 'ISSUE',
+        title: 'SQL Injection em busca de clientes',
+        description: 'Concatenação direta em consulta SQL.',
+        filePath: 'src/customers.ts',
+        lineNumber: 48,
+        cwe: 'CWE-89',
+        remediation: 'Use consultas parametrizadas.',
+      },
+    ],
+    evidenceChain: [],
+  } as unknown as BenchmarkRun;
+
+  let upstreamFetchCalled = false;
+  const app = express();
+  app.use(express.json());
+
+  const stubCtx = {
+    db: { projects: [], softwares: [], profiles: [], runs: [sampleRun], auditLogs: [] },
+    dbManager: { getForensicDissectionByRunId: () => ({ primary: null, bySoftware: {} }) },
+    storeFile: ':memory:',
+  } as unknown as WinHoodServerContext;
+
+  registerOllamaTranslatorRoutes(app, stubCtx, {
+    fetchFn: (async () => {
+      upstreamFetchCalled = true;
+      return new Response('{}', { status: 200 });
+    }) as typeof fetch,
+  });
+
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address();
+  const port = typeof address === 'object' && address ? address.port : 0;
+  const base = `http://127.0.0.1:${port}`;
+
+  try {
+    const res = await fetch(`${base}/api/ollama/chatbot`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        runId: 'run-m10-chat-01',
+        softwareId: 'sw-api',
+        message: 'O que corrigir primeiro neste benchmarking?',
+      }),
+    });
+
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as {
+      reply: string;
+      intent: string;
+      suggestedFollowUps: string[];
+      readOnlyEnforced: boolean;
+      runId: string | null;
+    };
+
+    assert.equal(upstreamFetchCalled, false, 'Instant chatbot must never invoke upstream Ollama fetch');
+    assert.equal(body.readOnlyEnforced, true);
+    assert.equal(body.intent, 'priorities');
+    assert.equal(body.runId, 'run-m10-chat-01');
+    assert.ok(body.reply.includes('src/customers.ts:48'));
+    assert.ok(Array.isArray(body.suggestedFollowUps) && body.suggestedFollowUps.length > 0);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test('M10: POST /api/ollama/jobs returns 202 immediately, enforces SSRF guard, and completes asynchronously via GET /api/ollama/jobs/:jobId', async () => {
+  const sampleRun = {
+    id: 'run-m10-job-01',
+    projectId: 'proj-m10',
+    projectName: 'WinHood Background Test',
+    profileId: 'prof-01',
+    profileName: 'Strict MQR',
+    softwareIds: ['sw-api'],
+    startedAt: '2026-04-01T00:00:00.000Z',
+    completedAt: '2026-04-01T00:01:00.000Z',
+    status: 'COMPLETED',
+    evaluations: [],
+    scoreCards: [],
+    findings: [],
+    evidenceChain: [],
+  } as unknown as BenchmarkRun;
+
+  let capturedUpstreamBody: Record<string, unknown> | null = null;
+  const app = express();
+  app.use(express.json());
+
+  const stubCtx = {
+    db: { projects: [], softwares: [], profiles: [], runs: [sampleRun], auditLogs: [] },
+    dbManager: { getForensicDissectionByRunId: () => ({ primary: null, bySoftware: {} }) },
+    storeFile: ':memory:',
+  } as unknown as WinHoodServerContext;
+
+  registerOllamaTranslatorRoutes(app, stubCtx, {
+    fetchFn: (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const urlStr = String(input);
+      if (urlStr.endsWith('/api/chat')) {
+        if (typeof init?.body === 'string') {
+          capturedUpstreamBody = JSON.parse(init.body) as Record<string, unknown>;
+        }
+        await new Promise((r) => setTimeout(r, 35));
+        return new Response(
+          JSON.stringify({
+            message: {
+              role: 'assistant',
+              content: 'Patch determinístico concluído em segundo plano pelo Ollama.',
+            },
+            done: true,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return new Response(JSON.stringify({ models: [] }), { status: 200 });
+    }) as typeof fetch,
+  });
+
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address();
+  const port = typeof address === 'object' && address ? address.port : 0;
+  const base = `http://127.0.0.1:${port}`;
+
+  try {
+    // 1. SSRF protection rejects non-allowlisted URL
+    const ssrfRes = await fetch(`${base}/api/ollama/jobs`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        baseUrl: 'http://169.254.169.254/latest/meta-data',
+        model: 'qwen2.5-coder:7b',
+        actionMode: 'codefix',
+        message: 'Gerar diff seguro',
+      }),
+    });
+    assert.equal(ssrfRes.status, 400);
+
+    // 2. Malformed & missing job IDs return 400 and 404
+    const badIdRes = await fetch(`${base}/api/ollama/jobs/not-a-valid-id!!`);
+    assert.equal(badIdRes.status, 400);
+    const missingIdRes = await fetch(`${base}/api/ollama/jobs/job-00000000-0000-0000-0000-000000000000`);
+    assert.equal(missingIdRes.status, 404);
+
+    // 3. Enqueue valid job -> 202 Accepted
+    const enqueueRes = await fetch(`${base}/api/ollama/jobs`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        runId: 'run-m10-job-01',
+        model: 'qwen2.5-coder:7b',
+        actionMode: 'codefix',
+        message: 'Gerar diff de remediação',
+      }),
+    });
+    assert.equal(enqueueRes.status, 202);
+    const enqueued = (await enqueueRes.json()) as {
+      jobId: string;
+      status: string;
+      readOnlyEnforced: boolean;
+    };
+    assert.ok(enqueued.jobId.startsWith('job-'));
+    assert.equal(enqueued.status, 'running');
+    assert.equal(enqueued.readOnlyEnforced, true);
+
+    // 4. Poll until completed
+    let polled: {
+      status: string;
+      content: string | null;
+      error: string | null;
+      readOnlyEnforced: boolean;
+    } | null = null;
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      await new Promise((r) => setTimeout(r, 25));
+      const pollRes = await fetch(`${base}/api/ollama/jobs/${encodeURIComponent(enqueued.jobId)}`);
+      assert.equal(pollRes.status, 200);
+      polled = (await pollRes.json()) as {
+        status: string;
+        content: string | null;
+        error: string | null;
+        readOnlyEnforced: boolean;
+      };
+      if (polled.status !== 'running') break;
+    }
+
+    assert.ok(polled);
+    assert.equal(polled.status, 'completed');
+    assert.equal(polled.error, null);
+    assert.equal(polled.readOnlyEnforced, true);
+    assert.ok(polled.content?.includes('Patch determinístico concluído em segundo plano'));
+
+    // 5. Verify performance optimization flags sent upstream
+    assert.ok(capturedUpstreamBody);
+    assert.equal((capturedUpstreamBody as Record<string, unknown>).stream, false);
+    assert.equal((capturedUpstreamBody as Record<string, unknown>).keep_alive, '30m');
+    const opts = (capturedUpstreamBody as { options?: Record<string, number> }).options;
+    assert.ok(opts && opts.num_ctx === 4096 && opts.num_predict > 0 && opts.temperature === 0.2);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test('M10: buildForensicTranslatorPromptPayload stays lean in free_chat (max 3 findings, truncated snippets, no empty optional sections)', () => {
+  const longSnippetLines = Array.from(
+    { length: 28 },
+    (_, idx) => `const line${idx + 1} = "payload_segment_${idx + 1}_abcdefghijklmnopqrstuvwxyz_0123456789";`
+  ).join('\n');
+
+  const findings = Array.from({ length: 8 }, (_, idx) => ({
+    id: `find-bulk-${idx + 1}`,
+    softwareId: 'sw-a',
+    toolName: 'WinHood Native AST',
+    ruleId: `winhood:RULE-00${idx + 1}`,
+    category: 'SAST',
+    severity: idx < 2 ? 'CRITICAL' : 'HIGH',
+    issueKind: 'ISSUE',
+    title: `Achado forense numerado #${idx + 1}`,
+    description: `Descrição detalhada do achado #${idx + 1}.`,
+    filePath: `src/module${idx + 1}.ts`,
+    lineNumber: 10 + idx,
+    cwe: 'CWE-89',
+    codeSnippet: longSnippetLines,
+    remediation: 'Aplicar validação estrita.',
+  }));
+
+  const sampleRun = {
+    id: 'run-m10-lean-01',
+    projectId: 'proj-lean',
+    projectName: 'Lean Prompt Audit',
+    profileId: 'prof-01',
+    profileName: 'Strict MQR',
+    softwareIds: ['sw-a'],
+    startedAt: '2026-04-01T00:00:00.000Z',
+    completedAt: '2026-04-01T00:01:00.000Z',
+    status: 'COMPLETED',
+    evaluations: [],
+    scoreCards: [],
+    findings,
+    evidenceChain: [],
+  } as unknown as BenchmarkRun;
+
+  const payload = buildForensicTranslatorPromptPayload({
+    actionMode: 'free_chat',
+    targetAgent: 'Google AI Studio',
+    userMessage: 'Explique os principais riscos deste projeto.',
+    run: sampleRun,
+    dissection: null,
+    hotspotsCount: 0,
+  });
+
+  // At most 3 findings serialized into free_chat prompt
+  const findingMatches = payload.userPrompt.match(/winhood:RULE-00\d/g) ?? [];
+  assert.ok(findingMatches.length >= 1 && findingMatches.length <= 3, `Expected <= 3 findings, got ${findingMatches.length}`);
+
+  // Oversized code snippets must be truncated (<= 15 lines, <= 600 chars) and confined in UNTRUSTED_CODE_SNIPPET
+  const snippetBlocks = [...payload.userPrompt.matchAll(/<UNTRUSTED_CODE_SNIPPET[^>]*>\n([\s\S]*?)\n<\/UNTRUSTED_CODE_SNIPPET>/g)];
+  assert.ok(snippetBlocks.length >= 1 && snippetBlocks.length <= 3, 'Must include confined untrusted snippet blocks');
+  for (const match of snippetBlocks) {
+    const inner = match[1] || '';
+    assert.ok(inner.length <= 600, `Snippet must be truncated to <= 600 chars (got ${inner.length})`);
+    assert.ok(inner.split('\n').length <= 15, 'Snippet must be truncated to <= 15 lines');
+  }
+  assert.equal(payload.userPrompt.includes('const line28 ='), false, 'Lines beyond 15 must be truncated');
+
+  // Empty optional sections must not inflate the prompt when dissection is null
+  assert.equal(payload.userPrompt.includes('FLUXOS TAINT'), false);
+  assert.equal(payload.userPrompt.includes('DESTINOS EXTERNOS'), false);
+});
+
+
 

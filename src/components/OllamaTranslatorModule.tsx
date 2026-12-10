@@ -42,6 +42,37 @@ type TargetAgentPlatform =
 
 type VisualizerTab = 'taint_svg' | 'risk_charts' | 'agent_script';
 
+type ChatConversationMode = 'chatbot_fast' | 'ollama_direct';
+
+interface BackgroundJobTracker {
+  jobId: string;
+  status: 'queued' | 'running' | 'completed' | 'error';
+  model: string;
+  actionMode: OllamaActionMode;
+  promptSummary: string;
+}
+
+interface ChatbotApiResponse {
+  reply: string;
+  intent: string;
+  suggestedFollowUps: string[];
+  shouldOfferDeepOllama: boolean;
+  recommendedActionMode: OllamaActionMode;
+  deepOllamaPrompt: string;
+  nonNormativeBadge: string;
+  readOnlyEnforced: true;
+}
+
+interface OllamaJobPollResponse {
+  id: string;
+  status: 'queued' | 'running' | 'completed' | 'error';
+  model: string;
+  actionMode: OllamaActionMode;
+  content: string | null;
+  error: string | null;
+  nonNormativeBadge?: string;
+}
+
 interface OllamaModelTag {
   name: string;
   sizeBytes?: number;
@@ -117,6 +148,10 @@ interface ChatMessageItem {
   modelName?: string;
   nonNormativeBadge?: string;
   isStreaming?: boolean;
+  sourceKind?: 'chatbot' | 'ollama_stream' | 'ollama_background';
+  suggestedFollowUps?: string[];
+  deepOllamaPrompt?: string;
+  recommendedActionMode?: OllamaActionMode;
 }
 
 interface ForensicDissectionApiResponse {
@@ -1215,154 +1250,335 @@ async function consumeOllamaPullSseStream(
   return { success: errorMsg === null, error: errorMsg };
 }
 
+function getMessageSenderLabel(msg: ChatMessageItem, fallbackModel: string): string {
+  if (msg.role === 'user') return `Analista · [${msg.actionMode}]`;
+  if (msg.sourceKind === 'chatbot') return 'Chatbot Forense Instantâneo';
+  if (msg.sourceKind === 'ollama_background') {
+    return `Ollama Background · ${msg.modelName || fallbackModel}`;
+  }
+  return `Ollama (${msg.modelName || fallbackModel})`;
+}
+
+const OllamaChatMessageCard: React.FC<{
+  msg: ChatMessageItem;
+  selectedModel: string;
+  isLatestAssistant: boolean;
+  onSendFollowUp: (question: string) => void;
+  onTriggerDeepOllama: (prompt: string, mode: OllamaActionMode) => void;
+}> = ({
+  msg,
+  selectedModel,
+  isLatestAssistant,
+  onSendFollowUp,
+  onTriggerDeepOllama,
+}) => {
+  const isChatbotMsg = msg.role === 'assistant' && msg.sourceKind === 'chatbot';
+  const isBackgroundMsg = msg.role === 'assistant' && msg.sourceKind === 'ollama_background';
+  const followUps = isLatestAssistant && msg.suggestedFollowUps ? msg.suggestedFollowUps : [];
+
+  return (
+    <div className="space-y-2">
+      <div
+        className={`rounded-xl border p-3.5 text-xs space-y-2 ${
+          msg.role === 'user'
+            ? 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#090d13] ml-6'
+            : isBackgroundMsg
+              ? 'border-indigo-400/40 bg-indigo-500/5 mr-2'
+              : 'border-[#31d6c4]/30 bg-[#31d6c4]/5 mr-2'
+        }`}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="font-mono font-bold text-[11px] text-slate-700 dark:text-slate-200">
+            {getMessageSenderLabel(msg, selectedModel)}
+          </span>
+
+          {msg.role === 'assistant' && (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30">
+              <ShieldAlert className="w-3 h-3" />
+              {msg.nonNormativeBadge || NON_NORMATIVE_BADGE_TEXT}
+            </span>
+          )}
+        </div>
+
+        <div className="whitespace-pre-wrap font-mono text-[11px] leading-relaxed text-slate-800 dark:text-slate-200">
+          {msg.content || (msg.isStreaming ? 'Gerando tradução forense local...' : '')}
+        </div>
+
+        {isChatbotMsg && (
+          <div className="pt-1 flex flex-wrap items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                onTriggerDeepOllama(
+                  msg.deepOllamaPrompt || msg.content,
+                  msg.recommendedActionMode || msg.actionMode
+                );
+              }}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-mono font-semibold border border-[#31d6c4]/50 bg-[#31d6c4]/10 text-[#0e9f8e] dark:text-[#31d6c4] hover:bg-[#31d6c4]/20 cursor-pointer"
+            >
+              <Sparkles className="w-3 h-3" />
+              <span>Aprofundar com Ollama (2º plano)</span>
+            </button>
+          </div>
+        )}
+      </div>
+
+      {followUps.length > 0 && (
+        <div className="flex flex-wrap gap-1.5 pl-1" aria-label="Sugestões de próximas perguntas">
+          {followUps.map((chip) => (
+            <button
+              key={chip}
+              type="button"
+              onClick={() => {
+                onSendFollowUp(chip);
+              }}
+              className="px-2.5 py-1 rounded-full text-[11px] font-medium border border-slate-300 dark:border-slate-700 bg-slate-100/80 dark:bg-slate-800/70 text-slate-700 dark:text-slate-200 hover:border-[#31d6c4] hover:text-[#0e9f8e] dark:hover:text-[#31d6c4] transition-colors cursor-pointer"
+            >
+              {chip}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+};
+
 const OllamaChatColumn: React.FC<{
   softwareFindings: NormalizedFinding[];
   selectedFindingId: string;
+  conversationMode: ChatConversationMode;
   isStreaming: boolean;
+  runningBackgroundJobs: BackgroundJobTracker[];
   messages: ChatMessageItem[];
   selectedModel: string;
   promptInput: string;
   activeActionMode: OllamaActionMode;
+  onChangeConversationMode: (mode: ChatConversationMode) => void;
   onSelectFinding: (id: string) => void;
   onPromptInputChange: (val: string) => void;
   onSendPrompt: (text: string, mode: OllamaActionMode) => void;
+  onTriggerDeepOllama: (text: string, mode: OllamaActionMode) => void;
 }> = ({
   softwareFindings,
   selectedFindingId,
+  conversationMode,
   isStreaming,
+  runningBackgroundJobs,
   messages,
   selectedModel,
   promptInput,
   activeActionMode,
+  onChangeConversationMode,
   onSelectFinding,
   onPromptInputChange,
   onSendPrompt,
-}) => (
-  <section
-    aria-label="Chat Forense Local com Atalhos"
-    className="lg:col-span-7 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0d121a] flex flex-col h-[640px] overflow-hidden"
-  >
-    <div className="p-3 border-b border-slate-200 dark:border-slate-800 space-y-2 shrink-0">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-xs font-bold text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
-          <Terminal className="w-3.5 h-3.5 text-[#31d6c4]" />
-          <span>6 Usos Práticos + Auditoria de Endereços Livres</span>
-        </span>
-        <div className="flex items-center gap-1.5">
-          <label
-            htmlFor="ollama-finding-focus"
-            className="text-[11px] font-mono text-slate-500 dark:text-slate-400"
-          >
-            Foco:
-          </label>
-          <select
-            id="ollama-finding-focus"
-            value={selectedFindingId}
-            onChange={(e) => onSelectFinding(e.target.value)}
-            className="max-w-[230px] rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#090d13] px-2 py-1 text-[11px] font-mono"
-          >
-            <option value="">Todos os achados ({softwareFindings.length})</option>
-            {softwareFindings.slice(0, 40).map((f) => (
-              <option key={f.id} value={f.id}>
-                [{f.severity}] {f.ruleId || f.originalRuleId || f.category} · {f.filePath}:{f.lineNumber || 1}
-              </option>
-            ))}
-          </select>
-        </div>
-      </div>
+  onTriggerDeepOllama,
+}) => {
+  const inputBlocked = conversationMode === 'ollama_direct' && isStreaming;
+  const lastAssistantId = useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      if (messages[i]?.role === 'assistant') return messages[i]!.id;
+    }
+    return null;
+  }, [messages]);
 
-      <div className="flex flex-wrap gap-1.5">
-        {ACTION_SHORTCUTS.map((sc) => (
-          <button
-            key={sc.mode}
-            type="button"
-            disabled={isStreaming}
-            onClick={() => onSendPrompt(sc.defaultPrompt, sc.mode)}
-            className={`px-2.5 py-1 rounded-lg text-[11px] font-mono font-bold border transition-colors cursor-pointer ${sc.accentTone}`}
-          >
-            {sc.label}
-          </button>
-        ))}
-      </div>
-    </div>
+  return (
+    <section
+      aria-label="Chat Forense Local com Atalhos"
+      className="lg:col-span-7 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0d121a] flex flex-col h-[640px] overflow-hidden"
+    >
+      <div className="p-3 border-b border-slate-200 dark:border-slate-800 space-y-2 shrink-0">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-xs font-bold text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
+            <Terminal className="w-3.5 h-3.5 text-[#31d6c4]" />
+            <span>Chatbot Forense + Ollama Local</span>
+          </span>
 
-    <div className="flex-1 min-h-0 overflow-y-auto df-hover-scroll p-4 space-y-3">
-      {messages.length === 0 ? (
-        <div className="h-full flex flex-col items-center justify-center text-center p-6 space-y-2 text-xs text-slate-500 dark:text-slate-400">
-          <Sparkles className="w-8 h-8 text-[#31d6c4]" />
-          <div className="font-bold text-slate-800 dark:text-slate-200">
-            Tradutor Forense Local Pronto (Somente Leitura)
+          <div className="flex flex-wrap items-center gap-1.5">
+            <div
+              role="group"
+              aria-label="Modo de conversa do assistente"
+              className="inline-flex rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-[#090d13] p-0.5"
+            >
+              <button
+                type="button"
+                onClick={() => onChangeConversationMode('chatbot_fast')}
+                className={`px-2 py-1 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
+                  conversationMode === 'chatbot_fast'
+                    ? 'bg-[#31d6c4] text-slate-950'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                Chatbot + Ollama (Rápido)
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangeConversationMode('ollama_direct')}
+                className={`px-2 py-1 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
+                  conversationMode === 'ollama_direct'
+                    ? 'bg-[#31d6c4] text-slate-950'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                Ollama Direto (Streaming)
+              </button>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <label
+                htmlFor="ollama-finding-focus"
+                className="text-[11px] font-mono text-slate-500 dark:text-slate-400"
+              >
+                Foco:
+              </label>
+              <select
+                id="ollama-finding-focus"
+                value={selectedFindingId}
+                onChange={(e) => onSelectFinding(e.target.value)}
+                className="max-w-[200px] rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#090d13] px-2 py-1 text-[11px] font-mono"
+              >
+                <option value="">Todos os achados ({softwareFindings.length})</option>
+                {softwareFindings.slice(0, 40).map((f) => (
+                  <option key={f.id} value={f.id}>
+                    [{f.severity}] {f.ruleId || f.originalRuleId || f.category} · {f.filePath}:{f.lineNumber || 1}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
-          <p className="max-w-md">
-            Clique em qualquer um dos atalhos acima (1 a 7) ou digite uma pergunta abaixo. Todo código do repositório analisado é isolado em blocos{' '}
-            <code className="font-mono">&lt;UNTRUSTED_CODE_SNIPPET&gt;</code> contra prompt injection.
-          </p>
         </div>
-      ) : (
-        messages.map((msg) => (
+
+        <div className="flex flex-wrap gap-1.5">
+          {ACTION_SHORTCUTS.map((sc) => (
+            <button
+              key={sc.mode}
+              type="button"
+              disabled={inputBlocked}
+              onClick={() => {
+                onSendPrompt(sc.defaultPrompt, sc.mode);
+              }}
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-mono font-bold border transition-colors cursor-pointer disabled:opacity-50 ${sc.accentTone}`}
+            >
+              {sc.label}
+            </button>
+          ))}
+        </div>
+
+        {runningBackgroundJobs.length > 0 && (
           <div
-            key={msg.id}
-            className={`rounded-xl border p-3.5 text-xs space-y-2 ${
-              msg.role === 'user'
-                ? 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#090d13] ml-6'
-                : 'border-[#31d6c4]/30 bg-[#31d6c4]/5 mr-2'
-            }`}
+            role="status"
+            aria-live="polite"
+            className="rounded-lg border border-indigo-400/40 bg-indigo-500/10 px-3 py-1.5 text-[11px] text-indigo-800 dark:text-indigo-200 flex flex-wrap items-center justify-between gap-2"
           >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="font-mono font-bold text-[11px] text-slate-700 dark:text-slate-200">
-                {msg.role === 'user'
-                  ? `Analista · [${msg.actionMode}]`
-                  : `Ollama (${msg.modelName || selectedModel})`}
+            <span className="flex items-center gap-1.5 font-medium">
+              <RefreshCw className="w-3.5 h-3.5 animate-spin text-[#31d6c4]" />
+              <span>
+                Ollama processando em 2º plano (CodeFix / Análise Profunda)... Você pode continuar conversando normalmente.
               </span>
+            </span>
+            <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-indigo-500/20">
+              {runningBackgroundJobs.length} job(s) · {runningBackgroundJobs[0]?.model}
+            </span>
+          </div>
+        )}
+      </div>
 
-              {msg.role === 'assistant' && (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30">
-                  <ShieldAlert className="w-3 h-3" />
-                  {msg.nonNormativeBadge || NON_NORMATIVE_BADGE_TEXT}
-                </span>
-              )}
+      <div className="flex-1 min-h-0 overflow-y-auto df-hover-scroll p-4 space-y-3">
+        {messages.length === 0 ? (
+          <div className="h-full flex flex-col items-center justify-center text-center p-6 space-y-3 text-xs text-slate-500 dark:text-slate-400">
+            <Sparkles className="w-8 h-8 text-[#31d6c4]" />
+            <div className="font-bold text-slate-800 dark:text-slate-200">
+              Chatbot Forense Instantâneo + Ollama em 2º Plano (Somente Leitura)
             </div>
-
-            <div className="whitespace-pre-wrap font-mono text-[11px] leading-relaxed text-slate-800 dark:text-slate-200">
-              {msg.content || (msg.isStreaming ? 'Gerando tradução forense local...' : '')}
+            <p className="max-w-md">
+              Converse livremente sobre o resultado do benchmarking com resposta imediata (&lt; 20ms) ou acione o Ollama em segundo plano para diffs, testes TP/TN e scripts. Todo código permanece isolado em{' '}
+              <code className="font-mono">&lt;UNTRUSTED_CODE_SNIPPET&gt;</code>.
+            </p>
+            <div className="flex flex-wrap justify-center gap-1.5 pt-1">
+              {[
+                'Resumo geral do Quality Gate',
+                'O que devo corrigir primeiro?',
+                'Tem algum endereço livre ou risco de takeover?',
+              ].map((starter) => (
+                <button
+                  key={starter}
+                  type="button"
+                  onClick={() => {
+                    onSendPrompt(starter, 'free_chat');
+                  }}
+                  className="px-2.5 py-1 rounded-full text-[11px] font-medium border border-[#31d6c4]/40 bg-[#31d6c4]/10 text-[#0e9f8e] dark:text-[#31d6c4] hover:bg-[#31d6c4]/20 cursor-pointer"
+                >
+                  {starter}
+                </button>
+              ))}
             </div>
           </div>
-        ))
-      )}
-    </div>
-
-    <div className="p-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-[#090d13] shrink-0 space-y-2">
-      <label htmlFor="ollama-chat-textarea" className="sr-only">
-        Pergunta para o Assistente Ollama
-      </label>
-      <div className="flex items-end gap-2">
-        <textarea
-          id="ollama-chat-textarea"
-          rows={2}
-          value={promptInput}
-          onChange={(e) => onPromptInputChange(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey) {
-              e.preventDefault();
-              onSendPrompt(promptInput, activeActionMode);
-            }
-          }}
-          placeholder="Pergunte sobre um fluxo Taint, peça um patch diff ou teste TP/TN (Enter envia, Shift+Enter quebra linha)..."
-          className="flex-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0d121a] px-3 py-2 text-xs font-mono focus:outline-none focus:border-[#31d6c4]"
-        />
-        <button
-          type="button"
-          disabled={isStreaming || !promptInput.trim()}
-          onClick={() => onSendPrompt(promptInput, 'free_chat')}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-lg text-xs font-bold bg-[#31d6c4] text-slate-950 hover:bg-[#28bfb0] disabled:opacity-50 cursor-pointer shrink-0"
-        >
-          <Send className="w-3.5 h-3.5" />
-          <span>Enviar</span>
-        </button>
+        ) : (
+          messages.map((msg) => (
+            <OllamaChatMessageCard
+              key={msg.id}
+              msg={msg}
+              selectedModel={selectedModel}
+              isLatestAssistant={msg.id === lastAssistantId}
+              onSendFollowUp={(q) => onSendPrompt(q, 'free_chat')}
+              onTriggerDeepOllama={onTriggerDeepOllama}
+            />
+          ))
+        )}
       </div>
-    </div>
-  </section>
-);
+
+      <div className="p-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-[#090d13] shrink-0 space-y-2">
+        <label htmlFor="ollama-chat-textarea" className="sr-only">
+          Pergunta para o Assistente Ollama
+        </label>
+        <div className="flex items-end gap-2">
+          <textarea
+            id="ollama-chat-textarea"
+            rows={2}
+            value={promptInput}
+            onChange={(e) => onPromptInputChange(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                onSendPrompt(promptInput, activeActionMode);
+              }
+            }}
+            placeholder={
+              conversationMode === 'chatbot_fast'
+                ? 'Pergunte sobre notas, prioridades, Taint, SCA ou peça CodeFix em 2º plano (Enter envia)...'
+                : 'Envie diretamente para o Ollama em streaming SSE (Enter envia, Shift+Enter quebra linha)...'
+            }
+            className="flex-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0d121a] px-3 py-2 text-xs font-mono focus:outline-none focus:border-[#31d6c4]"
+          />
+          <button
+            type="button"
+            disabled={inputBlocked || !promptInput.trim()}
+            onClick={() => {
+              onSendPrompt(promptInput, 'free_chat');
+            }}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-lg text-xs font-bold bg-[#31d6c4] text-slate-950 hover:bg-[#28bfb0] disabled:opacity-50 cursor-pointer shrink-0"
+          >
+            <Send className="w-3.5 h-3.5" />
+            <span>Enviar</span>
+          </button>
+        </div>
+      </div>
+    </section>
+  );
+};
+
+function resolveModelDownloadPanelState(
+  ollamaStatus: OllamaStatusPayload | null,
+  installedCount: number,
+  showModelManager: boolean
+): { visible: boolean; mode: 'onboarding' | 'manager'; closable: boolean } {
+  const needsInitialModel = Boolean(ollamaStatus?.reachable && installedCount === 0);
+  return {
+    visible: needsInitialModel || showModelManager,
+    mode: needsInitialModel ? 'onboarding' : 'manager',
+    closable: !needsInitialModel,
+  };
+}
 
 export const OllamaTranslatorModule: React.FC<OllamaTranslatorModuleProps> = ({
   latestRun,
@@ -1394,6 +1610,8 @@ export const OllamaTranslatorModule: React.FC<OllamaTranslatorModuleProps> = ({
   const [targetAgent, setTargetAgent] = useState<TargetAgentPlatform>('Google AI Studio');
   const [customAgentScript, setCustomAgentScript] = useState<string | null>(null);
 
+  const [conversationMode, setConversationMode] = useState<ChatConversationMode>('chatbot_fast');
+  const [backgroundJobs, setBackgroundJobs] = useState<BackgroundJobTracker[]>([]);
   const [messages, setMessages] = useState<ChatMessageItem[]>([]);
   const [promptInput, setPromptInput] = useState<string>('');
   const [activeActionMode, setActiveActionMode] = useState<OllamaActionMode>('free_chat');
@@ -1595,6 +1813,193 @@ export const OllamaTranslatorModule: React.FC<OllamaTranslatorModuleProps> = ({
     []
   );
 
+  const enqueueBackgroundOllamaJob = useCallback(
+    async (promptText: string, mode: OllamaActionMode) => {
+      const trimmed = promptText.trim();
+      if (!trimmed) return;
+      try {
+        const res = await fetch('/api/ollama/jobs', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            runId: selectedRun?.id,
+            softwareId: selectedSoftwareId,
+            findingId: selectedFindingId || undefined,
+            model: selectedModel,
+            actionMode: mode,
+            targetAgent,
+            message: trimmed,
+            prompt: trimmed,
+          }),
+        });
+        if (!res.ok) {
+          const errJson = (await res.json().catch(() => ({}))) as { reason?: string; error?: string };
+          onNotify(
+            `Não foi possível enfileirar análise em 2º plano: ${errJson.reason || errJson.error || `HTTP ${res.status}`}`,
+            'error'
+          );
+          return;
+        }
+        const created = (await res.json()) as {
+          jobId: string;
+          status: 'queued' | 'running';
+          model: string;
+          actionMode: OllamaActionMode;
+        };
+        setBackgroundJobs((prev) => [
+          ...prev,
+          {
+            jobId: created.jobId,
+            status: created.status,
+            model: created.model,
+            actionMode: created.actionMode,
+            promptSummary: trimmed.slice(0, 100),
+          },
+        ]);
+        onNotify(
+          `Ollama iniciado em 2º plano (${created.model} · ${mode}). Continue conversando normalmente.`,
+          'success'
+        );
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Falha de rede';
+        onNotify(`Falha ao iniciar job em 2º plano: ${msg}`, 'error');
+      }
+    },
+    [selectedRun?.id, selectedSoftwareId, selectedFindingId, selectedModel, targetAgent, onNotify]
+  );
+
+  const runningBackgroundJobs = useMemo(
+    () => backgroundJobs.filter((j) => j.status === 'running' || j.status === 'queued'),
+    [backgroundJobs]
+  );
+
+  useEffect(() => {
+    setBackgroundJobs([]);
+  }, [selectedRun?.id]);
+
+  useEffect(() => {
+    if (runningBackgroundJobs.length === 0) return;
+    let cancelled = false;
+
+    const pollActiveJobs = async () => {
+      for (const job of runningBackgroundJobs) {
+        if (cancelled) return;
+        try {
+          const res = await fetch(`/api/ollama/jobs/${encodeURIComponent(job.jobId)}`, {
+            cache: 'no-store',
+          });
+          if (!res.ok || cancelled) continue;
+          const payload = (await res.json()) as OllamaJobPollResponse;
+          if (payload.status === 'completed' || payload.status === 'error') {
+            setBackgroundJobs((prev) =>
+              prev.map((item) =>
+                item.jobId === job.jobId ? { ...item, status: payload.status } : item
+              )
+            );
+            const nowIso = new Date().toISOString();
+            const contentText =
+              payload.status === 'completed'
+                ? payload.content || 'Análise em segundo plano concluída.'
+                : `Ollama em 2º plano indisponível (${payload.error || 'offline'}). O Chatbot Forense Instantâneo e o Script determinístico permanecem 100% operacionais.`;
+            setMessages((prev) => [
+              ...prev,
+              {
+                id: `bg-${job.jobId}`,
+                role: 'assistant',
+                content: contentText,
+                actionMode: payload.actionMode,
+                timestampIso: nowIso,
+                modelName: payload.model,
+                nonNormativeBadge: payload.nonNormativeBadge || NON_NORMATIVE_BADGE_TEXT,
+                sourceKind: 'ollama_background',
+              },
+            ]);
+            if (payload.status === 'completed' && payload.actionMode === 'agent_script' && contentText.length > 20) {
+              setCustomAgentScript(contentText);
+              setActiveRightTab('agent_script');
+            }
+            onNotify(
+              payload.status === 'completed'
+                ? `Análise profunda do Ollama (${payload.model}) concluída em 2º plano!`
+                : `Job em 2º plano finalizado em modo Fail-Open (${payload.error || 'Ollama offline'}).`,
+              payload.status === 'completed' ? 'success' : 'error'
+            );
+          }
+        } catch {
+          // Keep polling on transient network error
+        }
+      }
+    };
+
+    const intervalId = setInterval(() => {
+      void pollActiveJobs();
+    }, 2500);
+
+    return () => {
+      cancelled = true;
+      clearInterval(intervalId);
+    };
+  }, [runningBackgroundJobs, onNotify]);
+
+  const sendPromptViaInstantChatbot = useCallback(
+    async (promptText: string, mode: OllamaActionMode) => {
+      const trimmed = promptText.trim();
+      if (!trimmed) return;
+      const nowIso = new Date().toISOString();
+      const userId = `usr-${Date.now()}`;
+      setMessages((prev) => [
+        ...prev,
+        { id: userId, role: 'user', content: trimmed, actionMode: mode, timestampIso: nowIso },
+      ]);
+      setPromptInput('');
+      setActiveActionMode(mode);
+
+      try {
+        const res = await fetch('/api/ollama/chatbot', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            runId: selectedRun?.id,
+            softwareId: selectedSoftwareId,
+            findingId: selectedFindingId || undefined,
+            message: trimmed,
+          }),
+        });
+        if (!res.ok) {
+          onNotify(`Erro ao consultar Chatbot Forense (HTTP ${res.status}).`, 'error');
+          return;
+        }
+        const data = (await res.json()) as ChatbotApiResponse;
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `bot-${Date.now() + 1}`,
+            role: 'assistant',
+            content: data.reply,
+            actionMode: data.recommendedActionMode || mode,
+            timestampIso: new Date().toISOString(),
+            nonNormativeBadge: data.nonNormativeBadge || NON_NORMATIVE_BADGE_TEXT,
+            sourceKind: 'chatbot',
+            suggestedFollowUps: data.suggestedFollowUps,
+            deepOllamaPrompt: data.deepOllamaPrompt || trimmed,
+            recommendedActionMode: data.recommendedActionMode || mode,
+          },
+        ]);
+
+        if (data.shouldOfferDeepOllama || mode !== 'free_chat') {
+          void enqueueBackgroundOllamaJob(
+            data.deepOllamaPrompt || trimmed,
+            mode !== 'free_chat' ? mode : data.recommendedActionMode || 'codefix'
+          );
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Falha de comunicação local';
+        onNotify(`Falha no Chatbot Forense: ${msg}`, 'error');
+      }
+    },
+    [selectedRun?.id, selectedSoftwareId, selectedFindingId, enqueueBackgroundOllamaJob, onNotify]
+  );
+
   const sendPromptToOllama = useCallback(
     async (promptText: string, mode: OllamaActionMode) => {
       const trimmed = promptText.trim();
@@ -1615,6 +2020,7 @@ export const OllamaTranslatorModule: React.FC<OllamaTranslatorModuleProps> = ({
           modelName: selectedModel,
           nonNormativeBadge: NON_NORMATIVE_BADGE_TEXT,
           isStreaming: true,
+          sourceKind: 'ollama_stream',
         },
       ]);
       setPromptInput('');
@@ -1686,6 +2092,17 @@ export const OllamaTranslatorModule: React.FC<OllamaTranslatorModuleProps> = ({
     ]
   );
 
+  const handleDispatchPrompt = useCallback(
+    (promptText: string, mode: OllamaActionMode) => {
+      if (conversationMode === 'chatbot_fast') {
+        void sendPromptViaInstantChatbot(promptText, mode);
+        return;
+      }
+      void sendPromptToOllama(promptText, mode);
+    },
+    [conversationMode, sendPromptViaInstantChatbot, sendPromptToOllama]
+  );
+
   const handleResetOrCancel = useCallback(() => {
     if (isStreaming && abortControllerRef.current) {
       abortControllerRef.current.abort();
@@ -1694,6 +2111,7 @@ export const OllamaTranslatorModule: React.FC<OllamaTranslatorModuleProps> = ({
       return;
     }
     setMessages([]);
+    setBackgroundJobs([]);
     setCustomAgentScript(null);
     onNotify('Histórico local do Assistente Ollama reiniciado.', 'success');
   }, [isStreaming, onNotify]);
@@ -1718,7 +2136,11 @@ export const OllamaTranslatorModule: React.FC<OllamaTranslatorModuleProps> = ({
     onNotify('Arquivo .md do Script p/ Agente baixado.', 'success');
   }, [displayedAgentScript, selectedRun?.id, onNotify]);
 
-  const needsInitialModel = Boolean(ollamaStatus?.reachable && installedModels.length === 0);
+  const downloadPanel = resolveModelDownloadPanelState(
+    ollamaStatus,
+    installedModels.length,
+    showModelManager
+  );
 
   return (
     <div className="space-y-4">
@@ -1735,21 +2157,25 @@ export const OllamaTranslatorModule: React.FC<OllamaTranslatorModuleProps> = ({
         onSelectRun={(id) => setSelectedRunId(id)}
         onSelectSoftware={(id) => setSelectedSoftwareId(id)}
         onSelectModel={(m) => setSelectedModel(m)}
-        onRefreshStatus={() => void loadOllamaStatus()}
+        onRefreshStatus={() => {
+          void loadOllamaStatus();
+        }}
         onResetOrCancel={handleResetOrCancel}
       />
 
-      {(needsInitialModel || showModelManager) && (
+      {downloadPanel.visible && (
         <OllamaModelDownloadPanel
-          mode={needsInitialModel ? 'onboarding' : 'manager'}
+          mode={downloadPanel.mode}
           recommendedModels={recommendedModels}
           installedModels={installedModels}
           selectedPullModel={selectedPullModel}
           pullState={pullState}
           onSelectPullModel={setSelectedPullModel}
-          onStartPull={(m) => void handleStartModelPull(m)}
+          onStartPull={(m) => {
+            void handleStartModelPull(m);
+          }}
           onCancelPull={handleCancelModelPull}
-          onCloseManager={needsInitialModel ? undefined : () => setShowModelManager(false)}
+          onCloseManager={downloadPanel.closable ? () => setShowModelManager(false) : undefined}
         />
       )}
 
@@ -1757,14 +2183,20 @@ export const OllamaTranslatorModule: React.FC<OllamaTranslatorModuleProps> = ({
         <OllamaChatColumn
           softwareFindings={softwareFindings}
           selectedFindingId={selectedFindingId}
+          conversationMode={conversationMode}
           isStreaming={isStreaming}
+          runningBackgroundJobs={runningBackgroundJobs}
           messages={messages}
           selectedModel={selectedModel}
           promptInput={promptInput}
           activeActionMode={activeActionMode}
+          onChangeConversationMode={setConversationMode}
           onSelectFinding={setSelectedFindingId}
           onPromptInputChange={setPromptInput}
-          onSendPrompt={(text, mode) => void sendPromptToOllama(text, mode)}
+          onSendPrompt={handleDispatchPrompt}
+          onTriggerDeepOllama={(text, mode) => {
+            void enqueueBackgroundOllamaJob(text, mode);
+          }}
         />
 
         <OllamaRightVisualizerColumn
@@ -1778,14 +2210,16 @@ export const OllamaTranslatorModule: React.FC<OllamaTranslatorModuleProps> = ({
             setTargetAgent(ag);
             setCustomAgentScript(null);
           }}
-          onCopyScript={() => void handleCopyScript()}
+          onCopyScript={() => {
+            void handleCopyScript();
+          }}
           onDownloadMarkdown={handleDownloadMarkdown}
-          onAskOllamaToRefine={() =>
-            void sendPromptToOllama(
+          onAskOllamaToRefine={() => {
+            handleDispatchPrompt(
               `Gere um Script de Alteração estruturado em Markdown otimizado para ${targetAgent}, cobrindo os achados mais críticos e endereços livres desta execução.`,
               'agent_script'
-            )
-          }
+            );
+          }}
         />
       </div>
     </div>
