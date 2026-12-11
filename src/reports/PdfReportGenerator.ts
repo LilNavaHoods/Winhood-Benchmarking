@@ -1,7 +1,8 @@
 import crypto from 'node:crypto';
 import { ComplianceMapper } from '../evidence/ComplianceMapper';
 import { QualityGateEngine } from '../gate/QualityGateEngine';
-import { RULE_ENGINE_VERSION, RuleRegistry } from '../analyzers/RuleRegistry';
+import { RULE_CATALOG_VERSION, RULE_ENGINE_VERSION, RuleRegistry } from '../analyzers/RuleRegistry';
+import { WINHOOD_CANONICAL_PLATFORM_VERSION } from '../shared/versionInfo';
 import { SarifCodec } from '../analyzers/SarifCodec';
 import {
   computeEvidenceChainHash,
@@ -24,7 +25,7 @@ const REPORT_CATEGORY_LABELS: Record<BenchmarkCategoryKey, string> = {
   documentation: 'Documentação',
 };
 
-export const WINHOOD_PLATFORM_VERSION = '4.4.0';
+export const WINHOOD_PLATFORM_VERSION = WINHOOD_CANONICAL_PLATFORM_VERSION;
 
 export interface VeracityAdapterSummary {
   toolId: string;
@@ -501,7 +502,8 @@ export class PdfReportGenerator {
     const veracityBlock = this.buildVeracityReportBlock(run);
 
     const engineVersion = sm?.engineVersion || run.algorithmVersion || RULE_ENGINE_VERSION;
-    const ruleCatalogVersion = sm?.rulePackVersions?.core || catalogSnapshot.engineVersion || RULE_ENGINE_VERSION;
+    const ruleCatalogVersion =
+      sm?.rulePackVersions?.core || catalogSnapshot.catalogVersion || RULE_CATALOG_VERSION;
     const ruleCatalogSha256 = sm?.ruleCatalogSha256 || catalogSnapshot.catalogSha256;
 
     const findingsDigest = sha256Hex(

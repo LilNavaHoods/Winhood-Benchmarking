@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Parser, Language, type Node as TreeSitterNode } from 'web-tree-sitter';
@@ -14,11 +15,19 @@ export interface TreeSitterGrammarStatus {
   wasmFile: string;
   fullPath: string;
   available: boolean;
+  pinnedAbiVersion: string;
+  sha256: string | null;
+  checksumVerified: 'VERIFIED' | 'UNPINNED_NO_MANIFEST' | 'CHECKSUM_MISMATCH' | 'MISSING';
 }
 
 export interface TreeSitterParseOutcome {
   available: boolean;
-  reason?: 'UNMAPPED_LANGUAGE' | 'WASM_GRAMMAR_NOT_FOUND' | 'RUNTIME_NOT_PRELOADED' | 'PARSE_FAILED';
+  reason?:
+    | 'UNMAPPED_LANGUAGE'
+    | 'WASM_GRAMMAR_NOT_FOUND'
+    | 'CHECKSUM_MISMATCH'
+    | 'RUNTIME_NOT_PRELOADED'
+    | 'PARSE_FAILED';
   limitationMessage?: string;
   wasmPath?: string;
   result?: AstParseResult;
@@ -405,13 +414,85 @@ export class TreeSitterBridge {
     }
   }
 
+  public static computeGrammarSha256(
+    language: SupportedAstLanguage,
+    wasmDir?: string
+  ): string | null {
+    const fullPath = this.getGrammarFilePath(language, wasmDir);
+    if (!fullPath || !this.isGrammarAvailable(language, wasmDir)) return null;
+    try {
+      const bytes = fs.readFileSync(fullPath);
+      return crypto.createHash('sha256').update(bytes).digest('hex');
+    } catch {
+      return null;
+    }
+  }
+
+  public static loadChecksumManifest(wasmDir?: string): Record<string, string> | null {
+    const baseDir = this.getWasmDirectory(wasmDir);
+    const manifestPath = path.join(baseDir, 'grammars-manifest.sha256.json');
+    if (!fs.existsSync(manifestPath)) return null;
+    try {
+      const raw = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as Record<string, unknown>;
+      const normalized: Record<string, string> = {};
+      for (const [k, v] of Object.entries(raw)) {
+        if (typeof v === 'string' && /^[a-f0-9]{64}$/i.test(v.trim())) {
+          normalized[k] = v.trim().toLowerCase();
+        }
+      }
+      return normalized;
+    } catch {
+      return null;
+    }
+  }
+
+  public static verifyGrammarChecksum(
+    language: SupportedAstLanguage,
+    wasmDir?: string,
+    expectedSha256?: string
+  ): {
+    status: 'VERIFIED' | 'UNPINNED_NO_MANIFEST' | 'CHECKSUM_MISMATCH' | 'MISSING';
+    actualSha256: string | null;
+    expectedSha256: string | null;
+  } {
+    const wasmFile = this.getGrammarFileName(language);
+    if (!wasmFile || !this.isGrammarAvailable(language, wasmDir)) {
+      return { status: 'MISSING', actualSha256: null, expectedSha256: expectedSha256 ?? null };
+    }
+    const actualSha256 = this.computeGrammarSha256(language, wasmDir);
+    if (!actualSha256) {
+      return { status: 'MISSING', actualSha256: null, expectedSha256: expectedSha256 ?? null };
+    }
+    const manifest = expectedSha256 ? null : this.loadChecksumManifest(wasmDir);
+    const pinned = (expectedSha256 || manifest?.[wasmFile] || '').trim().toLowerCase() || null;
+    if (!pinned) {
+      return { status: 'UNPINNED_NO_MANIFEST', actualSha256, expectedSha256: null };
+    }
+    return {
+      status: actualSha256 === pinned ? 'VERIFIED' : 'CHECKSUM_MISMATCH',
+      actualSha256,
+      expectedSha256: pinned,
+    };
+  }
+
   public static listAvailableGrammars(wasmDir?: string): TreeSitterGrammarStatus[] {
     const baseDir = this.getWasmDirectory(wasmDir);
     return (Object.entries(GRAMMAR_FILE_BY_LANGUAGE) as Array<[SupportedAstLanguage, string]>).map(
       ([language, wasmFile]) => {
         const fullPath = resolveSafeWasmPath(baseDir, wasmFile) || path.join(baseDir, wasmFile);
         const available = this.isGrammarAvailable(language, baseDir);
-        return { language, wasmFile, fullPath, available };
+        const check = available
+          ? this.verifyGrammarChecksum(language, baseDir)
+          : { status: 'MISSING' as const, actualSha256: null };
+        return {
+          language,
+          wasmFile,
+          fullPath,
+          available,
+          pinnedAbiVersion: 'web-tree-sitter@0.26',
+          sha256: check.actualSha256,
+          checksumVerified: check.status,
+        };
       }
     );
   }
@@ -440,6 +521,11 @@ export class TreeSitterBridge {
     if (!fullPath || !this.isGrammarAvailable(language, wasmDir)) {
       return false;
     }
+    // Fail closed if a checksum manifest exists and the .wasm digest does not match
+    const integrity = this.verifyGrammarChecksum(language, wasmDir);
+    if (integrity.status === 'CHECKSUM_MISMATCH') {
+      return false;
+    }
     const cacheKey = `${language}:${fullPath}`;
     if (loadedLanguageCache.has(cacheKey)) {
       return true;
@@ -460,7 +546,9 @@ export class TreeSitterBridge {
   public static async preloadAvailableGrammars(
     wasmDir?: string
   ): Promise<SupportedAstLanguage[]> {
-    const statuses = this.listAvailableGrammars(wasmDir).filter((s) => s.available);
+    const statuses = this.listAvailableGrammars(wasmDir).filter(
+      (s) => s.available && s.checksumVerified !== 'CHECKSUM_MISMATCH'
+    );
     const loaded: SupportedAstLanguage[] = [];
     for (const status of statuses) {
       const ok = await this.preloadGrammar(status.language, wasmDir);

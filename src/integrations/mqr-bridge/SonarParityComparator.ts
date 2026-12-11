@@ -72,6 +72,9 @@ export const WINHOOD_TO_SONAR_RULE_MAP: readonly ExplicitRuleMappingEntry[] = [
 
 export interface WinHoodParitySnapshot {
   projectName: string;
+  commitSha?: string | null;
+  executionDurationMs?: number | null;
+  technicalDebtMinutes?: number | null;
   bugs: number | null;
   vulnerabilities: number | null;
   securityHotspots: number | null;
@@ -94,12 +97,17 @@ export interface SonarParityExternalIssue {
   type: 'BUG' | 'VULNERABILITY' | 'CODE_SMELL' | 'SECURITY_HOTSPOT' | string;
   component: string;
   line?: number | null;
+  column?: number | null;
+  endLine?: number | null;
   message: string;
 }
 
 export interface SonarCloudParityInput {
   executionState: 'EXECUTED' | 'NOT_EXECUTED';
   projectKey?: string;
+  commitSha?: string | null;
+  executionDurationMs?: number | null;
+  technicalDebtMinutes?: number | null;
   measuresRecord?: SonarMeasuresRecord | null;
   qualityGateStatus?: 'OK' | 'ERROR' | 'WARN' | 'NONE' | null;
   issues?: SonarParityExternalIssue[];
@@ -137,6 +145,11 @@ export interface FindingParityComparisonItem {
   severityMatch?: boolean;
   lineWinhood?: number | null;
   lineSonar?: number | null;
+  columnWinhood?: number | null;
+  columnSonar?: number | null;
+  lineDelta?: number | null;
+  issueTypeMatch?: boolean;
+  matchBasis?: 'EXACT_LINE_COLUMN' | 'EXACT_LINE' | 'PROXIMITY_LINE' | 'FILE_RULE_FALLBACK' | 'UNMATCHED';
 }
 
 export interface UnmappedNotComparableFinding {
@@ -148,19 +161,39 @@ export interface UnmappedNotComparableFinding {
   reason: string;
 }
 
+export interface ParityBenchmarkIndicators {
+  precision: number | 'NOT_MEASURED';
+  recall: number | 'NOT_MEASURED';
+  f1Score: number | 'NOT_MEASURED';
+  falsePositiveRate: number | 'NOT_MEASURED';
+  falseNegativeRate: number | 'NOT_MEASURED';
+  matchedFindingsPercent: number | 'NOT_MEASURED';
+  equivalentRuleCoveragePercent: number | 'NOT_MEASURED';
+  baselineNote: string;
+}
+
 export interface SonarParityComparisonReport {
   schemaVersion: '1.0.0';
   generatedAt: string;
   projectName: string;
+  commitSha?: string | null;
   sonarProjectKey: string | null;
   sonarExecutionState: 'EXECUTED' | 'NOT_EXECUTED';
+  executionDurationComparison?: {
+    winhoodMs: number | null;
+    sonarMs: number | null;
+    speedupRatio: number | 'NOT_MEASURED';
+  };
   metrics: MetricParityRow[];
   findingsComparison: {
     status: ParityComparisonState;
+    matchingMode: 'OCCURRENCE_LEVEL_PROXIMITY';
+    lineTolerance: number;
     matchedCount: number;
     winhoodOnlyCount: number;
     sonarOnlyCount: number;
     notComparableCount: number;
+    benchmarkIndicators: ParityBenchmarkIndicators;
     matched: FindingParityComparisonItem[];
     winhoodOnly: FindingParityComparisonItem[];
     sonarOnly: FindingParityComparisonItem[];
@@ -320,42 +353,231 @@ function buildRuleLookupMaps() {
   return { whToCanonical, sonarToCanonical };
 }
 
+interface WhOccurrence {
+  ruleId: string;
+  severity: string;
+  line: number;
+  column: number | null;
+  issueType: string;
+  filePath: string;
+  canonicalKey: string;
+}
+
+interface ScOccurrence {
+  ruleId: string;
+  severity: string;
+  line: number | null;
+  column: number | null;
+  issueType: string;
+  filePath: string;
+  canonicalKey: string;
+}
+
+interface OccurrenceCandidatePair {
+  whIdx: number;
+  scIdx: number;
+  cost: number;
+  lineDelta: number | null;
+  matchBasis: 'EXACT_LINE_COLUMN' | 'EXACT_LINE' | 'PROXIMITY_LINE' | 'FILE_RULE_FALLBACK';
+}
+
+function buildEmptyFindingsComparison(
+  status: 'NOT_EXECUTED' | 'NOT_MEASURED',
+  baselineNote: string,
+): SonarParityComparisonReport['findingsComparison'] {
+  return {
+    status,
+    matchingMode: 'OCCURRENCE_LEVEL_PROXIMITY',
+    lineTolerance: 3,
+    matchedCount: 0,
+    winhoodOnlyCount: 0,
+    sonarOnlyCount: 0,
+    notComparableCount: 0,
+    benchmarkIndicators: {
+      precision: 'NOT_MEASURED',
+      recall: 'NOT_MEASURED',
+      f1Score: 'NOT_MEASURED',
+      falsePositiveRate: 'NOT_MEASURED',
+      falseNegativeRate: 'NOT_MEASURED',
+      matchedFindingsPercent: 'NOT_MEASURED',
+      equivalentRuleCoveragePercent: 'NOT_MEASURED',
+      baselineNote,
+    },
+    matched: [],
+    winhoodOnly: [],
+    sonarOnly: [],
+    notComparable: [],
+  };
+}
+
+function inferWhIssueType(f: NormalizedFinding): string {
+  if (f.issueKind === 'SECURITY_HOTSPOT') return 'SECURITY_HOTSPOT';
+  const cat = (f.category || '').toUpperCase();
+  if (cat === 'SAST' || cat === 'SECURITY' || cat === 'SCA' || cat === 'SECRETS') return 'VULNERABILITY';
+  if (cat === 'RELIABILITY' || cat === 'BUG') return 'BUG';
+  return 'CODE_SMELL';
+}
+
+function scoreCandidatePair(
+  whIdx: number,
+  scIdx: number,
+  whItem: WhOccurrence,
+  scItem: ScOccurrence,
+  lineTolerance: number,
+): OccurrenceCandidatePair | null {
+  const typePenalty = whItem.issueType === scItem.issueType ? 0 : 0.25;
+  if (scItem.line === null) {
+    return { whIdx, scIdx, cost: 100 + typePenalty, lineDelta: null, matchBasis: 'FILE_RULE_FALLBACK' };
+  }
+  const delta = Math.abs(whItem.line - scItem.line);
+  if (delta > lineTolerance) return null;
+  if (delta === 0 && whItem.column !== null && scItem.column !== null && whItem.column === scItem.column) {
+    return { whIdx, scIdx, cost: typePenalty, lineDelta: 0, matchBasis: 'EXACT_LINE_COLUMN' };
+  }
+  if (delta === 0) {
+    return { whIdx, scIdx, cost: 1 + typePenalty, lineDelta: 0, matchBasis: 'EXACT_LINE' };
+  }
+  return { whIdx, scIdx, cost: 2 + delta + typePenalty, lineDelta: delta, matchBasis: 'PROXIMITY_LINE' };
+}
+
+function matchOccurrenceBucket(
+  whItems: WhOccurrence[],
+  scItems: ScOccurrence[],
+  lineTolerance: number,
+  matched: FindingParityComparisonItem[],
+  winhoodOnly: FindingParityComparisonItem[],
+  sonarOnly: FindingParityComparisonItem[],
+): void {
+  const candidates: OccurrenceCandidatePair[] = [];
+  for (let wi = 0; wi < whItems.length; wi += 1) {
+    for (let si = 0; si < scItems.length; si += 1) {
+      const scored = scoreCandidatePair(wi, si, whItems[wi]!, scItems[si]!, lineTolerance);
+      if (scored) candidates.push(scored);
+    }
+  }
+  candidates.sort((a, b) => a.cost - b.cost);
+
+  const usedWh = new Set<number>();
+  const usedSc = new Set<number>();
+  for (const pair of candidates) {
+    if (usedWh.has(pair.whIdx) || usedSc.has(pair.scIdx)) continue;
+    usedWh.add(pair.whIdx);
+    usedSc.add(pair.scIdx);
+    const whItem = whItems[pair.whIdx]!;
+    const scItem = scItems[pair.scIdx]!;
+    matched.push({
+      canonicalKey: whItem.canonicalKey,
+      filePath: whItem.filePath,
+      winhoodRuleId: whItem.ruleId,
+      sonarRuleKey: scItem.ruleId,
+      winhoodSeverity: whItem.severity,
+      sonarSeverity: scItem.severity,
+      severityMatch: whItem.severity === scItem.severity,
+      lineWinhood: whItem.line,
+      lineSonar: scItem.line,
+      columnWinhood: whItem.column,
+      columnSonar: scItem.column,
+      lineDelta: pair.lineDelta,
+      issueTypeMatch: whItem.issueType === scItem.issueType,
+      matchBasis: pair.matchBasis,
+    });
+  }
+
+  for (let wi = 0; wi < whItems.length; wi += 1) {
+    if (usedWh.has(wi)) continue;
+    const whItem = whItems[wi]!;
+    winhoodOnly.push({
+      canonicalKey: whItem.canonicalKey,
+      filePath: whItem.filePath,
+      winhoodRuleId: whItem.ruleId,
+      winhoodSeverity: whItem.severity,
+      lineWinhood: whItem.line,
+      columnWinhood: whItem.column,
+      matchBasis: 'UNMATCHED',
+    });
+  }
+
+  for (let si = 0; si < scItems.length; si += 1) {
+    if (usedSc.has(si)) continue;
+    const scItem = scItems[si]!;
+    sonarOnly.push({
+      canonicalKey: scItem.canonicalKey,
+      filePath: scItem.filePath,
+      sonarRuleKey: scItem.ruleId,
+      sonarSeverity: scItem.severity,
+      lineSonar: scItem.line,
+      columnSonar: scItem.column,
+      matchBasis: 'UNMATCHED',
+    });
+  }
+}
+
+function computeParityBenchmarkIndicators(
+  tp: number,
+  fp: number,
+  fn: number,
+  whCoveredCanonicalRules: Set<string>,
+  scObservedCanonicalRules: Set<string>,
+): SonarParityComparisonReport['findingsComparison']['benchmarkIndicators'] {
+  const precision = tp + fp > 0 ? Number((tp / (tp + fp)).toFixed(4)) : 'NOT_MEASURED';
+  const recall = tp + fn > 0 ? Number((tp / (tp + fn)).toFixed(4)) : 'NOT_MEASURED';
+  const f1Score =
+    typeof precision === 'number' && typeof recall === 'number' && precision + recall > 0
+      ? Number(((2 * precision * recall) / (precision + recall)).toFixed(4))
+      : 'NOT_MEASURED';
+  const falsePositiveRate = tp + fp > 0 ? Number((fp / (tp + fp)).toFixed(4)) : 'NOT_MEASURED';
+  const falseNegativeRate = tp + fn > 0 ? Number((fn / (tp + fn)).toFixed(4)) : 'NOT_MEASURED';
+  const totalUnion = tp + fp + fn;
+  const matchedFindingsPercent =
+    totalUnion > 0 ? Number(((tp / totalUnion) * 100).toFixed(2)) : 'NOT_MEASURED';
+
+  let coveredRules = 0;
+  for (const ruleKey of scObservedCanonicalRules) {
+    if (whCoveredCanonicalRules.has(ruleKey)) coveredRules += 1;
+  }
+  const equivalentRuleCoveragePercent =
+    scObservedCanonicalRules.size > 0
+      ? Number(((coveredRules / scObservedCanonicalRules.size) * 100).toFixed(2))
+      : 'NOT_MEASURED';
+
+  return {
+    precision,
+    recall,
+    f1Score,
+    falsePositiveRate,
+    falseNegativeRate,
+    matchedFindingsPercent,
+    equivalentRuleCoveragePercent,
+    baselineNote:
+      'Indicadores calculados sobre ocorrências individuais de regras explicitamente mapeadas usando o conjunto de issues do Sonar como referência comparativa (regras não mapeadas isoladas em NOT_COMPARABLE).',
+  };
+}
+
 function compareFindingsSet(
   whFindings: NormalizedFinding[],
   sonarIssues: SonarParityExternalIssue[] | undefined,
   sonarExecuted: boolean
 ): SonarParityComparisonReport['findingsComparison'] {
   if (!sonarExecuted) {
-    return {
-      status: 'NOT_EXECUTED',
-      matchedCount: 0,
-      winhoodOnlyCount: 0,
-      sonarOnlyCount: 0,
-      notComparableCount: 0,
-      matched: [],
-      winhoodOnly: [],
-      sonarOnly: [],
-      notComparable: [],
-    };
+    return buildEmptyFindingsComparison(
+      'NOT_EXECUTED',
+      'Sonar não executado; indicadores comparativos registrados como NOT_MEASURED.',
+    );
   }
   if (!Array.isArray(sonarIssues)) {
-    return {
-      status: 'NOT_MEASURED',
-      matchedCount: 0,
-      winhoodOnlyCount: 0,
-      sonarOnlyCount: 0,
-      notComparableCount: 0,
-      matched: [],
-      winhoodOnly: [],
-      sonarOnly: [],
-      notComparable: [],
-    };
+    return buildEmptyFindingsComparison(
+      'NOT_MEASURED',
+      'Lista de issues do Sonar ausente; indicadores comparativos registrados como NOT_MEASURED.',
+    );
   }
 
+  const LINE_TOLERANCE = 3;
   const { whToCanonical, sonarToCanonical } = buildRuleLookupMaps();
   const notComparable: UnmappedNotComparableFinding[] = [];
-  const whBucket = new Map<string, { ruleId: string; severity: string; line: number; filePath: string; canonicalKey: string }>();
-  const scBucket = new Map<string, { ruleId: string; severity: string; line: number | null; filePath: string; canonicalKey: string }>();
+  const whGroups = new Map<string, WhOccurrence[]>();
+  const scGroups = new Map<string, ScOccurrence[]>();
+  const whCoveredCanonicalRules = new Set<string>();
+  const scObservedCanonicalRules = new Set<string>();
 
   for (const f of whFindings) {
     const filePath = normalizePathForDiff(f.filePath);
@@ -371,16 +593,19 @@ function compareFindingsSet(
       });
       continue;
     }
+    whCoveredCanonicalRules.add(mapping.canonicalKey);
     const key = `${mapping.canonicalKey}::${filePath}`;
-    if (!whBucket.has(key)) {
-      whBucket.set(key, {
-        ruleId: f.originalRuleId,
-        severity: normalizeSeverity(f.severity),
-        line: f.lineNumber,
-        filePath,
-        canonicalKey: mapping.canonicalKey,
-      });
-    }
+    const list = whGroups.get(key) ?? [];
+    list.push({
+      ruleId: f.originalRuleId,
+      severity: normalizeSeverity(f.severity),
+      line: f.lineNumber,
+      column: typeof f.columnStart === 'number' ? f.columnStart : null,
+      issueType: inferWhIssueType(f),
+      filePath,
+      canonicalKey: mapping.canonicalKey,
+    });
+    whGroups.set(key, list);
   }
 
   for (const s of sonarIssues) {
@@ -397,66 +622,50 @@ function compareFindingsSet(
       });
       continue;
     }
+    scObservedCanonicalRules.add(mapping.canonicalKey);
     const key = `${mapping.canonicalKey}::${filePath}`;
-    if (!scBucket.has(key)) {
-      scBucket.set(key, {
-        ruleId: s.rule,
-        severity: normalizeSeverity(s.severity),
-        line: s.line ?? null,
-        filePath,
-        canonicalKey: mapping.canonicalKey,
-      });
-    }
+    const list = scGroups.get(key) ?? [];
+    list.push({
+      ruleId: s.rule,
+      severity: normalizeSeverity(s.severity),
+      line: s.line ?? null,
+      column: typeof s.column === 'number' ? s.column : null,
+      issueType: String(s.type || 'CODE_SMELL').toUpperCase(),
+      filePath,
+      canonicalKey: mapping.canonicalKey,
+    });
+    scGroups.set(key, list);
   }
 
   const matched: FindingParityComparisonItem[] = [];
   const winhoodOnly: FindingParityComparisonItem[] = [];
   const sonarOnly: FindingParityComparisonItem[] = [];
+  const allGroupKeys = new Set<string>([...whGroups.keys(), ...scGroups.keys()]);
 
-  for (const [key, whItem] of whBucket.entries()) {
-    const scItem = scBucket.get(key);
-    if (scItem) {
-      matched.push({
-        canonicalKey: whItem.canonicalKey,
-        filePath: whItem.filePath,
-        winhoodRuleId: whItem.ruleId,
-        sonarRuleKey: scItem.ruleId,
-        winhoodSeverity: whItem.severity,
-        sonarSeverity: scItem.severity,
-        severityMatch: whItem.severity === scItem.severity,
-        lineWinhood: whItem.line,
-        lineSonar: scItem.line,
-      });
-    } else {
-      winhoodOnly.push({
-        canonicalKey: whItem.canonicalKey,
-        filePath: whItem.filePath,
-        winhoodRuleId: whItem.ruleId,
-        winhoodSeverity: whItem.severity,
-        lineWinhood: whItem.line,
-      });
-    }
+  for (const key of allGroupKeys) {
+    const whItems = [...(whGroups.get(key) ?? [])].sort((a, b) => a.line - b.line);
+    const scItems = [...(scGroups.get(key) ?? [])].sort((a, b) => (a.line ?? 0) - (b.line ?? 0));
+    matchOccurrenceBucket(whItems, scItems, LINE_TOLERANCE, matched, winhoodOnly, sonarOnly);
   }
 
-  for (const [key, scItem] of scBucket.entries()) {
-    if (!whBucket.has(key)) {
-      sonarOnly.push({
-        canonicalKey: scItem.canonicalKey,
-        filePath: scItem.filePath,
-        sonarRuleKey: scItem.ruleId,
-        sonarSeverity: scItem.severity,
-        lineSonar: scItem.line,
-      });
-    }
-  }
+  const benchmarkIndicators = computeParityBenchmarkIndicators(
+    matched.length,
+    winhoodOnly.length,
+    sonarOnly.length,
+    whCoveredCanonicalRules,
+    scObservedCanonicalRules,
+  );
+  const totalUnion = matched.length + winhoodOnly.length + sonarOnly.length;
 
-  const hasComparable = matched.length + winhoodOnly.length + sonarOnly.length > 0;
   return {
-    status: hasComparable ? 'COMPARED' : notComparable.length > 0 ? 'NOT_COMPARABLE' : 'COMPARED',
+    status: totalUnion > 0 ? 'COMPARED' : notComparable.length > 0 ? 'NOT_COMPARABLE' : 'COMPARED',
+    matchingMode: 'OCCURRENCE_LEVEL_PROXIMITY',
+    lineTolerance: LINE_TOLERANCE,
     matchedCount: matched.length,
     winhoodOnlyCount: winhoodOnly.length,
     sonarOnlyCount: sonarOnly.length,
     notComparableCount: notComparable.length,
+    benchmarkIndicators,
     matched,
     winhoodOnly,
     sonarOnly,
@@ -557,12 +766,25 @@ export class SonarParityComparator {
       params.sonarCloud.reasonWhenNotExecuted
     );
 
+    const whDuration = params.winhood.executionDurationMs ?? null;
+    const scDuration = params.sonarCloud.executionDurationMs ?? null;
+    const speedupRatio =
+      whDuration !== null && scDuration !== null && whDuration > 0
+        ? Number((scDuration / whDuration).toFixed(2))
+        : ('NOT_MEASURED' as const);
+
     const body = {
       schemaVersion: '1.0.0' as const,
       generatedAt,
       projectName: params.winhood.projectName,
+      commitSha: params.winhood.commitSha ?? params.sonarCloud.commitSha ?? null,
       sonarProjectKey: params.sonarCloud.projectKey ?? null,
       sonarExecutionState: params.sonarCloud.executionState,
+      executionDurationComparison: {
+        winhoodMs: whDuration,
+        sonarMs: scDuration,
+        speedupRatio,
+      },
       metrics,
       findingsComparison,
       ruleMappingCatalogSize: WINHOOD_TO_SONAR_RULE_MAP.length,

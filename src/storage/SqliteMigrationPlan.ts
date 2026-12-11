@@ -139,5 +139,40 @@ CREATE TABLE IF NOT EXISTS quality_gate_history (
 );
 
 CREATE INDEX IF NOT EXISTS idx_qg_history_project_eval ON quality_gate_history(project_id, evaluated_at DESC);
+
+CREATE TABLE IF NOT EXISTS ai_conversations (
+  id TEXT PRIMARY KEY,
+  project_id TEXT,
+  software_id TEXT,
+  run_id TEXT,
+  finding_id TEXT,
+  provider TEXT NOT NULL DEFAULT 'ollama',
+  model TEXT NOT NULL DEFAULT '',
+  title TEXT NOT NULL DEFAULT 'Nova Conversa WinHood',
+  status TEXT NOT NULL DEFAULT 'ACTIVE',
+  summary_text TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_ai_conversations_run ON ai_conversations(run_id, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_ai_conversations_project ON ai_conversations(project_id, updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS ai_messages (
+  id TEXT PRIMARY KEY,
+  conversation_id TEXT NOT NULL,
+  role TEXT NOT NULL,
+  content TEXT NOT NULL,
+  provider TEXT,
+  model TEXT,
+  tool_calls_json TEXT,
+  references_json TEXT,
+  metadata_json TEXT,
+  created_at TEXT NOT NULL,
+  FOREIGN KEY (conversation_id) REFERENCES ai_conversations(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_ai_messages_conv_created ON ai_messages(conversation_id, created_at ASC);
 `;
+
 

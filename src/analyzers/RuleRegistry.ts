@@ -14,9 +14,13 @@ import {
 } from './types';
 
 import { MODULAR_RULEPACK_BUNDLES } from './rulepacks';
+import {
+  WINHOOD_CANONICAL_ENGINE_VERSION,
+  WINHOOD_CANONICAL_RULE_CATALOG_VERSION,
+} from '../shared/versionInfo';
 
-export const RULE_ENGINE_VERSION = '4.3.0';
-export const RULE_CATALOG_VERSION = '5.0.0-m3';
+export const RULE_ENGINE_VERSION = WINHOOD_CANONICAL_ENGINE_VERSION;
+export const RULE_CATALOG_VERSION = WINHOOD_CANONICAL_RULE_CATALOG_VERSION;
 
 const BUILTIN_RULES_DATA: RuleDefinition[] = [
   {

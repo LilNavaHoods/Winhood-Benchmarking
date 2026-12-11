@@ -63,7 +63,7 @@ test('M1.1: .env.docker.example exists with non-secret placeholders and is unign
     'WINHOOD_ACCESS_MODE=UNRESTRICTED_LOCAL',
     'WINHOOD_MASTER_SECRET=replace-with-',
     'WINHOOD_WORKER_AUTH_TOKEN=replace-with-',
-    'WINHOOD_SCANNER_WORKER_URL=https://winhood-scanner-worker:4010',
+    'WINHOOD_SCANNER_WORKER_URL=http://winhood-scanner-worker:4100',
     'WINHOOD_SEMGREP_RULES_DIR=/opt/winhood-scanner-rules',
     'WINHOOD_ESLINT_CONFIG_PATH=/opt/winhood-scanner-rules/eslint.config.mjs',
     'GRYPE_DB_CACHE_DIR=/data/scanner-cache/grype',

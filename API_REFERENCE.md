@@ -35,3 +35,22 @@ O WinHood importa e exporta relatórios estritamente em conformidade com o esque
 
 - **Exportação:** Cada apontamento (`NormalizedFinding`) inclui `ruleId`, `level`, `message`, `locations` (arquivo, linha inicial/final, coluna), `codeFlows` (para caminhos Source-to-Sink de Taint Analysis) e `properties` (`cwe`, `owasp`, `cvssBaseScore`, `mqrImpacts`, `confidence`).
 - **Importação:** O WinHood aceita relatórios gerados por quaisquer ferramentas que exportam SARIF 2.1.0 via `POST /api/external-reports/import` ou `winhood sarif-import --input <arquivo.sarif>`, preservando a proveniência (`EXTERNAL_TEST_REPORT_IMPORTED`) e o hash SHA-256 do artefato original.
+
+---
+
+## 4. Endpoints do WinHood AI Assistant (Multi-Provedor, Memória SQLite e SSE)
+
+Todas as operações de IA do WinHood são estritamente **somente leitura e não normativas** (não alteram pontuações oficiais, severidades ou decisões do Quality Gate) e mantêm credenciais de provedores exclusivamente no backend (`OPENAI_API_KEY`, `DEEPSEEK_API_KEY`, `WINHOOD_OLLAMA_URL`).
+
+| Método e Rota | Descrição Técnica | Contrato |
+| :--- | :--- | :--- |
+| `GET /api/ai/providers` | Lista status real de disponibilidade, modelos e política de privacidade para `ollama` (padrão local), `openai` (Responses API) e `deepseek` (Chat Completions API). | `JSON` (nunca expõe segredos) |
+| `GET /api/ai/conversations` | Lista conversas persistentes em SQLite filtradas opcionalmente por `runId`, `softwareId` e `projectId`. | `SQLite ai_conversations` |
+| `POST /api/ai/conversations` | Cria nova conversa vinculada ao escopo da avaliação (`projectId`, `softwareId`, `runId`, `findingId`), provedor e modelo. | `201 Created` |
+| `GET /api/ai/conversations/:id` | Retorna metadados da conversa e histórico completo de mensagens (`ai_messages`) com traces de ferramentas e referências de evidência. | `JSON` |
+| `PATCH /api/ai/conversations/:id` | Atualiza título, provedor, modelo ou achado focado (`findingId`) da conversa. | `JSON` |
+| `POST /api/ai/conversations/:id/reset` | Limpa o histórico de mensagens mantendo o vínculo com a avaliação ativa. | `JSON` |
+| `DELETE /api/ai/conversations/:id` | Exclui permanentemente a conversa e suas mensagens do SQLite local. | `JSON` |
+| `POST /api/ai/conversations/:id/messages` | Envia mensagem ao assistente com 13 ferramentas de consulta somente leitura, isolamento `<UNTRUSTED_CODE_SNIPPET>` e consentimento explícito obrigatório (`externalProviderConsent: true`) para provedores externos (`openai`/`deepseek`). Suporta `Accept: text/event-stream` (`SSE`) e resposta JSON. | `SSE` (`meta`, `tool_start`, `tool_result`, `token`, `references`, `done`, `error`) / `JSON` |
+| `POST /api/ollama/chatbot` | **Compatibilidade / Modo Secundário:** Modo Rápido Offline Determinístico (sem IA generativa), preservado para consultas estruturadas sem LLM. | `JSON` (legado) |
+

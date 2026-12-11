@@ -19,7 +19,11 @@
     "LICENSE",
     "PRIVACY.md",
     "TERMS.md",
-    "SECURITY.md"
+    "SECURITY.md",
+    "!.env",
+    "!.env.*",
+    "!**/.env",
+    "!**/.env.docker"
   ],
   "extraMetadata": {
     "main": "dist-desktop/electron-main.mjs"

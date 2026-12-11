@@ -210,3 +210,88 @@ test('SonarParityComparator emits NOT_EXECUTED and NOT_MEASURED transparently wh
   assert.equal(partial.findingsComparison.status, 'NOT_MEASURED');
   assert.ok(partial.metrics.every((m) => m.state === 'NOT_MEASURED'));
 });
+
+test('SonarParityComparator matches repeated occurrences of the same rule in the same file individually and computes benchmark indicators', () => {
+  const wh: WinHoodParitySnapshot = {
+    projectName: 'MultiOccurrenceApp',
+    commitSha: 'deadbeef1234',
+    executionDurationMs: 420,
+    bugs: 0,
+    vulnerabilities: 3,
+    securityHotspots: 0,
+    codeSmells: 0,
+    coveragePercent: 80,
+    duplicatedLinesDensityPercent: 0,
+    cyclomaticComplexity: 15,
+    cognitiveComplexity: 10,
+    maintainabilityRating: 'A',
+    reliabilityRating: 'A',
+    securityRating: 'E',
+    qualityGateStatus: 'ERROR',
+    findings: [
+      makeFinding('ts:S3649', 'src/repo.ts', 10, 'BLOCKER'),
+      makeFinding('ts:S3649', 'src/repo.ts', 42, 'BLOCKER'),
+      makeFinding('ts:S3649', 'src/repo.ts', 95, 'BLOCKER'),
+    ],
+  };
+
+  const report = SonarParityComparator.compare({
+    winhood: wh,
+    sonarCloud: {
+      executionState: 'EXECUTED',
+      projectKey: 'org_multi_occ',
+      commitSha: 'deadbeef1234',
+      executionDurationMs: 2100,
+      issues: [
+        {
+          key: 'sc-occ-1',
+          rule: 'typescript:S3649',
+          severity: 'BLOCKER',
+          type: 'VULNERABILITY',
+          component: 'org_multi_occ:src/repo.ts',
+          line: 10,
+          message: 'SQLi #1',
+        },
+        {
+          key: 'sc-occ-2',
+          rule: 'typescript:S3649',
+          severity: 'BLOCKER',
+          type: 'VULNERABILITY',
+          component: 'org_multi_occ:src/repo.ts',
+          line: 43, // within +/-3 proximity of line 42
+          message: 'SQLi #2',
+        },
+        {
+          key: 'sc-occ-3',
+          rule: 'typescript:S3649',
+          severity: 'BLOCKER',
+          type: 'VULNERABILITY',
+          component: 'org_multi_occ:src/repo.ts',
+          line: 160, // far from line 95 -> unmatched Sonar-only
+          message: 'SQLi #3',
+        },
+      ],
+    },
+    deterministicTimestamp: '2026-12-11T00:00:00.000Z',
+  });
+
+  // Must NOT collapse the 3 occurrences into 1!
+  assert.equal(report.findingsComparison.matchingMode, 'OCCURRENCE_LEVEL_PROXIMITY');
+  assert.equal(report.findingsComparison.matchedCount, 2);
+  assert.equal(report.findingsComparison.winhoodOnlyCount, 1);
+  assert.equal(report.findingsComparison.sonarOnlyCount, 1);
+  assert.equal(report.findingsComparison.matched[0]?.matchBasis, 'EXACT_LINE');
+  assert.equal(report.findingsComparison.matched[1]?.matchBasis, 'PROXIMITY_LINE');
+  assert.equal(report.findingsComparison.matched[1]?.lineDelta, 1);
+
+  const ind = report.findingsComparison.benchmarkIndicators;
+  assert.equal(ind.precision, Number((2 / 3).toFixed(4)));
+  assert.equal(ind.recall, Number((2 / 3).toFixed(4)));
+  assert.equal(ind.f1Score, Number((2 / 3).toFixed(4)));
+  assert.equal(ind.falsePositiveRate, Number((1 / 3).toFixed(4)));
+  assert.equal(ind.falseNegativeRate, Number((1 / 3).toFixed(4)));
+  assert.equal(ind.equivalentRuleCoveragePercent, 100);
+  assert.equal(report.executionDurationComparison?.speedupRatio, 5);
+  assert.equal(report.commitSha, 'deadbeef1234');
+});
+

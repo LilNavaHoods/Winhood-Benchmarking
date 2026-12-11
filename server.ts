@@ -33,6 +33,7 @@ import { registerBenchmarksAndTriageRoutes } from './src/server/routes/benchmark
 import { registerScannerWorkerAndSonarRoutes } from './src/server/routes/scannerWorkerAndSonarRoutes';
 import { registerSecurityHotspotsRoutes } from './src/server/routes/securityHotspotsRoutes';
 import { registerOllamaTranslatorRoutes } from './src/server/routes/ollamaTranslatorRoutes';
+import { registerAIAssistantRoutes } from './src/server/routes/aiAssistantRoutes';
 
 export {
   resolveDeploymentMode,
@@ -62,6 +63,7 @@ export async function createWinHoodApp(options?: CreateWinHoodAppOptions) {
   registerScannerWorkerAndSonarRoutes(app, ctx);
   registerSecurityHotspotsRoutes(app, ctx);
   registerOllamaTranslatorRoutes(app, ctx);
+  registerAIAssistantRoutes(app, ctx);
 
   attachWinHoodApiFallbacks(app);
 

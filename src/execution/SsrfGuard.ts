@@ -382,6 +382,7 @@ export class SsrfGuard {
         path: `${parsed.pathname}${parsed.search}`,
         method,
         timeout: timeoutMs,
+        agent: false,
         lookup: (_host, opts, cb) => {
           if (typeof opts === 'object' && opts !== null && opts.all) {
             (

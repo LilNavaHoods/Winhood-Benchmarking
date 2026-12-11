@@ -36,11 +36,13 @@ Nenhum cookie é utilizado para perfilamento, publicidade ou rastreamento entre 
 
 O motor principal de benchmark, análise estática (SAST, Taint Analysis, SCA, SBOM, Segredos e Arquitetura) e cálculo de pontuação MQR do WinHood funciona **100% offline e localmente**.
 
-O envio de fragmentos de código, metadados de repositórios ou métricas para serviços externos ocorre **exclusivamente quando o próprio usuário configura voluntariamente suas credenciais e aciona a integração**:
+O envio de fragmentos de código, metadados de repositórios ou métricas para serviços externos ocorre **exclusivamente quando o próprio usuário configura voluntariamente suas credenciais no backend e autoriza a integração com consentimento explícito**:
 
-1. **Google Gemini API (`@google/genai`):** Utilizada apenas se o usuário configurar explicitamente sua chave `GEMINI_API_KEY` no ambiente local e acionar recursos assistidos. Nenhum código é enviado sem ação explícita do usuário.
-2. **SonarQube Cloud / SonarQube Server (`MqrBridge`):** Utilizado apenas quando o usuário cadastra seu token Bearer e URL/organização para sincronizar Quality Gates ou exportar relatórios SARIF.
-3. **GitHub API / Gitar AI Remediation:** Utilizada apenas quando o usuário pesquisa/importa repositórios do GitHub ou aciona revisões supervisionadas com seu próprio token.
+1. **Ollama Local (Padrão do WinHood AI Assistant — 100% Offline):** Todo o raciocínio conversacional, histórico SQLite (`ai_conversations`, `ai_messages`) e consultas às 13 ferramentas somente leitura permanecem 100% na máquina do usuário sem transmissão externa.
+2. **OpenAI GPT (Responses API) e DeepSeek (Chat Completions API) — Opcionais:** Utilizados exclusivamente quando o usuário define `OPENAI_API_KEY` ou `DEEPSEEK_API_KEY` no ambiente do backend (nunca no frontend) e confirma explicitamente o aviso de consentimento externo na interface. Apenas resumos da avaliação, achados consultados e trechos mínimos sanitizados pelo `SecretRedactor` são enviados; o usuário pode voltar para o **Ollama Local** ou excluir conversas do SQLite a qualquer momento.
+3. **Google Gemini API (`@google/genai`):** Utilizada apenas se o usuário configurar explicitamente sua chave `GEMINI_API_KEY` no ambiente local e acionar recursos assistidos. Nenhum código é enviado sem ação explícita do usuário.
+4. **SonarQube Cloud / SonarQube Server (`MqrBridge`):** Utilizado apenas quando o usuário cadastra seu token Bearer e URL/organização para sincronizar Quality Gates ou exportar relatórios SARIF.
+5. **GitHub API / Gitar AI Remediation:** Utilizada apenas quando o usuário pesquisa/importa repositórios do GitHub ou aciona revisões supervisionadas com seu próprio token.
 
 O WinHood valida todos os destinos de rede com proteção anti-SSRF (`SsrfGuard`) para impedir conexões não autorizadas a redes internas ou serviços de metadata.
 

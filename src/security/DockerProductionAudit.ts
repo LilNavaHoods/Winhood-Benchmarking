@@ -20,8 +20,23 @@ export interface DockerManifestDigest {
   sha256: string | null;
 }
 
+export interface DockerServiceAuditSummary {
+  service: 'winhood' | 'winhood-scanner-worker' | 'ollama' | 'sonar-local';
+  present: boolean;
+  status: 'PASSED' | 'WARNING' | 'FAILED' | 'NOT_EXECUTED';
+  networks: string[];
+  hasHealthcheck: boolean;
+  hasNoNewPrivileges: boolean;
+  memLimit: string | null;
+  pidsLimit: string | null;
+  findings: string[];
+  evidence: string[];
+}
+
 export interface DockerStaticSecurityAuditReport {
   schemaVersion: '1.0.0';
+  auditScope: 'STATIC_MANIFEST_AUDIT';
+  runtimeExecutionStatus: 'NOT_EXECUTED';
   auditedRoot: string;
   auditedAt: string;
   overallStatus: 'PASSED' | 'FAILED';
@@ -29,6 +44,14 @@ export interface DockerStaticSecurityAuditReport {
   passedControls: number;
   failedControls: number;
   manifests: DockerManifestDigest[];
+  supplementaryManifests: DockerManifestDigest[];
+  serviceAudits: DockerServiceAuditSummary[];
+  secretHygiene: {
+    status: 'PASSED' | 'FAILED';
+    concreteSecretsDetected: string[];
+    dockerignoreExcludesEnvSecrets: boolean;
+    workerUrlParityWithCompose: boolean;
+  };
   controls: DockerSecurityControlResult[];
   reportSha256: string;
 }
@@ -872,8 +895,239 @@ function checkHealthchecksConfigured(manifests: LoadedManifests): DockerSecurity
   );
 }
 
+function extractYamlScalar(blockLines: string[], key: string): string | null {
+  for (const line of blockLines) {
+    const trimmed = line.trim();
+    if (trimmed.startsWith(`${key}:`)) {
+      const value = trimmed.slice(key.length + 1).trim().replace(/^['"]|['"]$/g, '');
+      return value || null;
+    }
+  }
+  return null;
+}
+
+function extractYamlListSection(blockLines: string[], key: string): string[] {
+  const results: string[] = [];
+  let inSection = false;
+  let sectionIndent = -1;
+  for (const rawLine of blockLines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const indent = rawLine.length - rawLine.trimStart().length;
+    if (!inSection) {
+      if (trimmed === `${key}:`) {
+        inSection = true;
+        sectionIndent = indent;
+      }
+      continue;
+    }
+    if (indent <= sectionIndent) {
+      break;
+    }
+    if (trimmed.startsWith('- ')) {
+      results.push(trimmed.slice(2).trim().replace(/^['"]|['"]$/g, ''));
+    }
+  }
+  return results;
+}
+
+function applyServiceSpecificAuditChecks(
+  service: DockerServiceAuditSummary['service'],
+  blockText: string,
+  networks: string[],
+  memLimit: string | null,
+  pidsLimit: string | null,
+  evidence: string[],
+  findings: string[],
+): void {
+  if (service === 'winhood-scanner-worker') {
+    if (networks.length === 1 && networks[0] === 'winhood_scanner_internal') {
+      evidence.push('network_isolation=AIR_GAPPED_INTERNAL_ONLY');
+    } else {
+      findings.push('winhood-scanner-worker não está isolado exclusivamente em winhood_scanner_internal.');
+    }
+    if (!blockText.includes('read_only: true')) {
+      findings.push('winhood-scanner-worker sem read_only: true.');
+    }
+    return;
+  }
+
+  if (service === 'ollama') {
+    if (memLimit) evidence.push(`mem_limit=${memLimit}`);
+    else findings.push('ollama sem mem_limit explícito.');
+    if (pidsLimit) evidence.push(`pids_limit=${pidsLimit}`);
+    else findings.push('ollama sem pids_limit explícito.');
+    if (blockText.includes('127.0.0.1:11434:11434')) {
+      evidence.push('port_binding=LOOPBACK_ONLY_11434');
+    } else {
+      findings.push('ollama não restringe porta 11434 a 127.0.0.1.');
+    }
+    return;
+  }
+
+  if (service === 'winhood') {
+    if (memLimit) evidence.push(`mem_limit=${memLimit}`);
+    if (pidsLimit) evidence.push(`pids_limit=${pidsLimit}`);
+  }
+}
+
+function auditSingleComposeService(
+  service: DockerServiceAuditSummary['service'],
+  manifests: LoadedManifests,
+): DockerServiceAuditSummary {
+  const blockLines = extractComposeIndentedSection(manifests.compose || '', service);
+  if (blockLines.length === 0) {
+    return {
+      service,
+      present: false,
+      status: service === 'sonar-local' ? 'NOT_EXECUTED' : 'FAILED',
+      networks: [],
+      hasHealthcheck: false,
+      hasNoNewPrivileges: false,
+      memLimit: null,
+      pidsLimit: null,
+      findings: service === 'sonar-local' ? [] : [`Serviço ${service} ausente no docker-compose.yml.`],
+      evidence: [],
+    };
+  }
+
+  const blockText = blockLines.join('\n');
+  const networks = extractYamlListSection(blockLines, 'networks');
+  const memLimit = extractYamlScalar(blockLines, 'mem_limit');
+  const pidsLimit = extractYamlScalar(blockLines, 'pids_limit');
+  const hasNoNewPrivileges = blockText.includes('no-new-privileges:true');
+  const hasComposeHealthcheck = blockLines.some((l: string) => l.trim().startsWith('healthcheck:'));
+  const hasDockerfileHealthcheck =
+    (service === 'winhood' && Boolean(manifests.dockerfile?.includes('HEALTHCHECK'))) ||
+    (service === 'winhood-scanner-worker' && Boolean(manifests.workerDockerfile?.includes('HEALTHCHECK')));
+  const hasHealthcheck = hasComposeHealthcheck || hasDockerfileHealthcheck;
+
+  const evidence: string[] = [];
+  const findings: string[] = [];
+  if (networks.length > 0) evidence.push(`networks=[${networks.join(', ')}]`);
+  if (hasNoNewPrivileges) evidence.push('security_opt=no-new-privileges:true');
+  else findings.push(`${service}: security_opt no-new-privileges:true ausente.`);
+  if (hasHealthcheck) evidence.push('healthcheck=CONFIGURED');
+  else findings.push(`${service}: healthcheck não configurado.`);
+
+  applyServiceSpecificAuditChecks(service, blockText, networks, memLimit, pidsLimit, evidence, findings);
+
+  return {
+    service,
+    present: true,
+    status: findings.length === 0 ? 'PASSED' : 'FAILED',
+    networks,
+    hasHealthcheck,
+    hasNoNewPrivileges,
+    memLimit,
+    pidsLimit,
+    findings,
+    evidence,
+  };
+}
+
+function buildIndividualServiceAudits(manifests: LoadedManifests): DockerServiceAuditSummary[] {
+  const serviceNames: Array<DockerServiceAuditSummary['service']> = [
+    'winhood',
+    'winhood-scanner-worker',
+    'ollama',
+    'sonar-local',
+  ];
+  return serviceNames.map((service) => auditSingleComposeService(service, manifests));
+}
+
+function buildSupplementaryManifestDigests(rootDir: string): {
+  digests: DockerManifestDigest[];
+  dockerignoreText: string | null;
+  envGenericExampleText: string | null;
+} {
+  const readOne = (rel: string): { text: string | null; digest: DockerManifestDigest } => {
+    const full = path.join(rootDir, rel);
+    if (!fs.existsSync(full)) {
+      return { text: null, digest: { file: rel, exists: false, bytes: 0, sha256: null } };
+    }
+    const text = fs.readFileSync(full, 'utf8');
+    return {
+      text,
+      digest: {
+        file: rel,
+        exists: true,
+        bytes: Buffer.byteLength(text, 'utf8'),
+        sha256: sha256Text(text),
+      },
+    };
+  };
+  const dockerignore = readOne('.dockerignore');
+  const envGeneric = readOne('.env.example');
+  return {
+    digests: [dockerignore.digest, envGeneric.digest],
+    dockerignoreText: dockerignore.text,
+    envGenericExampleText: envGeneric.text,
+  };
+}
+
+function detectConcreteSecretsInTemplate(name: string, text: string | null): string[] {
+  if (!text) return [];
+  const detected: string[] = [];
+  const secretVars = [
+    'WINHOOD_KEYSTORE_MASTER_SECRET',
+    'WINHOOD_SCANNER_WORKER_TOKEN',
+    'OPENAI_API_KEY',
+    'DEEPSEEK_API_KEY',
+  ];
+  for (const line of splitLines(text)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    for (const secretVar of secretVars) {
+      const val = extractEnvVarValue(trimmed, secretVar);
+      if (val && !val.startsWith('replace-with-') && (isHexTokenOfMinLen(val, 32) || /^sk-[A-Za-z0-9_-]{20,}$/.test(val))) {
+        detected.push(`${name}:${secretVar}`);
+      }
+    }
+  }
+  return detected;
+}
+
+function evaluateSecretHygiene(
+  manifests: LoadedManifests,
+  dockerignoreText: string | null,
+  envGenericExampleText: string | null,
+): DockerStaticSecurityAuditReport['secretHygiene'] {
+  const concreteSecretsDetected = [
+    ...detectConcreteSecretsInTemplate('.env.docker.example', manifests.envExample),
+    ...detectConcreteSecretsInTemplate('.env.example', envGenericExampleText),
+  ];
+
+  const dockerignoreLines = dockerignoreText ? splitLines(dockerignoreText).map((l) => l.trim()) : [];
+  const dockerignoreExcludesEnvSecrets =
+    dockerignoreLines.includes('.env') && dockerignoreLines.includes('.env.docker');
+
+  const composeWorkerUrl = manifests.compose
+    ? splitLines(manifests.compose)
+        .map((l) => {
+          const m = /WINHOOD_SCANNER_WORKER_URL:\s*["']?([^"'\s]+)["']?/.exec(l);
+          return m ? m[1] : null;
+        })
+        .find((v): v is string => Boolean(v)) || null
+    : null;
+  const envWorkerUrl = manifests.envExample
+    ? extractEnvVarValue(manifests.envExample, 'WINHOOD_SCANNER_WORKER_URL')
+    : null;
+  const workerUrlParityWithCompose =
+    !composeWorkerUrl || !envWorkerUrl ? true : composeWorkerUrl === envWorkerUrl;
+
+  return {
+    status: concreteSecretsDetected.length === 0 && workerUrlParityWithCompose ? 'PASSED' : 'FAILED',
+    concreteSecretsDetected,
+    dockerignoreExcludesEnvSecrets,
+    workerUrlParityWithCompose,
+  };
+}
+
 export function auditDockerProductionConfig(rootDir: string): DockerStaticSecurityAuditReport {
   const manifests = loadDockerManifests(rootDir);
+  const supplementary = buildSupplementaryManifestDigests(rootDir);
+  const serviceAudits = buildIndividualServiceAudits(manifests);
   const controls: DockerSecurityControlResult[] = [
     checkNonRootExecution(manifests),
     checkNoDockerSocketMount(manifests),
@@ -888,6 +1142,12 @@ export function auditDockerProductionConfig(rootDir: string): DockerStaticSecuri
     checkHealthchecksConfigured(manifests),
   ];
 
+  const secretHygiene = evaluateSecretHygiene(
+    manifests,
+    supplementary.dockerignoreText,
+    supplementary.envGenericExampleText,
+  );
+
   const passedControls = controls.filter((c) => c.status === 'PASSED').length;
   const failedControls = controls.length - passedControls;
   const auditedAt = new Date().toISOString();
@@ -895,12 +1155,17 @@ export function auditDockerProductionConfig(rootDir: string): DockerStaticSecuri
 
   const corePayload = {
     schemaVersion: '1.0.0' as const,
+    auditScope: 'STATIC_MANIFEST_AUDIT' as const,
+    runtimeExecutionStatus: 'NOT_EXECUTED' as const,
     auditedRoot: path.resolve(rootDir),
     overallStatus,
     totalControls: controls.length,
     passedControls,
     failedControls,
     manifests: manifests.digests,
+    supplementaryManifests: supplementary.digests,
+    serviceAudits,
+    secretHygiene,
     controls,
   };
 

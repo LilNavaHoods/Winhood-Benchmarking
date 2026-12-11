@@ -23,6 +23,11 @@ O WinHood implementa controles de defesa em profundidade verificados por suíte 
   - **Proteção no Cliente:** tokens de sessão não são gravados em `localStorage`; o cliente opera com cookies `HttpOnly` e cabeçalho CSRF Double-Submit (`x-winhood-csrf`).
   - **Windows Hello (WebAuthn / FIDO2):** validação criptográfica `ES256`/`RS256` e contador anti-replay (`signCount`).
 - **Fronteira Browser-Safe Verificada em Build/CI:** `npm run check:browser-imports` impede que módulos Node-only (`node:child_process`, `node:fs`, `node:crypto`, `KeyManagementService`) sejam alcançáveis a partir do frontend.
+- **Higiene de Segredos, Redação e Proteção de Inicialização (`SecretRedactor.ts`, `StartupSecretGuard.ts`):**
+  - Variáveis sensíveis (`WINHOOD_KEYSTORE_MASTER_SECRET`, `WINHOOD_SCANNER_WORKER_TOKEN`, `OPENAI_API_KEY`, `DEEPSEEK_API_KEY`) são lidas exclusivamente no backend — nunca em `VITE_*` ou bundles do navegador — e bloqueadas em empacotamentos (`.gitignore`, `.dockerignore`, `.env.docker.example` com placeholders).
+  - Em modo `PRODUCTION_SECURE`, `StartupSecretGuard` valida a presença, comprimento mínimo e ausência de valores placeholder antes do boot (sem jamais rotacionar automaticamente a chave mestra existente).
+  - `SecretRedactor` mascara tokens, chaves OpenAI/DeepSeek/AWS/GitHub, Bearer headers e URLs com credenciais antes de gravar logs, respostas de erro, histórico do assistente ou relatórios.
+- **WinHood AI Assistant Somente Leitura e Anti-Prompt-Injection:** As 13 ferramentas do assistente operam estritamente em modo somente leitura, trechos de código são isolados em `<UNTRUSTED_CODE_SNIPPET>`, provedores externos (`openai`, `deepseek`) exigem consentimento explícito por sessão e nenhuma resposta da IA pode modificar notas, severidades ou decisões de Quality Gate.
 - **Isolamento Electron:** `nodeIntegration: false`, `contextIsolation: true`, `sandbox: true`, `webSecurity: true`, validação de origem loopback no IPC e bloqueio de navegação externa.
 - **Proteção de Rede e Arquivos:** `SsrfGuard` contra acesso a IPs privados/loopback/metadata, proteção CSRF (`Double-Submit`), headers HTTP restritivos (`X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN`, `Referrer-Policy: no-referrer`, `Permissions-Policy`) e prevenção de Path Traversal / Zip Slip.
 

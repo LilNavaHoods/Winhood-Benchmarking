@@ -1956,4 +1956,8 @@ export class SqliteDatabaseAdapter {
 
     return state as unknown as T;
   }
+
+  public getDatabaseHandle(): DatabaseSync {
+    return this.db;
+  }
 }

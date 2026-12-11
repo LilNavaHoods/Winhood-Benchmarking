@@ -24,6 +24,7 @@ import type {
   ForensicDissectionReport,
 } from '../types/forensic';
 import { csrfFetch as fetch } from '../utils/csrfFetch';
+import { WinHoodConversationalAssistantPanel } from './ai/WinHoodConversationalAssistantPanel';
 
 type OllamaActionMode =
   | 'free_chat'
@@ -1610,7 +1611,9 @@ export const OllamaTranslatorModule: React.FC<OllamaTranslatorModuleProps> = ({
   const [targetAgent, setTargetAgent] = useState<TargetAgentPlatform>('Google AI Studio');
   const [customAgentScript, setCustomAgentScript] = useState<string | null>(null);
 
-  const [conversationMode, setConversationMode] = useState<ChatConversationMode>('chatbot_fast');
+  const [assistantExperience, setAssistantExperience] = useState<'conversational_v2' | 'legacy_jobs'>('conversational_v2');
+  const [externalPromptTrigger, setExternalPromptTrigger] = useState<{ id: number; text: string } | null>(null);
+  const [conversationMode, setConversationMode] = useState<ChatConversationMode>('ollama_direct');
   const [backgroundJobs, setBackgroundJobs] = useState<BackgroundJobTracker[]>([]);
   const [messages, setMessages] = useState<ChatMessageItem[]>([]);
   const [promptInput, setPromptInput] = useState<string>('');
@@ -2179,25 +2182,70 @@ export const OllamaTranslatorModule: React.FC<OllamaTranslatorModuleProps> = ({
         />
       )}
 
+      <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+        <div className="text-xs text-slate-600 dark:text-slate-400">
+          <span className="font-semibold text-slate-800 dark:text-slate-200">
+            WinHood AI Assistant (Multi-Provedor + Memória SQLite)
+          </span>{' '}
+          — suporte a Ollama Local, OpenAI GPT e DeepSeek com ferramentas somente leitura.
+        </div>
+        <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0d121a] p-0.5 text-[11px]">
+          <button
+            type="button"
+            onClick={() => setAssistantExperience('conversational_v2')}
+            className={`px-2.5 py-1 rounded-md font-semibold cursor-pointer transition ${
+              assistantExperience === 'conversational_v2'
+                ? 'bg-[#0e9f8e] text-white dark:bg-[#31d6c4] dark:text-slate-950'
+                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+            }`}
+          >
+            Assistente Conversacional
+          </button>
+          <button
+            type="button"
+            onClick={() => setAssistantExperience('legacy_jobs')}
+            className={`px-2.5 py-1 rounded-md font-semibold cursor-pointer transition ${
+              assistantExperience === 'legacy_jobs'
+                ? 'bg-slate-800 text-white dark:bg-slate-200 dark:text-slate-950'
+                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+            }`}
+          >
+            Ações Forenses & Jobs Clássicos
+          </button>
+        </div>
+      </div>
+
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-        <OllamaChatColumn
-          softwareFindings={softwareFindings}
-          selectedFindingId={selectedFindingId}
-          conversationMode={conversationMode}
-          isStreaming={isStreaming}
-          runningBackgroundJobs={runningBackgroundJobs}
-          messages={messages}
-          selectedModel={selectedModel}
-          promptInput={promptInput}
-          activeActionMode={activeActionMode}
-          onChangeConversationMode={setConversationMode}
-          onSelectFinding={setSelectedFindingId}
-          onPromptInputChange={setPromptInput}
-          onSendPrompt={handleDispatchPrompt}
-          onTriggerDeepOllama={(text, mode) => {
-            void enqueueBackgroundOllamaJob(text, mode);
-          }}
-        />
+        {assistantExperience === 'conversational_v2' ? (
+          <WinHoodConversationalAssistantPanel
+            selectedRun={selectedRun}
+            selectedSoftwareId={selectedSoftwareId}
+            softwareFindings={softwareFindings}
+            selectedFindingId={selectedFindingId}
+            onSelectFinding={setSelectedFindingId}
+            onNotify={(msg, type) => onNotify(msg, type === 'error' ? 'error' : 'success')}
+            externalPromptTrigger={externalPromptTrigger}
+          />
+        ) : (
+          <OllamaChatColumn
+            softwareFindings={softwareFindings}
+            selectedFindingId={selectedFindingId}
+            conversationMode={conversationMode}
+            isStreaming={isStreaming}
+            runningBackgroundJobs={runningBackgroundJobs}
+            messages={messages}
+            selectedModel={selectedModel}
+            promptInput={promptInput}
+            activeActionMode={activeActionMode}
+            onChangeConversationMode={setConversationMode}
+            onSelectFinding={setSelectedFindingId}
+            onPromptInputChange={setPromptInput}
+            onSendPrompt={handleDispatchPrompt}
+            onTriggerDeepOllama={(text, mode) => {
+              void enqueueBackgroundOllamaJob(text, mode);
+            }}
+          />
+        )}
 
         <OllamaRightVisualizerColumn
           activeRightTab={activeRightTab}
@@ -2215,10 +2263,12 @@ export const OllamaTranslatorModule: React.FC<OllamaTranslatorModuleProps> = ({
           }}
           onDownloadMarkdown={handleDownloadMarkdown}
           onAskOllamaToRefine={() => {
-            handleDispatchPrompt(
-              `Gere um Script de Alteração estruturado em Markdown otimizado para ${targetAgent}, cobrindo os achados mais críticos e endereços livres desta execução.`,
-              'agent_script'
-            );
+            const promptText = `Gere um Script de Alteração estruturado em Markdown otimizado para ${targetAgent}, cobrindo os achados mais críticos e endereços livres desta execução.`;
+            if (assistantExperience === 'conversational_v2') {
+              setExternalPromptTrigger({ id: Date.now(), text: promptText });
+            } else {
+              handleDispatchPrompt(promptText, 'agent_script');
+            }
           }}
         />
       </div>

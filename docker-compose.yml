@@ -42,8 +42,13 @@ services:
       WINHOOD_TEMP_WORKSPACE_DIR: /tmp/winhood-workspaces
       WINHOOD_PORT: "${WINHOOD_PORT:-3000}"
       WINHOOD_SCANNER_WORKER_URL: "http://winhood-scanner-worker:4100"
+      WINHOOD_AI_PROVIDER: "${WINHOOD_AI_PROVIDER:-ollama}"
       WINHOOD_OLLAMA_URL: "${WINHOOD_OLLAMA_URL:-http://ollama:11434}"
       WINHOOD_OLLAMA_DEFAULT_MODEL: "${WINHOOD_OLLAMA_DEFAULT_MODEL:-qwen2.5-coder:7b}"
+      OPENAI_API_KEY: "${OPENAI_API_KEY:-}"
+      OPENAI_MODEL: "${OPENAI_MODEL:-gpt-4.1-mini}"
+      DEEPSEEK_API_KEY: "${DEEPSEEK_API_KEY:-}"
+      DEEPSEEK_MODEL: "${DEEPSEEK_MODEL:-deepseek-chat}"
     cap_drop:
       - ALL
     security_opt:
@@ -99,10 +104,14 @@ services:
     container_name: winhood-ollama
     restart: unless-stopped
     init: true
+    stop_grace_period: 20s
     ports:
       - "127.0.0.1:11434:11434"
     networks:
       - winhood_public
+    environment:
+      OLLAMA_KEEP_ALIVE: "5m"
+      OLLAMA_NUM_PARALLEL: "1"
     volumes:
       - ollama_models:/root/.ollama
     security_opt:

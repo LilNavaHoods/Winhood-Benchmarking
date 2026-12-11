@@ -10,7 +10,8 @@
 [![Maintainability Rating](https://sonarcloud.io/api/project_badges/measure?project=LilNavaHoods_Winhood-Benchmarking&metric=sqale_rating)](https://sonarcloud.io/summary/new_code?id=LilNavaHoods_Winhood-Benchmarking)
 [![Duplicated Lines (%)](https://sonarcloud.io/api/project_badges/measure?project=LilNavaHoods_Winhood-Benchmarking&metric=duplicated_lines_density)](https://sonarcloud.io/summary/new_code?id=LilNavaHoods_Winhood-Benchmarking)
 
-![Versão](https://img.shields.io/badge/vers%C3%A3o-5.0.0-0ea5e9?style=for-the-badge)
+![Versão](https://img.shields.io/badge/plataforma-4.4.0-0ea5e9?style=for-the-badge)
+![Catálogo](https://img.shields.io/badge/cat%C3%A1logo-5.0.0--m3-0e9f8e?style=for-the-badge)
 ![Distribuição](https://img.shields.io/badge/Docker--First-Local--Web-2563eb?style=for-the-badge&logo=docker&logoColor=white)
 ![Node.js](https://img.shields.io/badge/Node.js-22.x%20LTS-16a34a?style=for-the-badge&logo=node.js&logoColor=white)
 ![Padrões Abertos](https://img.shields.io/badge/SARIF%202.1.0%20%7C%20CycloneDX%20%7C%20SPDX-4f46e5?style=for-the-badge)
@@ -44,7 +45,7 @@ O WinHood Benchmarking v5.0 executa integralmente na sua máquina por meio de **
 | **Raio-X Forense (`ForensicDissector`)** | Dissecação estrutural automática do projeto com mapa de superfície de ataque (`Entrypoints → Sinks` + fluxos Taint confirmados), grafo de dependências e ciclos, motor de **clones calibrados por linguagem** + dívida **SQALE**, e classificação determinística de **Reachability de CVEs** (`DIRECT_REACHABLE`, `IMPORTED`, `TRANSITIVE_UNREACHED`) enriquecida com CISA KEV e EPSS. |
 | **Endereços Livres & Sequestro de Destinos (`SupplyChainTakeoverAnalyzer`)** | Extração estática 100% offline de imagens Docker sem digest `@sha256`, scripts remotos `curl\|sh` / `irm\|iex`, repositórios GitHub/GitLab, actions sem SHA e pacotes em READMEs, Dockerfiles, workflows e scripts — com verificação opt-in de destinos não registrados (DNS NXDOMAIN / HTTP 404), prevenindo backdoors por domínio livre, **RepoJacking**, **Image Takeover** e **Dependency Confusion**. |
 | **Conformidade 2025/2026 & Dossiê `.zip`** | Mapeamento normativo para **OWASP Top 10 2025**, **OWASP LLM Top 10 2025/2026**, **OWASP Mobile 2024**, **OWASP ASVS 5.0**, **CWE Top 25 2024**, **PCI DSS v4**, **NIST SSDF** e **DISA STIG v6**, com exportação de **Dossiê Regulatório `.zip`** assinado por `MANIFEST.sha256` + SBOM em **CycloneDX 1.5/1.7** e **SPDX 2.3/3.0.1**. |
-| **Assistente Ollama (Tradutor Forense Local)** | Sobe automaticamente no `docker compose up -d`, opera **100% local**, **somente leitura e não normativo** (nunca altera notas, Quality Gates ou código do projeto), permite **baixar modelos pela própria interface** com barra de progresso em tempo real (SSE) e entrega os **6 usos práticos** (AI CodeFix diff, explicação de Taint, triagem de Hotspots, geração de testes TP/TN, plano Esforço × Impacto e **Script p/ Agente** pronto para Google AI Studio, Cursor/Windsurf ou Claude Code/Codex) + fluxograma Taint SVG e gráficos interativos. |
+| **WinHood AI Assistant (Multi-Provedor · Ollama Padrão)** | Assistente conversacional real com **streaming SSE**, memória persistente em **SQLite (`ai_conversations` / `ai_messages`)**, **13 ferramentas somente leitura** sobre a avaliação ativa e modo **não normativo** (nunca altera notas, severidades, Quality Gates ou código). Usa **Ollama Local** por padrão (100% privado, com download de modelos via UI) e suporta **OpenAI GPT (Responses API)** e **DeepSeek (Chat Completions API)** via backend com chaves apenas no servidor e consentimento explícito antes de envio externo. Preserva o modo secundário **Offline Determinístico (sem IA generativa)** e os 6 fluxos práticos (AI CodeFix diff, Taint, Hotspots, testes TP/TN, Esforço × Impacto e Script p/ Agente). |
 
 *\*Grype `0.122.1` e OSV-Scanner vêm instalados no worker e requerem população prévia do cache offline (`winhood_scanner_cache`, montado em somente leitura `:ro`) via `scripts/docker-update-scanner-dbs.sh` / `.ps1` (com verificação de integridade SHA-256 em streaming e TTL via `manifest.json`). Sem base local íntegra e válida, retornam explicitamente `DATABASE_UNAVAILABLE` — nunca simulam "0 vulnerabilidades".*
 
@@ -101,12 +102,12 @@ http://127.0.0.1:3000
 ```
 
 - A interface abre imediatamente em modo **Local-First** (sem login ou conta).
-- Para ativar o **Tradutor Forense Local**, abra a aba **Assistente Ollama** no menu lateral e clique em **"Baixar Modelo Agora"** (ex.: `qwen2.5-coder:3b` ~2 GB ou `qwen2.5-coder:7b` ~4.7 GB) acompanhando a barra de progresso em tempo real — sem precisar digitar comandos no terminal.
+- Para ativar o **WinHood AI Assistant (Ollama Local padrão)**, abra a aba **Assistente Ollama** no menu lateral e clique em **"Baixar Modelo Agora"** (ex.: `qwen2.5-coder:3b` ~2 GB ou `qwen2.5-coder:7b` ~4.7 GB) acompanhando a barra de progresso em tempo real — sem precisar digitar comandos no terminal. Para habilitar opcionalmente **OpenAI GPT** ou **DeepSeek** (apenas no backend, nunca no navegador), configure `OPENAI_API_KEY` ou `DEEPSEEK_API_KEY` no `.env.docker` e confirme o consentimento explícito na interface antes de qualquer envio externo.
 - **Usando Ollama nativo com GPU no Windows/macOS (opcional):** caso você prefira usar uma instalação nativa do Ollama no host para aproveitar aceleração GPU direta, basta definir no seu `.env.docker`:
   ```env
   WINHOOD_OLLAMA_URL=http://host.docker.internal:11434
   ```
-  e reiniciar o serviço `winhood` (`docker compose up -d winhood`). O WinHood opera em modo **fail-open**: mesmo se o Ollama estiver desligado ou sem modelos baixados, todo o motor determinístico, o Raio-X Forense, o Fluxograma Taint SVG e o gerador determinístico de Script p/ Agente funcionam normalmente.
+  e reiniciar o serviço `winhood` (`docker compose up -d winhood`). O WinHood opera em modo **fail-open**: mesmo se o Ollama estiver desligado ou sem modelos baixados, todo o motor determinístico, o Raio-X Forense, o Fluxograma Taint SVG, o gerador determinístico de Script p/ Agente e o modo secundário *Offline Determinístico (sem IA generativa)* funcionam normalmente.
 
 ---
 

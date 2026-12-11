@@ -17,9 +17,13 @@ release-windows
 
 # Local secrets and environment files (never bake into image)
 .env
+.env.*
+!.env.example
+!.env.docker.example
 .env.local
 .env.docker
 .env.*.local
+bun.lock
 
 # Archives, logs and packaged extensions
 *.log
